@@ -6,14 +6,28 @@
   "description": "跨平台 H5 / Web 自动化测试与流程操作桌面工具",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run --exclude 'tests/**'",
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "start": "electron-vite preview",
+    "test:e2e": "electron-vite build && vitest run tests"
   },
   "dependencies": {
+    "playwright-core": "^1.65.2",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
+    "electron": "^45.6.2",
+    "electron-vite": "^6.0.0",
     "typescript": "^7.0.2",
+    "vite": "^8.4.2",
     "vitest": "^5.1.2"
+  },
+  "main": "out/main/main.js",
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "electron"
+    ]
   }
 }

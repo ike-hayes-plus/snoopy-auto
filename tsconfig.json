@@ -12,5 +12,5 @@
     "noEmit": true,
     "types": ["node"]
   },
-  "include": ["shared", "electron"]
+  "include": ["shared", "electron", "inject-script", "src", "tests", "electron.vite.config.ts"]
 }

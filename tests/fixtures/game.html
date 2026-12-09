@@ -1,0 +1,27 @@
+<!doctype html>
+<html>
+<body style="margin:0">
+  <canvas id="game" width="600" height="800" style="width:300px;height:400px;display:block"></canvas>
+  <script>
+    const c = document.getElementById('game'), g = c.getContext('2d');
+    const btn = { x: 0.25, y: 0.75, w: 0.5, h: 0.1 };
+    let left = 1.2;
+    window.state = 'counting';
+    window.hits = [];
+    const draw = () => {
+      g.fillStyle = '#222'; g.fillRect(0, 0, 600, 800);
+      g.fillStyle = '#fff'; g.font = '80px sans-serif'; g.fillText(left > 0 ? left.toFixed(1) : 'GO', 200, 200);
+      g.fillStyle = left > 0 ? '#555' : '#f90'; g.fillRect(btn.x * 600, btn.y * 800, btn.w * 600, btn.h * 800);
+    };
+    const t = setInterval(() => { left -= 0.1; if (left <= 0) { left = 0; window.state = 'ready'; clearInterval(t); } draw(); }, 100);
+    draw();
+    c.addEventListener('touchstart', () => window.hits.push({ type: 'touchstart' }));
+    c.addEventListener('click', (e) => {
+      const r = c.getBoundingClientRect();
+      const x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+      window.hits.push({ type: 'click', x, y });
+      if (window.state === 'ready' && x >= btn.x && x <= btn.x + btn.w && y >= btn.y && y <= btn.y + btn.h) parent.postMessage('claimed', '*');
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,47 @@
+/**
+ * IPC 注册：校验渲染进程传入的参数后转发给 AppController。
+ */
+import { ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from 'electron';
+import { z } from 'zod';
+import { IPC } from '../shared/ipc';
+import type { AppController } from './app-controller';
+
+const FlowId = z.string().min(1);
+const Url = z.string().min(1);
+const Area = z.object({
+  x: z.number().finite(),
+  y: z.number().finite(),
+  width: z.number().finite().positive(),
+  height: z.number().finite().positive(),
+});
+
+export function registerIpc(win: BrowserWindow, ctl: AppController): void {
+  /** 只接受主界面的调用 */
+  const fromUi = (e: { sender: Electron.WebContents }) => e.sender === win.webContents;
+  const handle = <A extends unknown[], R>(channel: string, fn: (...args: A) => R | Promise<R>) =>
+    ipcMain.handle(channel, (e: IpcMainInvokeEvent, ...args: unknown[]) => {
+      if (!fromUi(e)) throw new Error('拒绝来自非主界面的调用');
+      return fn(...(args as A));
+    });
+
+  handle(IPC.loadConfig, () => ctl.loadConfig());
+  handle(IPC.saveConfig, (config: unknown) => ctl.saveConfig(config));
+
+  handle(IPC.openBrowser, () => ctl.openBrowser());
+  handle(IPC.closeBrowser, () => ctl.closeBrowser());
+  handle(IPC.navigate, (url: unknown) => ctl.navigate(Url.parse(url)));
+  handle(IPC.getBrowserState, () => ctl.browserState());
+  ipcMain.on(IPC.setViewArea, (e, area: unknown) => {
+    if (fromUi(e)) ctl.setViewArea(Area.parse(area));
+  });
+
+  // 运行在后台进行，结果通过状态/日志事件推送，这里只等待启动校验
+  handle(IPC.runFlow, (flowId: unknown) => {
+    void ctl.runner.start(FlowId.parse(flowId)).catch(() => undefined);
+  });
+  handle(IPC.step, (flowId: unknown) => ctl.runner.step(FlowId.parse(flowId)));
+  handle(IPC.pause, () => ctl.runner.pause());
+  handle(IPC.resume, () => ctl.runner.resume());
+  handle(IPC.stop, () => ctl.runner.stop());
+  handle(IPC.getRunnerState, () => ctl.runner.getState());
+}

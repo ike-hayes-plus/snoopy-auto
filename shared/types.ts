@@ -13,6 +13,11 @@ const id = z.string().min(1);
 /** 比例值，0~1 */
 const ratio = z.number().min(0).max(1);
 const ms = (def: number) => z.number().int().min(0).default(def);
+/**
+ * iframe 路径：从顶层页面往里，每一层 <iframe> 的选择器（在其父文档中解析）。
+ * 空数组表示元素就在顶层页面。
+ */
+const framePath = z.array(z.string().min(1)).default([]);
 
 // ───────────────────────── 通用 ─────────────────────────
 
@@ -61,7 +66,9 @@ export type Variable = z.infer<typeof VariableSchema>;
 export const DomComponentSchema = z.object({
   id,
   name: z.string().default(''),
+  framePath,
   selector: z.string().default(''),
+  /** 按顶层页面网址判断 */
   binding: UrlBindingSchema.prefault({}),
 });
 export type DomComponent = z.infer<typeof DomComponentSchema>;
@@ -72,7 +79,9 @@ export const CanvasRegionSchema = z.object({
   color: z.string().default('#22c55e'),
   showMarker: z.boolean().default(true),
   /** 宿主 canvas 选择器，可手填或页面点选回填 */
+  framePath,
   canvasSelector: z.string().default('canvas'),
+  /** 按顶层页面网址判断 */
   binding: UrlBindingSchema.prefault({}),
   rect: RatioRectSchema,
   /** 区域内的点击点（相对区域），默认中心 */
@@ -107,8 +116,8 @@ export const ConditionSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('urlMatch'), binding: UrlBindingSchema, negate }),
   /** 区域所属 canvas 已挂载且尺寸非 0 */
   z.object({ kind: z.literal('canvasReady'), regionId: id, negate }),
-  /** 页面内表达式为真，例如 window.game?.state === 'ready' */
-  z.object({ kind: z.literal('script'), expression: z.string().min(1), negate }),
+  /** 页面（或指定 iframe）内表达式为真，例如 window.game?.state === 'ready' */
+  z.object({ kind: z.literal('script'), expression: z.string().min(1), framePath, negate }),
 ]);
 export type Condition = z.infer<typeof ConditionSchema>;
 

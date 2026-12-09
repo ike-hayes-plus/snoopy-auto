@@ -38,12 +38,21 @@
 - 目录拆分：`shared/`（共享类型与比例/URL 工具）、`inject-script/`（DOM 取色器、Canvas 框选/拖动/八向缩放、门禁与遮挡检测）、`electron/`（主进程、Playwright 浏览器管理、流程执行器、弹窗策略）、`src/`（全中文三栏界面）。
 
 ## 4. 已确认决策（2026-12-09）
-- **浏览器**：不接管已有浏览器。“内置浏览器” = Playwright 自带 Chromium；“外部 Chrome” = Playwright 以 `channel: 'chrome'` 启动本机已安装的 Chrome。两者只是启动不同的浏览器，执行逻辑共用。
+- **浏览器**：不接管已有浏览器，执行逻辑共用（执行器只依赖 Playwright `Page`）。
+  - “内置浏览器” = 嵌在窗口中央的 Electron `WebContentsView`，Playwright 经本进程远程调试端口（随机端口、仅 127.0.0.1）连接；H5 模式经 CDP 模拟移动设备（触摸、UA、DPR 3），并按中央区域等比缩放显示。无需额外下载浏览器。
+  - “外部 Chrome” = Playwright 以 `channel: 'chrome'` 启动本机已安装的 Chrome，独立窗口。
+- **iframe**：DOM 组件、Canvas 区域、脚本条件都可配置 `framePath`（从外到内每层 iframe 的选择器），支持多层、跨域 iframe；遮挡检测从顶层逐层向内，外层弹窗盖住 iframe 也能识别。页面绑定按顶层页面网址判断。
+- **点击方式**：H5 模式发送触摸点按（touchstart/touchend，浏览器随后合成 click），Web 模式发送鼠标点击；坐标统一为顶层视口 CSS 像素，内嵌视图缩放显示时自动换算。
 - **URL 匹配方式**：`精确 / 前缀 / 包含 / 通配(*) / 正则`。始终忽略 `#hash`，可选忽略 query。规则以 `/` 开头时只匹配路径（如 `/login`），以 `http(s)://` 开头时匹配完整网址；包含/正则作用于完整网址。规则为空表示不限页面。
 - **变量引用**：`{{变量名}}`，可用于网址、绑定网址、输入内容。密码类变量明文存本地 JSON（界面掩码显示）。
 - **Canvas 比例坐标**：以宿主 `<canvas>` 的 CSS 显示框（`getBoundingClientRect()`）为基准，区域存为 `x/y/w/h ∈ [0,1]`，另存区域内点击点（默认中心 0.5/0.5）和采集时的 canvas 显示尺寸。理由：Playwright 点击使用的就是 CSS 像素坐标，不受 DPR 和 canvas 内部分辨率影响；视口变化导致 canvas 宽高比偏离采集时的值时给出警告（游戏引擎可能按比例留黑边）。
 - **步骤类型**：打开网址、点击（DOM 组件 / Canvas 区域）、输入、条件等待、断言、固定延时、按键、截图。条件类型：DOM 可见、DOM 文本匹配、网址匹配、Canvas 就绪、页面脚本表达式为真，均可取反。
 - **配置存储**：开发环境存放在 `<项目>/userData/`（已加入 `.gitignore`，因为包含明文密码）；打包安装后存放在 `~/.snoopy-auto/`。写入采用临时文件 + 重命名的原子写；文件损坏或格式不符时先备份为 `config.invalid-<时间>.json` 再使用默认配置，不会直接覆盖。
 - **版本管理**：本地 `git init` 并提交，不推送。
+- **数据目录覆盖**：环境变量 `SNOOPY_DATA_DIR` 可指定数据目录（测试、多套配置）。截图保存在数据目录 `screenshots/` 下。
+
+## 5. 开发命令
+- `pnpm dev`：开发模式启动；`pnpm build`：构建到 `out/`。
+- `pnpm test`：单元测试；`pnpm test:e2e`：构建后用本机 Chrome 与 Electron 跑端到端（测试页见 `tests/fixtures/`：跨域 iframe 内 canvas、倒计时、广告弹窗）。
 
 请先阅读以上全部需求并结合附带界面图，先完成**阶段一（目录结构、`shared/types.ts`、`shared/url-matcher.ts`、`shared/canvas-coords.ts` 与本地配置读写）**，确认无误后再推进阶段二、阶段三。

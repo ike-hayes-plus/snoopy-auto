@@ -1,0 +1,178 @@
+/**
+ * 执行器端到端：用本机 Chrome（无头）跑真实页面，覆盖 iframe 内 canvas、弹窗自动关闭、
+ * 遮挡检测、循环、暂停/继续、单步、失败策略。
+ */
+import { mkdtemp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { LogEntry, RunnerState } from '../shared/ipc';
+import type { AppConfig, Flow } from '../shared/types';
+import { launchChrome, type BrowserSession } from '../electron/browser/sessions';
+import { FlowRunner } from '../electron/runner/flow-runner';
+import { startFixtures, type FixtureServers } from './fixtures/server';
+import { demoConfig } from './fixtures/demo-config';
+
+let fx: FixtureServers;
+beforeAll(async () => {
+  fx = await startFixtures();
+});
+afterAll(() => fx.close());
+
+async function harness(config: AppConfig) {
+  const session: BrowserSession = await launchChrome(config.browser, { headless: true });
+  const logs: LogEntry[] = [];
+  const states: RunnerState[] = [];
+  let cfg = config;
+  const runner = new FlowRunner({
+    getSession: () => session,
+    getConfig: () => cfg,
+    screenshotDir: await mkdtemp(join(tmpdir(), 'snoopy-shot-')),
+    onLog: (e) => logs.push(e),
+    onState: (s) => states.push(s),
+  });
+  return {
+    session,
+    runner,
+    logs,
+    states,
+    text: () => logs.map((l) => `${l.level} ${l.message}`).join('\n'),
+    setConfig: (c: AppConfig) => (cfg = c),
+    frameEval: <T>(expr: string) => session.page.frames().find((f) => f.url().includes('game.html'))!.evaluate(expr) as Promise<T>,
+  };
+}
+
+describe.each(['h5', 'web'] as const)('主流程（%s 模式）', (pageMode) => {
+  it('登录 → 自动关弹窗 → 等 iframe canvas 倒计时 → 点领奖', async () => {
+    const base = demoConfig(fx.host);
+    const h = await harness({ ...base, browser: { ...base.browser, pageMode } });
+    try {
+      await h.runner.start('main');
+      expect(await h.session.page.evaluate('window.loggedIn')).toEqual({ u: 'test_user_01', p: 'secret' });
+      expect(await h.session.page.evaluate('window.claims')).toBe(1);
+      const hits = await h.frameEval<{ type: string; x?: number; y?: number }[]>('window.hits');
+      const click = hits.find((x) => x.type === 'click')!;
+      expect(click.x).toBeCloseTo(0.5, 1);
+      expect(click.y).toBeCloseTo(0.8, 1);
+      if (pageMode === 'h5') expect(hits.some((x) => x.type === 'touchstart')).toBe(true);
+      expect(h.text()).toContain('已关闭弹窗「广告」');
+      expect(h.states.at(-1)).toMatchObject({ status: 'idle', stepStatuses: { s1: 'done', s8: 'done' } });
+    } finally {
+      await h.session.close();
+    }
+  }, 30_000);
+});
+
+describe('弹窗与遮挡', () => {
+  it('关闭自动关弹窗时，弹窗遮挡 iframe 里的 canvas 会被识别并失败', async () => {
+    const base = demoConfig(fx.host);
+    const flow = base.flows[0]!;
+    const steps = flow.steps.map((s) => (s.id === 's7' ? { ...s, timeoutMs: 1500 } : s));
+    const h = await harness({ ...base, popup: { ...base.popup, autoClose: false }, flows: [{ ...flow, steps }] });
+    try {
+      await expect(h.runner.start('main')).rejects.toThrow(/被遮挡：div#ad/);
+      expect(h.states.at(-1)?.stepStatuses.s7).toBe('failed');
+      expect(await h.session.page.evaluate('window.claims')).toBe(0);
+    } finally {
+      await h.session.close();
+    }
+  }, 30_000);
+
+  it('步骤级覆盖为“关”时不关弹窗（测试目标就是弹窗）', async () => {
+    const base = demoConfig(fx.host);
+    const flow = base.flows[0]!;
+    const steps = [
+      ...flow.steps.slice(0, 4),
+      { id: 'w', type: 'wait', name: '', enabled: true, autoClosePopup: 'off', timeoutMs: 2000, onFailure: { policy: 'abort', retries: 2, retryIntervalMs: 0 }, pollIntervalMs: 100, condition: { kind: 'domVisible', componentId: 'ad', negate: false } },
+    ] as Flow['steps'];
+    const h = await harness({ ...base, flows: [{ ...flow, steps }] });
+    try {
+      await h.runner.start('main');
+      expect(await h.session.page.evaluate("document.getElementById('ad').classList.contains('show')")).toBe(true);
+    } finally {
+      await h.session.close();
+    }
+  }, 30_000);
+});
+
+describe('循环、暂停、单步、失败策略', () => {
+  it('无限循环直到满足停止条件', async () => {
+    const base = demoConfig(fx.host);
+    const loop: Flow = {
+      id: 'loop',
+      name: '循环领奖',
+      steps: [base.flows[0]!.steps.find((s) => s.id === 's7')!],
+      repeat: { mode: 'forever', times: 1, intervalMs: 50, stopWhen: { kind: 'script', expression: 'window.claims >= 3', framePath: [], negate: false } },
+    };
+    const h = await harness({ ...base, flows: [...base.flows, loop] });
+    try {
+      await h.runner.start('main');
+      await h.runner.start('loop');
+      expect(await h.session.page.evaluate('window.claims')).toBe(3);
+      expect(h.text()).toContain('满足停止条件');
+      expect(h.text()).toContain('[第2轮] 满足停止条件');
+      expect(h.text()).not.toContain('[第3轮]');
+    } finally {
+      await h.session.close();
+    }
+  }, 30_000);
+
+  it('暂停期间不推进、不计超时，继续后完成；停止可打断暂停', async () => {
+    const base = demoConfig(fx.host);
+    const flow: Flow = {
+      id: 'sleepy',
+      name: '延时',
+      steps: [
+        { id: 'a', type: 'sleep', durationMs: 600, name: '', enabled: true, autoClosePopup: 'inherit', timeoutMs: 1000, onFailure: { policy: 'abort', retries: 2, retryIntervalMs: 0 } },
+        { id: 'b', type: 'sleep', durationMs: 100, name: '', enabled: true, autoClosePopup: 'inherit', timeoutMs: 1000, onFailure: { policy: 'abort', retries: 2, retryIntervalMs: 0 } },
+      ],
+      repeat: { mode: 'once', times: 1, intervalMs: 0 },
+    };
+    const h = await harness({ ...base, flows: [flow] });
+    try {
+      const t0 = Date.now();
+      const run = h.runner.start('sleepy');
+      await new Promise((r) => setTimeout(r, 200));
+      h.runner.pause();
+      await new Promise((r) => setTimeout(r, 800));
+      expect(h.runner.getState()).toMatchObject({ status: 'paused', stepStatuses: { a: 'running', b: 'pending' } });
+      h.runner.resume();
+      await run;
+      expect(Date.now() - t0).toBeGreaterThanOrEqual(1400);
+      expect(h.runner.getState().stepStatuses).toEqual({ a: 'done', b: 'done' });
+
+      // 单步：执行第一步后暂停，再单步执行第二步
+      h.runner.step('sleepy');
+      await new Promise((r) => setTimeout(r, 900));
+      expect(h.runner.getState()).toMatchObject({ status: 'paused', stepStatuses: { a: 'done', b: 'pending' } });
+      await h.runner.stop();
+      expect(h.runner.getState().status).toBe('idle');
+      expect(h.text()).toContain('已停止');
+    } finally {
+      await h.session.close();
+    }
+  }, 30_000);
+
+  it('重试耗尽后中止；跳过策略继续执行', async () => {
+    const base = demoConfig(fx.host);
+    const failing = (id: string, policy: 'retry' | 'skip') => ({
+      id, type: 'assert' as const, name: '', enabled: true, autoClosePopup: 'inherit' as const, timeoutMs: 1000,
+      onFailure: { policy, retries: 2, retryIntervalMs: 50 },
+      condition: { kind: 'script' as const, expression: 'false', framePath: [], negate: false },
+    });
+    const flow = (id: string, policy: 'retry' | 'skip'): Flow => ({
+      id, name: id, steps: [failing(`${id}-1`, policy), { ...failing(`${id}-2`, 'skip'), condition: { kind: 'script', expression: 'true', framePath: [], negate: false } }],
+      repeat: { mode: 'once', times: 1, intervalMs: 0 },
+    });
+    const h = await harness({ ...base, flows: [flow('r', 'retry'), flow('k', 'skip')] });
+    try {
+      await h.session.page.goto(`${fx.host}/index.html`);
+      await expect(h.runner.start('r')).rejects.toThrow(/失败/);
+      expect(h.text().match(/次重试/g)).toHaveLength(2);
+      await h.runner.start('k');
+      expect(h.runner.getState().stepStatuses).toEqual({ 'k-1': 'skipped', 'k-2': 'done' });
+    } finally {
+      await h.session.close();
+    }
+  }, 30_000);
+});
