@@ -2,12 +2,14 @@
  * 目标定位、遮挡检测、点击与条件判断。
  *
  * - 支持多层 iframe（framePath），跨域 iframe 同样适用。
- * - 坐标统一使用顶层页面视口的 CSS 像素（Playwright boundingBox 已含 iframe 偏移）。
+ * - 坐标统一使用顶层页面视口的 CSS 像素。不用 Playwright boundingBox：它对 iframe 内元素
+ *   漏算了 iframe 的边框与内边距，这里逐层累加各 iframe 内容区原点。
  * - 遮挡检测从顶层文档逐层向内：每层检查点击点处最上层元素是否为下一层 iframe / 目标本身。
  */
 import type { CDPSession, Frame, FrameLocator, Locator, Page } from 'playwright-core';
-import { hitTestElement, type HitPoint } from '../../inject-script/hit-test';
+import { clientRect, contentOrigin, hitTestElement, type HitPoint } from '../../inject-script/hit-test';
 import { aspectDrift, regionClickPoint } from '../../shared/canvas-coords';
+import { describeCondition } from '../../shared/describe';
 import { matchUrl } from '../../shared/url-matcher';
 import { interpolate } from '../../shared/variables';
 import type { CanvasRegion, Condition, DomComponent, Target, UrlBinding } from '../../shared/types';
@@ -34,6 +36,22 @@ export async function resolveFrame(page: Page, framePath: readonly string[]): Pr
     if (!frame) return null;
   }
   return frame;
+}
+
+/** 元素在顶层页面视口中的矩形 */
+async function pageBox(page: Page, framePath: readonly string[], target: Locator) {
+  let scope: Scope = page;
+  let ox = 0;
+  let oy = 0;
+  for (const sel of framePath) {
+    const iframe = scope.locator(sel).first();
+    const o = await iframe.evaluate(contentOrigin, undefined, QUICK);
+    ox += o.x;
+    oy += o.y;
+    scope = iframe.contentFrame();
+  }
+  const r = await target.evaluate(clientRect, undefined, QUICK);
+  return { x: r.x + ox, y: r.y + oy, w: r.w, h: r.h };
 }
 
 /** 逐层命中测试；返回遮挡物描述，未被遮挡返回 null */
@@ -68,6 +86,7 @@ function checkBinding(ctx: RunContext, binding: UrlBinding): Probe {
 class ConfigError extends Error {}
 
 export function findDom(ctx: RunContext, id: string): DomComponent {
+  if (!id) throw new ConfigError('未选择 DOM 组件');
   const c = ctx.config.domComponents.find((x) => x.id === id);
   if (!c) throw new ConfigError(`DOM 组件不存在（${id}）`);
   if (!c.selector.trim()) throw new ConfigError(`DOM 组件「${c.name}」未设置选择器`);
@@ -75,6 +94,7 @@ export function findDom(ctx: RunContext, id: string): DomComponent {
 }
 
 export function findRegion(ctx: RunContext, id: string): CanvasRegion {
+  if (!id) throw new ConfigError('未选择 Canvas 区域');
   const r = ctx.config.canvasRegions.find((x) => x.id === id);
   if (!r) throw new ConfigError(`Canvas 区域不存在（${id}）`);
   if (!r.canvasSelector.trim()) throw new ConfigError(`Canvas 区域「${r.name}」未设置宿主 canvas 选择器`);
@@ -86,11 +106,6 @@ export const domLocator = (ctx: RunContext, c: DomComponent) =>
 
 const canvasLocator = (ctx: RunContext, r: CanvasRegion) =>
   scopeFor(ctx.page, r.framePath).locator(r.canvasSelector).first();
-
-export function targetLabel(ctx: RunContext, t: Target): string {
-  if (t.kind === 'dom') return `DOM「${ctx.config.domComponents.find((x) => x.id === t.componentId)?.name ?? t.componentId}」`;
-  return `Canvas「${ctx.config.canvasRegions.find((x) => x.id === t.regionId)?.name ?? t.regionId}」`;
-}
 
 const aspectWarned = new WeakMap<RunContext, Set<string>>();
 
@@ -105,9 +120,9 @@ export async function locateTarget(ctx: RunContext, target: Target): Promise<Pro
       if ((await loc.count()) === 0) return fail('未找到元素');
       if (!(await loc.isVisible())) return fail('元素不可见');
       await loc.scrollIntoViewIfNeeded(QUICK).catch(() => undefined);
-      const box = await loc.boundingBox(QUICK);
-      if (!box || box.width === 0 || box.height === 0) return fail('元素尺寸为 0');
-      const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      const box = await pageBox(ctx.page, c.framePath, loc);
+      if (box.w === 0 || box.h === 0) return fail('元素尺寸为 0');
+      const point = { x: box.x + box.w / 2, y: box.y + box.h / 2 };
       const occluder = await findOccluder(ctx.page, c.framePath, loc, point);
       return occluder ? fail(`被遮挡：${occluder}`) : ok(point);
     }
@@ -118,17 +133,17 @@ export async function locateTarget(ctx: RunContext, target: Target): Promise<Pro
     const loc = canvasLocator(ctx, r);
     if ((await loc.count()) === 0) return fail('未找到宿主 canvas');
     await loc.scrollIntoViewIfNeeded(QUICK).catch(() => undefined);
-    const box = await loc.boundingBox(QUICK);
-    if (!box || box.width === 0 || box.height === 0) return fail('画布尚未就绪');
-    if (r.captureSize && aspectDrift(r.captureSize, { width: box.width, height: box.height }) > 0.02) {
+    const box = await pageBox(ctx.page, r.framePath, loc);
+    if (box.w === 0 || box.h === 0) return fail('画布尚未就绪');
+    if (r.captureSize && aspectDrift(r.captureSize, { width: box.w, height: box.h }) > 0.02) {
       const warned = aspectWarned.get(ctx) ?? new Set<string>();
       aspectWarned.set(ctx, warned);
       if (!warned.has(r.id)) {
         warned.add(r.id);
-        ctx.log('warn', `Canvas「${r.name}」宽高比与采集时不同（采集 ${r.captureSize.width}×${r.captureSize.height}，当前 ${Math.round(box.width)}×${Math.round(box.height)}），点击位置可能偏移`);
+        ctx.log('warn', `Canvas「${r.name}」宽高比与采集时不同（采集 ${r.captureSize.width}×${r.captureSize.height}，当前 ${Math.round(box.w)}×${Math.round(box.h)}），点击位置可能偏移`);
       }
     }
-    const point = regionClickPoint(r.rect, r.clickPoint, { x: box.x, y: box.y, w: box.width, h: box.height });
+    const point = regionClickPoint(r.rect, r.clickPoint, box);
     const occluder = await findOccluder(ctx.page, r.framePath, loc, point);
     return occluder ? fail(`被遮挡：${occluder}`) : ok(point);
   } catch (e) {
@@ -163,24 +178,6 @@ export async function clickAt(ctx: RunContext, point: HitPoint): Promise<void> {
 }
 
 // ───────────────────────── 条件 ─────────────────────────
-
-export function describeCondition(ctx: RunContext, c: Condition): string {
-  const not = c.negate ? '非 ' : '';
-  switch (c.kind) {
-    case 'domVisible':
-      return `${not}${targetLabel(ctx, { kind: 'dom', componentId: c.componentId })} 可见`;
-    case 'domText': {
-      const op = { equals: '等于', contains: '包含', regex: '匹配' }[c.matchMode];
-      return `${not}${targetLabel(ctx, { kind: 'dom', componentId: c.componentId })} 文本${op}「${c.pattern}」`;
-    }
-    case 'urlMatch':
-      return `${not}网址匹配 ${c.binding.pattern}`;
-    case 'canvasReady':
-      return `${not}${targetLabel(ctx, { kind: 'canvas', regionId: c.regionId })} 画布就绪`;
-    case 'script':
-      return `${not}脚本 ${c.expression}`;
-  }
-}
 
 /** 条件当前是否成立（不含取反）；detail 说明不成立的原因 */
 async function evaluateRaw(ctx: RunContext, c: Condition): Promise<{ value: boolean; detail: string }> {
@@ -224,6 +221,7 @@ async function evaluateRaw(ctx: RunContext, c: Condition): Promise<{ value: bool
       return { value: ready, detail: ready ? '画布已就绪' : '画布尺寸为 0' };
     }
     case 'script': {
+      if (!c.expression.trim()) throw new ConfigError('脚本表达式为空');
       const frame = await resolveFrame(ctx.page, c.framePath);
       if (!frame) return { value: false, detail: '未找到 iframe' };
       const value = Boolean(await frame.evaluate(c.expression));
@@ -239,8 +237,8 @@ export async function checkCondition(ctx: RunContext, c: Condition): Promise<Pro
     r = await evaluateRaw(ctx, c);
   } catch (e) {
     if (e instanceof ConfigError) throw e;
-    return fail(`${describeCondition(ctx, c)}：${(e as Error).message.split('\n')[0]}`);
+    return fail(`${describeCondition(ctx.config, c)}：${(e as Error).message.split('\n')[0]}`);
   }
   const value = c.negate ? !r.value : r.value;
-  return value ? ok(undefined) : fail(`${describeCondition(ctx, c)} 不成立（${r.detail}）`);
+  return value ? ok(undefined) : fail(`${describeCondition(ctx.config, c)} 不成立（${r.detail}）`);
 }

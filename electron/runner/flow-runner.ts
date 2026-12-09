@@ -10,8 +10,9 @@ import type { AppConfig, Flow, Step } from '../../shared/types';
 import type { BrowserSession } from '../browser/sessions';
 import { sleep, StopError, type RunContext } from './context';
 import { PopupGuard } from './popup-guard';
-import { describeStep, executeStep } from './steps';
-import { checkCondition, describeCondition } from './targets';
+import { describeCondition, describeStep } from '../../shared/describe';
+import { executeStep } from './steps';
+import { checkCondition } from './targets';
 
 export interface FlowRunnerDeps {
   getSession(): BrowserSession | null;
@@ -151,7 +152,7 @@ export class FlowRunner {
         if (repeat.stopWhen) {
           const r = await checkCondition(ctx, repeat.stopWhen);
           if (r.ok) {
-            this.log('info', `满足停止条件「${describeCondition(ctx, repeat.stopWhen)}」，结束循环`);
+            this.log('info', `满足停止条件「${describeCondition(ctx.config, repeat.stopWhen)}」，结束循环`);
             break;
           }
         }
@@ -188,7 +189,7 @@ export class FlowRunner {
   }
 
   private async runStep(ctx: RunContext, step: Step, index: number, guard: PopupGuard): Promise<void> {
-    const label = step.name ? `步骤 ${index + 1}「${step.name}」` : `步骤 ${index + 1} · ${describeStep(ctx, step)}`;
+    const label = step.name ? `步骤 ${index + 1}「${step.name}」` : `步骤 ${index + 1} · ${describeStep(ctx.config, step)}`;
     const { policy, retries, retryIntervalMs } = step.onFailure;
     this.setState({ currentStepId: step.id });
     this.setStepStatus(step.id, 'running');

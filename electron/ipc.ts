@@ -7,6 +7,7 @@ import { IPC } from '../shared/ipc';
 import type { AppController } from './app-controller';
 
 const FlowId = z.string().min(1);
+const PickMode = z.enum(['idle', 'pickDom', 'pickCanvas', 'drawRegion']);
 const Url = z.string().min(1);
 const Area = z.object({
   x: z.number().finite(),
@@ -44,4 +45,6 @@ export function registerIpc(win: BrowserWindow, ctl: AppController): void {
   handle(IPC.resume, () => ctl.runner.resume());
   handle(IPC.stop, () => ctl.runner.stop());
   handle(IPC.getRunnerState, () => ctl.runner.getState());
+  handle(IPC.setPickMode, (mode: unknown) => ctl.setPickMode(PickMode.parse(mode)));
+  handle(IPC.setEditingRegion, (id: unknown) => ctl.setEditingRegion(z.string().min(1).nullable().parse(id)));
 }

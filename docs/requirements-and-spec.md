@@ -51,8 +51,12 @@
 - **版本管理**：本地 `git init` 并提交，不推送。
 - **数据目录覆盖**：环境变量 `SNOOPY_DATA_DIR` 可指定数据目录（测试、多套配置）。截图保存在数据目录 `screenshots/` 下。
 
+- **采集与标记（阶段三）**：注入脚本运行在页面每个 frame（含跨域 iframe）里，覆盖层放在关闭的 Shadow DOM 中，默认不拦截鼠标；取色器 / canvas 点选 / 画框采集后由主进程逐层反查 iframe 路径并自动回填，绑定网址默认填当前页路径（精确匹配）。展开某个 Canvas 区域即可在页面上拖动、八向缩放其标记框。流程运行期间标记层锁定（不可编辑、不可采集），避免挡住真实点击。H5 模式下采集/编辑时临时关闭“鼠标模拟触摸”，否则悬停与拖拽无效。
+- **iframe 坐标**：不使用 Playwright `boundingBox`（它漏算 iframe 的边框与内边距），改为逐层累加 iframe 内容区原点。
+
 ## 5. 开发命令
 - `pnpm dev`：开发模式启动；`pnpm build`：构建到 `out/`。
-- `pnpm test`：单元测试；`pnpm test:e2e`：构建后用本机 Chrome 与 Electron 跑端到端（测试页见 `tests/fixtures/`：跨域 iframe 内 canvas、倒计时、广告弹窗）。
+- `pnpm test`：单元测试；`pnpm test:e2e`：构建后用本机 Chrome 与 Electron 跑端到端，按文件顺序执行（应用有单实例锁）。测试页见 `tests/fixtures/`：跨域 iframe 内 canvas、倒计时、广告弹窗。
+- 目录：`shared/`（类型、URL 匹配、坐标、描述、IPC/覆盖层协议）、`inject-script/`（注入页面：命中测试、选择器生成、取色器/画框/标记框）、`electron/`（主进程、浏览器会话、覆盖层管理、执行器）、`src/`（React 三栏界面）、`build/`（注入脚本打包插件）。
 
 请先阅读以上全部需求并结合附带界面图，先完成**阶段一（目录结构、`shared/types.ts`、`shared/url-matcher.ts`、`shared/canvas-coords.ts` 与本地配置读写）**，确认无误后再推进阶段二、阶段三。

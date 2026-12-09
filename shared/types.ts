@@ -10,6 +10,8 @@ import { z } from 'zod';
 export const CONFIG_VERSION = 1;
 
 const id = z.string().min(1);
+/** 对其它实体的引用；允许为空（界面上“未选择”），执行时报错 */
+const ref = z.string().default('');
 /** 比例值，0~1 */
 const ratio = z.number().min(0).max(1);
 const ms = (def: number) => z.number().int().min(0).default(def);
@@ -93,8 +95,8 @@ export type CanvasRegion = z.infer<typeof CanvasRegionSchema>;
 
 /** 可被点击的目标：DOM 组件或 Canvas 区域 */
 export const TargetSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('dom'), componentId: id }),
-  z.object({ kind: z.literal('canvas'), regionId: id }),
+  z.object({ kind: z.literal('dom'), componentId: ref }),
+  z.object({ kind: z.literal('canvas'), regionId: ref }),
 ]);
 export type Target = z.infer<typeof TargetSchema>;
 
@@ -104,10 +106,10 @@ const negate = z.boolean().default(false);
 
 /** 用于条件等待、断言、循环停止条件、弹窗识别 */
 export const ConditionSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('domVisible'), componentId: id, negate }),
+  z.object({ kind: z.literal('domVisible'), componentId: ref, negate }),
   z.object({
     kind: z.literal('domText'),
-    componentId: id,
+    componentId: ref,
     /** 可含 {{变量}} */
     pattern: z.string(),
     matchMode: z.enum(['equals', 'contains', 'regex']).default('equals'),
@@ -115,9 +117,9 @@ export const ConditionSchema = z.discriminatedUnion('kind', [
   }),
   z.object({ kind: z.literal('urlMatch'), binding: UrlBindingSchema, negate }),
   /** 区域所属 canvas 已挂载且尺寸非 0 */
-  z.object({ kind: z.literal('canvasReady'), regionId: id, negate }),
+  z.object({ kind: z.literal('canvasReady'), regionId: ref, negate }),
   /** 页面（或指定 iframe）内表达式为真，例如 window.game?.state === 'ready' */
-  z.object({ kind: z.literal('script'), expression: z.string().min(1), framePath, negate }),
+  z.object({ kind: z.literal('script'), expression: z.string().default(''), framePath, negate }),
 ]);
 export type Condition = z.infer<typeof ConditionSchema>;
 
@@ -150,7 +152,7 @@ export const StepSchema = z.discriminatedUnion('type', [
   z.object({
     ...stepBase,
     type: z.literal('input'),
-    componentId: id,
+    componentId: ref,
     value: z.string().default(''),
     clear: z.boolean().default(true),
   }),
@@ -158,7 +160,7 @@ export const StepSchema = z.discriminatedUnion('type', [
   z.object({ ...stepBase, type: z.literal('assert'), condition: ConditionSchema }),
   z.object({ ...stepBase, type: z.literal('sleep'), durationMs: ms(1000) }),
   /** Playwright 键名，如 Enter / Escape / Control+A */
-  z.object({ ...stepBase, type: z.literal('pressKey'), key: z.string().min(1) }),
+  z.object({ ...stepBase, type: z.literal('pressKey'), key: z.string().default('') }),
   z.object({ ...stepBase, type: z.literal('screenshot') }),
 ]);
 export type Step = z.infer<typeof StepSchema>;
@@ -189,7 +191,7 @@ export type Flow = z.infer<typeof FlowSchema>;
 
 export const CloseActionSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('click'), target: TargetSchema }),
-  z.object({ kind: z.literal('key'), key: z.string().min(1) }),
+  z.object({ kind: z.literal('key'), key: z.string().default('') }),
 ]);
 export type CloseAction = z.infer<typeof CloseActionSchema>;
 

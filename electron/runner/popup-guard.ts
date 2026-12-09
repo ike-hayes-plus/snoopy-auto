@@ -37,6 +37,7 @@ export class PopupGuard {
       const name = rule.name || rule.id;
       try {
         if (rule.close.kind === 'key') {
+          if (!rule.close.key.trim()) throw new Error('未设置按键');
           await this.ctx.page.keyboard.press(rule.close.key);
         } else {
           const at = await locateTarget(this.ctx, rule.close.target);

@@ -1,0 +1,373 @@
+/**
+ * 注入被测页面每个 frame 的脚本：标记框、取色器、canvas 点选、画框与拖动/八向缩放。
+ *
+ * - 覆盖层放在关闭的 Shadow DOM 中，默认不拦截鼠标（pointer-events: none），
+ *   只有处于编辑状态的区域框可交互；遮挡检测会忽略覆盖层。
+ * - 只处理本 frame 文档内的元素；iframe 路径由主进程补全。
+ * - 文档开始解析时即被注入（documentElement 可能尚不存在），覆盖层按需创建并在被页面移除后重建。
+ */
+import {
+  clampRect,
+  moveRect,
+  rectFromPoints,
+  resizeRect,
+  toPixelRect,
+  toRatioRect,
+  type Rect,
+  type ResizeHandle,
+} from '../shared/canvas-coords';
+import {
+  OVERLAY_ATTR,
+  type DomMarker,
+  type FrameMarkers,
+  type InjectApi,
+  type InjectEvent,
+  type PickMode,
+  type RegionMarker,
+} from '../shared/overlay';
+import type { Size } from '../shared/types';
+import { selectorFor } from './selector';
+
+declare global {
+  interface Window {
+    __snoopy?: InjectApi;
+    __snoopyEmit?: (e: InjectEvent) => unknown;
+  }
+}
+
+const HANDLES: ResizeHandle[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
+const MIN_DRAW = 4;
+
+const CSS_TEXT = `
+:host { all: initial; }
+.box { position: fixed; box-sizing: border-box; border: 2px solid var(--c); display: none; pointer-events: none;
+  background: color-mix(in srgb, var(--c) 14%, transparent); }
+.box.show { display: block; }
+.box.dom { border-style: dashed; background: transparent; }
+.box.editable { pointer-events: auto; cursor: move; touch-action: none; }
+.label { position: absolute; left: -2px; bottom: 100%; margin-bottom: 3px; padding: 1px 6px; border-radius: 3px;
+  background: var(--c); color: #fff; white-space: nowrap; font: 12px/1.5 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; }
+.box.flip .label { bottom: auto; top: 100%; margin: 3px 0 0; }
+.h { position: absolute; width: 9px; height: 9px; margin: -4.5px 0 0 -4.5px; box-sizing: border-box;
+  background: #fff; border: 2px solid var(--c); display: none; }
+.editable .h { display: block; }
+.h[data-h=nw] { left: 0; top: 0; cursor: nwse-resize; } .h[data-h=n] { left: 50%; top: 0; cursor: ns-resize; }
+.h[data-h=ne] { left: 100%; top: 0; cursor: nesw-resize; } .h[data-h=e] { left: 100%; top: 50%; cursor: ew-resize; }
+.h[data-h=se] { left: 100%; top: 100%; cursor: nwse-resize; } .h[data-h=s] { left: 50%; top: 100%; cursor: ns-resize; }
+.h[data-h=sw] { left: 0; top: 100%; cursor: nesw-resize; } .h[data-h=w] { left: 0; top: 50%; cursor: ew-resize; }
+.cross { position: absolute; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%;
+  border: 2px solid #fff; box-shadow: 0 0 0 1.5px var(--c); box-sizing: border-box; }
+.dom .cross, .pick .cross, .hint .cross, .drawing .cross { display: none; }
+.box.dom .label, .box.dom.flip .label { left: 100%; bottom: auto; top: -2px; margin: 0 0 0 4px; font-size: 11px; opacity: .92; }
+`;
+
+function install(): InjectApi {
+  let mode: PickMode = 'idle';
+  let markers: FrameMarkers = { regions: [], doms: [] };
+  let host: HTMLElement | null = null;
+  let root: ShadowRoot | null = null;
+  const boxes = new Map<string, HTMLElement>();
+  let raf = 0;
+
+  /** 取色器悬停的元素 */
+  let hover: Element | null = null;
+  /** 画框 / 编辑中的拖拽 */
+  let drag:
+    | { kind: 'draw'; canvas: HTMLCanvasElement; start: { x: number; y: number }; current: Rect }
+    | { kind: 'edit'; id: string; canvas: Element; handle: ResizeHandle | 'move'; origin: { x: number; y: number }; start: Rect; current: Rect }
+    | null = null;
+
+  const emit = (e: InjectEvent) => void window.__snoopyEmit?.(e);
+
+  function ensureRoot(): ShadowRoot | null {
+    if (host?.isConnected && root) return root;
+    const parent = document.documentElement;
+    if (!parent) return null;
+    host = document.createElement('snoopy-overlay');
+    host.setAttribute(OVERLAY_ATTR, '');
+    host.style.cssText = 'all:initial;position:fixed;inset:0;pointer-events:none;z-index:2147483647;';
+    root = host.attachShadow({ mode: 'closed' });
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(CSS_TEXT);
+    root.adoptedStyleSheets = [sheet];
+    boxes.clear();
+    parent.appendChild(host);
+    return root;
+  }
+
+  function boxFor(key: string, cls: string): HTMLElement | null {
+    const r = ensureRoot();
+    if (!r) return null;
+    let box = boxes.get(key);
+    if (!box) {
+      box = document.createElement('div');
+      box.className = `box ${cls}`;
+      const label = document.createElement('div');
+      label.className = 'label';
+      box.appendChild(label);
+      const cross = document.createElement('div');
+      cross.className = 'cross';
+      box.appendChild(cross);
+      for (const h of HANDLES) {
+        const el = document.createElement('div');
+        el.className = 'h';
+        el.dataset.h = h;
+        box.appendChild(el);
+      }
+      if (key.startsWith('region:')) box.addEventListener('pointerdown', (e) => startEdit(e, key.slice(7)));
+      r.appendChild(box);
+      boxes.set(key, box);
+    }
+    return box;
+  }
+
+  function place(box: HTMLElement, x: number, y: number, w: number, h: number, label: string, color: string) {
+    box.style.left = `${x}px`;
+    box.style.top = `${y}px`;
+    box.style.width = `${w}px`;
+    box.style.height = `${h}px`;
+    box.style.setProperty('--c', color);
+    box.classList.toggle('flip', y < 22);
+    (box.firstChild as HTMLElement).textContent = label;
+    box.classList.add('show');
+  }
+
+  function query(selector: string): Element | null {
+    try {
+      return document.querySelector(selector);
+    } catch {
+      return null;
+    }
+  }
+
+  /** 元素存在、可见且尺寸非 0 时返回其视口矩形 */
+  function readyRect(el: Element | null): DOMRect | null {
+    if (!el || !el.isConnected) return null;
+    const r = el.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return null;
+    const style = getComputedStyle(el);
+    if (style.visibility === 'hidden' || style.display === 'none') return null;
+    return r;
+  }
+
+  function renderRegion(m: RegionMarker, used: Set<string>): boolean {
+    const canvas = query(m.canvasSelector);
+    const cr = readyRect(canvas);
+    if (!cr || !m.visible) return !!cr;
+    const key = `region:${m.id}`;
+    const box = boxFor(key, 'region');
+    if (!box) return true;
+    used.add(key);
+    const px = drag?.kind === 'edit' && drag.id === m.id ? drag.current : toPixelRect(m.rect, { width: cr.width, height: cr.height });
+    place(box, cr.left + px.x, cr.top + px.y, px.w, px.h, `${m.label} · ${Math.round(px.w)}×${Math.round(px.h)}`, m.color);
+    box.classList.toggle('editable', m.editable && mode === 'idle');
+    const cross = box.children[1] as HTMLElement;
+    cross.style.left = `${m.clickPoint.x * 100}%`;
+    cross.style.top = `${m.clickPoint.y * 100}%`;
+    return true;
+  }
+
+  function renderDom(m: DomMarker, used: Set<string>): boolean {
+    const r = readyRect(query(m.selector));
+    if (!r || !m.visible) return !!r;
+    const key = `dom:${m.id}`;
+    const box = boxFor(key, 'dom');
+    if (box) {
+      used.add(key);
+      place(box, r.left, r.top, r.width, r.height, m.label, '#38bdf8');
+    }
+    return true;
+  }
+
+  function render(): Record<string, boolean> {
+    const used = new Set<string>();
+    const ready: Record<string, boolean> = {};
+    for (const m of markers.regions) ready[m.id] = renderRegion(m, used);
+    for (const m of markers.doms) ready[m.id] = renderDom(m, used);
+
+    if ((mode === 'pickDom' || mode === 'pickCanvas') && hover) {
+      const r = readyRect(hover);
+      const box = r && boxFor('pick', 'pick');
+      if (r && box) {
+        used.add('pick');
+        place(box, r.left, r.top, r.width, r.height, selectorFor(hover), '#f59e0b');
+      }
+    }
+    if (mode === 'drawRegion') {
+      document.querySelectorAll('canvas').forEach((c, i) => {
+        const r = readyRect(c);
+        const box = r && boxFor(`hint:${i}`, 'hint');
+        if (r && box) {
+          used.add(`hint:${i}`);
+          place(box, r.left, r.top, r.width, r.height, '在画布上拖拽画框', '#f59e0b');
+          box.style.background = 'transparent';
+          box.style.borderStyle = 'dashed';
+        }
+      });
+      if (drag?.kind === 'draw') {
+        const cr = drag.canvas.getBoundingClientRect();
+        const box = boxFor('drawing', 'region drawing');
+        if (box) {
+          used.add('drawing');
+          const p = drag.current;
+          place(box, cr.left + p.x, cr.top + p.y, p.w, p.h, `${Math.round(p.w)}×${Math.round(p.h)}`, '#22c55e');
+        }
+      }
+    }
+    for (const [key, box] of boxes) if (!used.has(key)) box.classList.remove('show');
+    return ready;
+  }
+
+  function loop() {
+    render();
+    const active = mode !== 'idle' || markers.regions.some((m) => m.visible) || markers.doms.some((m) => m.visible);
+    raf = active ? requestAnimationFrame(loop) : 0;
+  }
+
+  function kick() {
+    if (!raf) raf = requestAnimationFrame(loop);
+  }
+
+  // ───────────── 编辑：拖动 / 八向缩放 ─────────────
+
+  function startEdit(e: PointerEvent, id: string) {
+    const m = markers.regions.find((x) => x.id === id);
+    const canvas = m && query(m.canvasSelector);
+    const cr = readyRect(canvas ?? null);
+    if (!m || !canvas || !cr || !m.editable || mode !== 'idle') return;
+    e.preventDefault();
+    e.stopPropagation();
+    const handle = ((e.target as HTMLElement).dataset.h as ResizeHandle | undefined) ?? 'move';
+    const start = toPixelRect(m.rect, { width: cr.width, height: cr.height });
+    drag = { kind: 'edit', id, canvas, handle, origin: { x: e.clientX, y: e.clientY }, start, current: start };
+    kick();
+  }
+
+  function canvasAt(x: number, y: number): HTMLCanvasElement | null {
+    return (document.elementsFromPoint(x, y).find((el) => el instanceof HTMLCanvasElement) as HTMLCanvasElement) ?? null;
+  }
+
+  function sizeOf(el: Element): Size {
+    const r = el.getBoundingClientRect();
+    return { width: Math.round(r.width * 100) / 100, height: Math.round(r.height * 100) / 100 };
+  }
+
+  function onPointerMove(e: PointerEvent) {
+    if (drag) {
+      e.stopImmediatePropagation();
+      e.preventDefault();
+      if (drag.kind === 'edit') {
+        const bounds = sizeOf(drag.canvas);
+        const dx = e.clientX - drag.origin.x;
+        const dy = e.clientY - drag.origin.y;
+        drag.current =
+          drag.handle === 'move' ? moveRect(drag.start, dx, dy, bounds) : resizeRect(drag.start, drag.handle, dx, dy, bounds);
+      } else {
+        const cr = drag.canvas.getBoundingClientRect();
+        drag.current = clampRect(rectFromPoints(drag.start, { x: e.clientX - cr.left, y: e.clientY - cr.top }), cr);
+      }
+      return;
+    }
+    if (mode === 'pickDom' || mode === 'pickCanvas') {
+      e.stopImmediatePropagation();
+      hover = pickTarget(e.clientX, e.clientY);
+    }
+  }
+
+  function onPointerUp(e: PointerEvent) {
+    if (!drag) return;
+    e.stopImmediatePropagation();
+    e.preventDefault();
+    const d = drag;
+    drag = null;
+    const size = sizeOf(d.canvas);
+    if (d.kind === 'edit') {
+      const rect = toRatioRect(d.current, size);
+      const m = markers.regions.find((x) => x.id === d.id);
+      if (m) m.rect = rect; // 主进程回推新配置前先保持在新位置
+      emit({ type: 'regionEdited', id: d.id, rect, size });
+    } else if (d.current.w >= MIN_DRAW && d.current.h >= MIN_DRAW) {
+      emit({ type: 'regionDrawn', selector: selectorFor(d.canvas), rect: toRatioRect(d.current, size), size });
+    }
+  }
+
+  // ───────────── 采集模式 ─────────────
+
+  function pickTarget(x: number, y: number): Element | null {
+    const stack = document.elementsFromPoint(x, y).filter((el) => !el.hasAttribute(OVERLAY_ATTR));
+    if (mode === 'pickCanvas') return stack.find((el) => el instanceof HTMLCanvasElement) ?? null;
+    const top = stack[0] ?? null;
+    // iframe 内部由该 iframe 自己的脚本处理
+    return top && top.tagName !== 'IFRAME' && top !== document.documentElement && top !== document.body ? top : null;
+  }
+
+  function onPointerDown(e: PointerEvent) {
+    if (mode === 'drawRegion') {
+      e.stopImmediatePropagation();
+      e.preventDefault();
+      const canvas = canvasAt(e.clientX, e.clientY);
+      if (!canvas) return;
+      const cr = canvas.getBoundingClientRect();
+      const start = { x: e.clientX - cr.left, y: e.clientY - cr.top };
+      drag = { kind: 'draw', canvas, start, current: { ...start, w: 0, h: 0 } };
+      kick();
+    } else if (mode === 'pickDom' || mode === 'pickCanvas') {
+      e.stopImmediatePropagation();
+    }
+  }
+
+  function onClick(e: MouseEvent) {
+    if (mode === 'idle') return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (mode === 'drawRegion') return;
+    const el = pickTarget(e.clientX, e.clientY);
+    if (!el) return;
+    if (mode === 'pickCanvas') emit({ type: 'canvasPicked', selector: selectorFor(el), size: sizeOf(el) });
+    else emit({ type: 'domPicked', selector: selectorFor(el), text: (el.textContent ?? '').trim().slice(0, 30) });
+  }
+
+  /** 采集模式下吞掉页面交互，防止跳转、提交、弹窗等副作用 */
+  function onBlocked(e: Event) {
+    if (mode === 'idle') return;
+    e.stopImmediatePropagation();
+    if (e.type === 'mousedown' || e.type === 'submit' || e.type === 'contextmenu' || e.type === 'auxclick') e.preventDefault();
+  }
+
+  function onKey(e: KeyboardEvent) {
+    if (mode !== 'idle' && e.key === 'Escape') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      emit({ type: 'pickCancelled' });
+    }
+  }
+
+  const opts = { capture: true, passive: false } as const;
+  window.addEventListener('pointerdown', onPointerDown, opts);
+  window.addEventListener('pointermove', onPointerMove, opts);
+  window.addEventListener('pointerup', onPointerUp, opts);
+  window.addEventListener('pointercancel', onPointerUp, opts);
+  window.addEventListener('click', onClick, opts);
+  window.addEventListener('keydown', onKey, opts);
+  for (const t of ['mousedown', 'mouseup', 'pointerup', 'touchstart', 'touchend', 'dblclick', 'auxclick', 'contextmenu', 'submit'])
+    window.addEventListener(t, onBlocked, opts);
+
+  return {
+    setMode(next) {
+      mode = next;
+      hover = null;
+      if (drag?.kind === 'draw') drag = null;
+      document.documentElement?.style.setProperty('cursor', next === 'idle' ? '' : 'crosshair');
+      kick();
+    },
+    setMarkers(next) {
+      markers = next;
+      const ready = render();
+      kick();
+      return ready;
+    },
+    selectorFor,
+  };
+}
+
+if (!window.__snoopy) window.__snoopy = install();

@@ -5,8 +5,10 @@ import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { app, WebContentsView, type BrowserWindow } from 'electron';
 import type { BrowserState, LoadConfigResult, LogEntry, RunnerState, ViewArea } from '../shared/ipc';
+import type { ComponentStatuses, OverlayEvent, PickMode } from '../shared/overlay';
 import { createDefaultConfig, type AppConfig } from '../shared/types';
 import { interpolate } from '../shared/variables';
+import { OverlayController } from './browser/overlay';
 import { EmbeddedSession, launchChrome, type BrowserSession } from './browser/sessions';
 import { loadConfig, saveConfig } from './config-store';
 import { FlowRunner } from './runner/flow-runner';
@@ -15,6 +17,8 @@ export interface ControllerEvents {
   log(entry: LogEntry): void;
   runnerState(state: RunnerState): void;
   browserState(state: BrowserState): void;
+  overlayEvent(e: OverlayEvent): void;
+  componentStatus(s: ComponentStatuses): void;
 }
 
 const TARGET_PARTITION = 'persist:snoopy-target';
@@ -22,6 +26,7 @@ const TARGET_PARTITION = 'persist:snoopy-target';
 export class AppController {
   private config: AppConfig = createDefaultConfig();
   private session: BrowserSession | null = null;
+  private overlay: OverlayController | null = null;
   private view: WebContentsView | null = null;
   private viewArea: ViewArea | null = null;
   readonly runner: FlowRunner;
@@ -36,7 +41,10 @@ export class AppController {
       getConfig: () => this.config,
       screenshotDir: join(dataDir, 'screenshots'),
       onLog: (e) => events.log(e),
-      onState: (s) => events.runnerState(s),
+      onState: (s) => {
+        events.runnerState(s);
+        void this.overlay?.setLocked(s.status !== 'idle');
+      },
     });
     win.on('resize', () => void this.layout());
   }
@@ -61,6 +69,7 @@ export class AppController {
     if (this.session && (prev.pageMode !== next.pageMode || prev.viewport.width !== next.viewport.width || prev.viewport.height !== next.viewport.height)) {
       await this.layout();
     }
+    void this.overlay?.sync();
     return this.config;
   }
 
@@ -68,7 +77,13 @@ export class AppController {
 
   browserState(): BrowserState {
     const page = this.session?.page;
-    return page && !page.isClosed() ? { open: true, kind: this.session!.kind, url: page.url() } : { open: false };
+    if (!page || page.isClosed()) return { open: false };
+    return {
+      open: true,
+      kind: this.session!.kind,
+      url: page.url(),
+      scale: this.session instanceof EmbeddedSession ? this.session.pointerScale : undefined,
+    };
   }
 
   private emitBrowserState(): void {
@@ -80,6 +95,11 @@ export class AppController {
     await this.closeBrowser();
     const settings = this.config.browser;
     this.session = settings.kind === 'chrome' ? await launchChrome(settings) : await this.openEmbedded();
+
+    this.overlay = await OverlayController.attach(this.session, () => this.config, {
+      event: (e) => this.events.overlayEvent(e),
+      status: (s) => this.events.componentStatus(s),
+    });
 
     const page = this.session.page;
     page.on('framenavigated', (f) => {
@@ -133,6 +153,8 @@ export class AppController {
     if (!session) return;
     if (this.runner.getState().status !== 'idle') await this.runner.stop();
     this.session = null;
+    this.overlay?.dispose();
+    this.overlay = null;
     await session.close().catch(() => undefined);
     this.destroyView();
     this.log('info', '浏览器已关闭');
@@ -154,6 +176,16 @@ export class AppController {
     await page.goto(r.text, { waitUntil: 'domcontentloaded' });
   }
 
+  async setPickMode(mode: PickMode): Promise<void> {
+    if (!this.overlay) throw new Error('请先打开浏览器');
+    if (mode !== 'idle' && this.runner.getState().status !== 'idle') throw new Error('流程运行中，不能采集');
+    await this.overlay.setMode(mode);
+  }
+
+  async setEditingRegion(id: string | null): Promise<void> {
+    await this.overlay?.setEditingRegion(id);
+  }
+
   setViewArea(area: ViewArea): void {
     this.viewArea = area;
     void this.layout();
@@ -173,6 +205,7 @@ export class AppController {
       height: Math.round(vh * scale),
     });
     await this.session.emulate(this.config.browser, scale).catch((e) => this.log('warn', `视口模拟失败：${(e as Error).message}`));
+    this.emitBrowserState();
   }
 }
 

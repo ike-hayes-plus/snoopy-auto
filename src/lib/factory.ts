@@ -1,0 +1,85 @@
+/**
+ * 新建实体的默认值。统一经 schema 解析，保证与主进程校验一致。
+ */
+import {
+  CanvasRegionSchema,
+  ConditionSchema,
+  DomComponentSchema,
+  FlowSchema,
+  PopupRuleSchema,
+  StepSchema,
+  VariableSchema,
+  type AppConfig,
+  type CanvasRegion,
+  type Condition,
+  type DomComponent,
+  type Flow,
+  type PopupRule,
+  type Step,
+  type StepType,
+  type Variable,
+} from '../../shared/types';
+
+export const uid = () => crypto.randomUUID().slice(0, 8);
+
+export const REGION_COLORS = ['#22c55e', '#f97316', '#a855f7', '#3b82f6', '#ef4444', '#eab308', '#06b6d4', '#ec4899'];
+
+export function nextName(prefix: string, existing: readonly { name: string }[]): string {
+  const names = new Set(existing.map((x) => x.name));
+  for (let i = existing.length + 1; ; i++) if (!names.has(`${prefix}${i}`)) return `${prefix}${i}`;
+}
+
+export function pathOf(url: string | undefined): string {
+  if (!url) return '';
+  try {
+    const u = new URL(url);
+    return u.protocol.startsWith('http') ? u.pathname : '';
+  } catch {
+    return '';
+  }
+}
+
+export const newVariable = (cfg: AppConfig): Variable =>
+  VariableSchema.parse({ id: uid(), name: nextName('变量', cfg.variables) });
+
+export const newDom = (cfg: AppConfig, init: Partial<DomComponent> = {}): DomComponent =>
+  DomComponentSchema.parse({ id: uid(), name: nextName('DOM ', cfg.domComponents), ...init });
+
+export const newRegion = (cfg: AppConfig, init: Partial<CanvasRegion> = {}): CanvasRegion =>
+  CanvasRegionSchema.parse({
+    id: uid(),
+    name: nextName('区域 ', cfg.canvasRegions),
+    color: REGION_COLORS[cfg.canvasRegions.length % REGION_COLORS.length],
+    rect: { x: 0.25, y: 0.4, w: 0.5, h: 0.15 },
+    ...init,
+  });
+
+export const newCondition = (kind: Condition['kind'] = 'domVisible'): Condition =>
+  ConditionSchema.parse(kind === 'urlMatch' ? { kind, binding: {} } : kind === 'domText' ? { kind, pattern: '' } : { kind });
+
+export const newPopupRule = (cfg: AppConfig): PopupRule =>
+  PopupRuleSchema.parse({
+    id: uid(),
+    name: nextName('弹窗 ', cfg.popup.rules),
+    detect: newCondition('domVisible'),
+    close: { kind: 'click', target: { kind: 'dom' } },
+  });
+
+export function newStep(type: StepType, cfg: AppConfig): Step {
+  const base = { id: uid(), type };
+  switch (type) {
+    case 'navigate':
+      return StepSchema.parse({ ...base, url: cfg.browser.url });
+    case 'click':
+      return StepSchema.parse({ ...base, target: { kind: cfg.canvasRegions.length && !cfg.domComponents.length ? 'canvas' : 'dom' } });
+    case 'wait':
+    case 'assert':
+      return StepSchema.parse({ ...base, condition: newCondition() });
+    case 'pressKey':
+      return StepSchema.parse({ ...base, key: 'Enter' });
+    default:
+      return StepSchema.parse(base);
+  }
+}
+
+export const newFlow = (cfg: AppConfig): Flow => FlowSchema.parse({ id: uid(), name: nextName('流程 ', cfg.flows) });

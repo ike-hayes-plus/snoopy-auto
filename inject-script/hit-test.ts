@@ -24,7 +24,8 @@ export interface HitResult {
  * @param point el 所在文档的视口坐标
  */
 export function hitTestElement(el: Element, point: HitPoint): HitResult {
-  const top = el.ownerDocument.elementFromPoint(point.x, point.y);
+  // 跳过本工具的标记覆盖层（属性名同 shared/overlay.ts 的 OVERLAY_ATTR，此处须写死）
+  const top = el.ownerDocument.elementsFromPoint(point.x, point.y).find((e) => !e.hasAttribute('data-snoopy-overlay'));
   const hit = !!top && (top === el || el.contains(top));
   let occluder: string | undefined;
   if (!hit) {
@@ -45,4 +46,20 @@ export function hitTestElement(el: Element, point: HitPoint): HitResult {
       y: point.y - rect.top - el.clientTop - parseFloat(style.paddingTop || '0'),
     },
   };
+}
+
+/** iframe 内容区左上角在其所在文档视口中的坐标（含边框与内边距） */
+export function contentOrigin(el: Element): HitPoint {
+  const rect = el.getBoundingClientRect();
+  const style = getComputedStyle(el);
+  return {
+    x: rect.left + el.clientLeft + parseFloat(style.paddingLeft || '0'),
+    y: rect.top + el.clientTop + parseFloat(style.paddingTop || '0'),
+  };
+}
+
+/** 元素在其所在文档视口中的矩形 */
+export function clientRect(el: Element): { x: number; y: number; w: number; h: number } {
+  const r = el.getBoundingClientRect();
+  return { x: r.left, y: r.top, w: r.width, h: r.height };
 }

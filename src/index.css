@@ -1,0 +1,18 @@
+@import "tailwindcss";
+
+@theme {
+  --color-app: #0b0f17;
+  --color-panel: #111826;
+  --color-panel-2: #151d2c;
+  --color-line: #232d3f;
+  --color-field: #0c121c;
+  --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+  --font-mono: "SF Mono", Menlo, Consolas, monospace;
+}
+
+html, body, #root { height: 100%; }
+body { margin: 0; background: var(--color-app); color: #d6deeb; font-family: var(--font-sans); font-size: 13px; user-select: none; }
+input, textarea, select { user-select: text; }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb { background: #2a3548; border-radius: 4px; }
+::-webkit-scrollbar-track { background: transparent; }

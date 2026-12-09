@@ -1,0 +1,197 @@
+/**
+ * 可复用的配置编辑器：绑定网址、iframe 路径、点击目标、条件。
+ */
+import { Link } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { CONDITION_KIND_LABEL } from '../../shared/describe';
+import { validateBinding } from '../../shared/url-matcher';
+import { interpolate } from '../../shared/variables';
+import type { Condition, Target, UrlBinding } from '../../shared/types';
+import { newCondition, pathOf } from '../lib/factory';
+import { useStore } from '../store';
+import { Button, Check, Field, Input, Select, TextArea } from './ui';
+
+const MATCH_MODES: { value: UrlBinding['matchMode']; label: string }[] = [
+  { value: 'exact', label: '精确' },
+  { value: 'prefix', label: '前缀' },
+  { value: 'contains', label: '包含' },
+  { value: 'wildcard', label: '通配 *' },
+  { value: 'regex', label: '正则' },
+];
+
+/** 绑定网址：可手填，也可一键填入当前页或从配置网址选择 */
+export function BindingEditor({ value, onChange, label = '绑定网址' }: { value: UrlBinding; onChange(v: UrlBinding): void; label?: string }) {
+  const { config, browser } = useStore();
+  const urlVars = config.variables.filter((v) => v.kind === 'url');
+  const resolved = { ...value, pattern: interpolate(value.pattern, config.variables).text };
+  const error = validateBinding(resolved);
+  const current = pathOf(browser.url);
+
+  return (
+    <Field
+      label={label}
+      error={error}
+      hint={value.pattern ? '以 / 开头只比路径，以 http(s):// 开头比完整网址；可用 {{变量}}' : '留空表示不限页面（不建议，可能跨页面误操作）'}
+    >
+      <div className="flex gap-1.5">
+        <Input value={value.pattern} placeholder="/login 或 https://…" onChange={(e) => onChange({ ...value, pattern: e.target.value })} />
+        <Button
+          className="px-2"
+          title={current ? `填入当前页路径 ${current}` : '浏览器未打开'}
+          disabled={!current}
+          onClick={() => onChange({ ...value, pattern: current, matchMode: 'exact' })}
+        >
+          <Link size={13} />
+          当前页
+        </Button>
+      </div>
+      <div className="mt-1.5 flex items-center gap-1.5">
+        <Select
+          className="w-auto flex-1"
+          value=""
+          disabled={!urlVars.length}
+          onChange={(e) => e.target.value && onChange({ ...value, pattern: `{{${e.target.value}}}`, matchMode: 'prefix', ignoreQuery: true })}
+        >
+          <option value="">{urlVars.length ? '选配置网址…' : '无网址变量'}</option>
+          {urlVars.map((v) => (
+            <option key={v.id} value={v.name}>
+              {v.name}：{v.value}
+            </option>
+          ))}
+        </Select>
+        <Select className="w-24" value={value.matchMode} onChange={(e) => onChange({ ...value, matchMode: e.target.value as UrlBinding['matchMode'] })}>
+          {MATCH_MODES.map((m) => (
+            <option key={m.value} value={m.value}>
+              {m.label}
+            </option>
+          ))}
+        </Select>
+        <Check checked={value.ignoreQuery} onChange={(v) => onChange({ ...value, ignoreQuery: v })} label="忽略参数" />
+      </div>
+    </Field>
+  );
+}
+
+/** iframe 路径：每行一层，从外到内；失焦时提交（避免输入换行被立即清掉） */
+export function FramePathEditor({ value, onChange }: { value: string[]; onChange(v: string[]): void }) {
+  const joined = value.join('\n');
+  const [text, setText] = useState(joined);
+  useEffect(() => setText(joined), [joined]);
+  return (
+    <Field label="iframe 路径" hint="每行一层 iframe 的选择器，从外到内；留空表示在顶层页面。采集时自动填写。">
+      <TextArea
+        value={text}
+        placeholder="（顶层页面）"
+        rows={Math.max(1, value.length)}
+        onChange={(e) => setText(e.target.value)}
+        onBlur={() => onChange(text.split('\n').map((s) => s.trim()).filter(Boolean))}
+      />
+    </Field>
+  );
+}
+
+/** 选择点击目标（DOM 组件或 Canvas 区域） */
+export function TargetSelect({ value, onChange }: { value: Target; onChange(v: Target): void }) {
+  const { config } = useStore();
+  const current = value.kind === 'dom' ? `dom:${value.componentId}` : `canvas:${value.regionId}`;
+  return (
+    <Select
+      value={current === 'dom:' || current === 'canvas:' ? '' : current}
+      onChange={(e) => {
+        const [kind, id = ''] = e.target.value.split(':');
+        onChange(kind === 'canvas' ? { kind: 'canvas', regionId: id } : { kind: 'dom', componentId: id });
+      }}
+    >
+      <option value="">（请选择目标）</option>
+      <optgroup label="DOM 组件">
+        {config.domComponents.map((c) => (
+          <option key={c.id} value={`dom:${c.id}`}>
+            {c.name || c.selector}
+          </option>
+        ))}
+      </optgroup>
+      <optgroup label="Canvas 区域">
+        {config.canvasRegions.map((r) => (
+          <option key={r.id} value={`canvas:${r.id}`}>
+            {r.name}
+          </option>
+        ))}
+      </optgroup>
+    </Select>
+  );
+}
+
+export function DomSelect({ value, onChange }: { value: string; onChange(id: string): void }) {
+  const { config } = useStore();
+  return (
+    <Select value={value} onChange={(e) => onChange(e.target.value)}>
+      <option value="">（请选择 DOM 组件）</option>
+      {config.domComponents.map((c) => (
+        <option key={c.id} value={c.id}>
+          {c.name || c.selector}
+        </option>
+      ))}
+    </Select>
+  );
+}
+
+export function ConditionEditor({ value, onChange }: { value: Condition; onChange(v: Condition): void }) {
+  const { config } = useStore();
+  return (
+    <div className="space-y-2 rounded-md border border-line/70 bg-black/15 p-2">
+      <div className="flex items-center gap-2">
+        <Select
+          className="flex-1"
+          value={value.kind}
+          onChange={(e) => onChange({ ...newCondition(e.target.value as Condition['kind']), negate: value.negate })}
+        >
+          {Object.entries(CONDITION_KIND_LABEL).map(([k, label]) => (
+            <option key={k} value={k}>
+              {label}
+            </option>
+          ))}
+        </Select>
+        <Check checked={value.negate} onChange={(negate) => onChange({ ...value, negate })} label="取反" />
+      </div>
+
+      {(value.kind === 'domVisible' || value.kind === 'domText') && (
+        <DomSelect value={value.componentId} onChange={(componentId) => onChange({ ...value, componentId })} />
+      )}
+      {value.kind === 'domText' && (
+        <div className="flex gap-1.5">
+          <Select
+            className="w-20"
+            value={value.matchMode}
+            onChange={(e) => onChange({ ...value, matchMode: e.target.value as typeof value.matchMode })}
+          >
+            <option value="equals">等于</option>
+            <option value="contains">包含</option>
+            <option value="regex">正则</option>
+          </Select>
+          <Input value={value.pattern} placeholder="如 00:00 或 {{变量}}" onChange={(e) => onChange({ ...value, pattern: e.target.value })} />
+        </div>
+      )}
+      {value.kind === 'urlMatch' && <BindingEditor label="网址规则" value={value.binding} onChange={(binding) => onChange({ ...value, binding })} />}
+      {value.kind === 'canvasReady' && (
+        <Select value={value.regionId} onChange={(e) => onChange({ ...value, regionId: e.target.value })}>
+          <option value="">（请选择 Canvas 区域）</option>
+          {config.canvasRegions.map((r) => (
+            <option key={r.id} value={r.id}>
+              {r.name}
+            </option>
+          ))}
+        </Select>
+      )}
+      {value.kind === 'script' && (
+        <>
+          <TextArea
+            value={value.expression}
+            placeholder="window.game?.state === 'ready'"
+            onChange={(e) => onChange({ ...value, expression: e.target.value })}
+          />
+          <FramePathEditor value={value.framePath} onChange={(framePath) => onChange({ ...value, framePath })} />
+        </>
+      )}
+    </div>
+  );
+}

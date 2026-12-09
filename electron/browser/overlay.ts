@@ -1,0 +1,263 @@
+/**
+ * 标记与采集管理（主进程侧）。
+ *
+ * - 在页面所有 frame 注入 inject-script，并通过 Playwright binding 接收其事件。
+ * - 门禁：总开关 / 单条开关开启，且顶层网址匹配绑定、所属 iframe 已找到，才把标记下发到对应 frame；
+ *   元素/画布是否就绪由注入脚本逐帧判断，未就绪不显示。
+ * - 定时同步（含就绪状态汇总），页面跳转、iframe 加载时立即同步。
+ * - 页面发来的事件不可信，经 schema 校验后才补全 framePath 转给界面。
+ */
+import type { Frame, Page } from 'playwright-core';
+import injectCode from 'virtual:inject-script';
+import { z } from 'zod';
+import type { ComponentStatuses, FrameMarkers, InjectApi, OverlayEvent, PickMode } from '../../shared/overlay';
+import { EMIT_BINDING } from '../../shared/overlay';
+import { RatioRectSchema, SizeSchema, type AppConfig, type UrlBinding } from '../../shared/types';
+import { matchUrl } from '../../shared/url-matcher';
+import { interpolate } from '../../shared/variables';
+import { resolveFrame } from '../runner/targets';
+import { EmbeddedSession, type BrowserSession } from './sessions';
+
+const SYNC_INTERVAL_MS = 1000;
+
+const InjectEventSchema = z.discriminatedUnion('type', [
+  z.object({ type: z.literal('domPicked'), selector: z.string().min(1).max(2000), text: z.string().max(200) }),
+  z.object({ type: z.literal('canvasPicked'), selector: z.string().min(1).max(2000), size: SizeSchema }),
+  z.object({ type: z.literal('regionDrawn'), selector: z.string().min(1).max(2000), rect: RatioRectSchema, size: SizeSchema }),
+  z.object({ type: z.literal('regionEdited'), id: z.string().min(1), rect: RatioRectSchema, size: SizeSchema }),
+  z.object({ type: z.literal('pickCancelled') }),
+]);
+
+type Win = Window & { __snoopy?: InjectApi };
+
+/** 调用 frame 内的注入接口；脚本缺失时先注入再重试。frame 已销毁时返回 undefined */
+async function callInject<K extends 'setMode' | 'setMarkers'>(
+  frame: Frame,
+  name: K,
+  arg: Parameters<InjectApi[K]>[0],
+): Promise<ReturnType<InjectApi[K]> | undefined> {
+  const call = () =>
+    frame.evaluate(
+      ([n, a]) => {
+        const api = (window as Win).__snoopy;
+        return api ? { ok: true as const, value: (api[n] as (x: unknown) => unknown)(a) } : { ok: false as const };
+      },
+      [name, arg] as const,
+    );
+  try {
+    let r = await call();
+    if (!r.ok) {
+      await frame.evaluate(injectCode);
+      r = await call();
+    }
+    return r.ok ? (r.value as ReturnType<InjectApi[K]>) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function ensureInjected(frame: Frame): Promise<void> {
+  if (!(await frame.evaluate(() => !!(window as Win).__snoopy))) await frame.evaluate(injectCode);
+}
+
+/** 从 frame 逐层向上，求出 iframe 路径（每层 iframe 在其父文档中的唯一选择器） */
+export async function framePathOf(frame: Frame): Promise<string[]> {
+  const path: string[] = [];
+  for (let f = frame; f.parentFrame(); f = f.parentFrame()!) {
+    await ensureInjected(f.parentFrame()!);
+    const handle = await f.frameElement();
+    path.unshift(await handle.evaluate((el) => (window as Win).__snoopy!.selectorFor(el as Element)));
+    await handle.dispose();
+  }
+  return path;
+}
+
+export interface OverlayListener {
+  event(e: OverlayEvent): void;
+  status(s: ComponentStatuses): void;
+}
+
+export class OverlayController {
+  private mode: PickMode = 'idle';
+  private editingRegionId: string | null = null;
+  /** 流程运行中：禁止编辑与采集，避免可交互的标记框挡住真实点击 */
+  private locked = false;
+  private timer: ReturnType<typeof setInterval> | null = null;
+  private syncing: Promise<void> | null = null;
+  private queued: Promise<void> | null = null;
+  private lastStatus = '';
+
+  private constructor(
+    private readonly session: BrowserSession,
+    private readonly getConfig: () => AppConfig,
+    private readonly listener: OverlayListener,
+  ) {}
+
+  private get page(): Page {
+    return this.session.page;
+  }
+
+  static async attach(session: BrowserSession, getConfig: () => AppConfig, listener: OverlayListener): Promise<OverlayController> {
+    const ctl = new OverlayController(session, getConfig, listener);
+    const page = session.page;
+    await page.exposeBinding(EMIT_BINDING, (source, payload: unknown) => void ctl.handle(source.frame, payload));
+    await page.addInitScript({ content: injectCode });
+    await Promise.all(page.frames().map((f) => f.evaluate(injectCode).catch(() => undefined)));
+    const resync = () => void ctl.sync();
+    page.on('framenavigated', resync);
+    page.on('load', resync);
+    page.on('frameattached', resync);
+    ctl.timer = setInterval(resync, SYNC_INTERVAL_MS);
+    void ctl.sync();
+    return ctl;
+  }
+
+  dispose(): void {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+  }
+
+  get pickMode(): PickMode {
+    return this.mode;
+  }
+
+  async setMode(mode: PickMode): Promise<void> {
+    if (this.locked && mode !== 'idle') return;
+    this.mode = mode;
+    await this.updatePointerMode();
+    await Promise.all(this.page.frames().map((f) => callInject(f, 'setMode', mode)));
+  }
+
+  async setEditingRegion(id: string | null): Promise<void> {
+    this.editingRegionId = id;
+    await this.updatePointerMode();
+    await this.sync();
+  }
+
+  async setLocked(locked: boolean): Promise<void> {
+    if (this.locked === locked) return;
+    this.locked = locked;
+    if (locked && this.mode !== 'idle') await this.setMode('idle');
+    await this.updatePointerMode();
+    await this.sync();
+  }
+
+  private get editing(): string | null {
+    return this.locked ? null : this.editingRegionId;
+  }
+
+  /** 采集/编辑时让鼠标保持鼠标语义（H5 模式默认把鼠标模拟成触摸，悬停与拖拽会失效） */
+  private async updatePointerMode(): Promise<void> {
+    if (this.session instanceof EmbeddedSession) {
+      await this.session.setMouseAsTouch(this.mode === 'idle' && !this.editing).catch(() => undefined);
+    }
+  }
+
+  private async handle(frame: Frame, payload: unknown): Promise<void> {
+    const parsed = InjectEventSchema.safeParse(payload);
+    if (!parsed.success) return;
+    const e = parsed.data;
+    if (e.type !== 'regionEdited') {
+      // 采集类事件只在对应模式下接受，完成或取消后回到空闲
+      const expected: Record<string, PickMode> = { domPicked: 'pickDom', canvasPicked: 'pickCanvas', regionDrawn: 'drawRegion' };
+      if (e.type !== 'pickCancelled' && expected[e.type] !== this.mode) return;
+      await this.setMode('idle');
+    } else if (e.id !== this.editing) {
+      return;
+    }
+    let framePath: string[];
+    try {
+      framePath = await framePathOf(frame);
+    } catch {
+      return;
+    }
+    // regionEdited 不在此同步：注入脚本已本地保持新位置，界面保存配置后会触发同步（避免用旧配置弹回）
+    this.listener.event({ ...e, framePath, pageUrl: this.page.url() });
+  }
+
+  /**
+   * 串行同步。进行中再次调用时排队一次（多次调用合并），返回的 Promise 在“包含本次调用之后状态”的那轮同步完成时结束。
+   */
+  sync(): Promise<void> {
+    if (!this.syncing) {
+      const run = this.doSync().catch(() => undefined);
+      this.syncing = run;
+      void run.then(() => {
+        if (this.syncing === run) this.syncing = null;
+      });
+      return run;
+    }
+    this.queued ??= this.syncing.then(() => {
+      this.queued = null;
+      return this.sync();
+    });
+    return this.queued;
+  }
+
+  private async doSync(): Promise<void> {
+    const page = this.page;
+    if (page.isClosed()) return;
+    const cfg = this.getConfig();
+    const url = page.url();
+    const bound = (b: UrlBinding) => matchUrl(url, { ...b, pattern: interpolate(b.pattern, cfg.variables).text });
+
+    const frames = new Map<string, Promise<Frame | null>>();
+    const frameOf = (path: string[]) => {
+      const key = JSON.stringify(path);
+      if (!frames.has(key)) frames.set(key, resolveFrame(page, path).catch(() => null));
+      return frames.get(key)!;
+    };
+
+    const status: ComponentStatuses = {};
+    const byFrame = new Map<Frame, FrameMarkers>();
+    const slot = (f: Frame) => {
+      let m = byFrame.get(f);
+      if (!m) byFrame.set(f, (m = { regions: [], doms: [] }));
+      return m;
+    };
+
+    for (const r of cfg.canvasRegions) {
+      if (!bound(r.binding)) {
+        status[r.id] = 'otherPage';
+        continue;
+      }
+      const frame = await frameOf(r.framePath);
+      status[r.id] = 'notFound';
+      if (!frame || !r.canvasSelector.trim()) continue;
+      slot(frame).regions.push({
+        id: r.id,
+        label: r.name || '未命名区域',
+        color: r.color,
+        canvasSelector: r.canvasSelector,
+        rect: r.rect,
+        clickPoint: r.clickPoint,
+        visible: cfg.showMarkers && r.showMarker,
+        editable: r.id === this.editing,
+      });
+    }
+    for (const d of cfg.domComponents) {
+      if (!bound(d.binding)) {
+        status[d.id] = 'otherPage';
+        continue;
+      }
+      const frame = await frameOf(d.framePath);
+      status[d.id] = 'notFound';
+      if (!frame || !d.selector.trim()) continue;
+      slot(frame).doms.push({ id: d.id, label: d.name || d.selector, selector: d.selector, visible: cfg.showMarkers });
+    }
+
+    // 每个 frame 都下发（空标记用于清除旧框）
+    await Promise.all(
+      page.frames().map(async (f) => {
+        const ready = await callInject(f, 'setMarkers', byFrame.get(f) ?? { regions: [], doms: [] });
+        if (ready) for (const [id, ok] of Object.entries(ready)) if (ok) status[id] = 'ready';
+      }),
+    );
+
+    const key = JSON.stringify(status);
+    if (key !== this.lastStatus) {
+      this.lastStatus = key;
+      this.listener.status(status);
+    }
+  }
+}

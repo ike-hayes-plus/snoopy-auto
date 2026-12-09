@@ -1,6 +1,7 @@
 /**
  * 主进程 ↔ 渲染进程契约。preload 按此暴露 window.snoopy。
  */
+import type { ComponentStatuses, OverlayEvent, PickMode } from './overlay';
 import type { AppConfig, BrowserSettings } from './types';
 
 export type RunStatus = 'idle' | 'running' | 'paused' | 'stopping';
@@ -31,6 +32,8 @@ export interface BrowserState {
   open: boolean;
   kind?: BrowserSettings['kind'];
   url?: string;
+  /** 内置浏览器的显示缩放比例 */
+  scale?: number;
 }
 
 /** 中央视口在窗口内的区域（CSS 像素），内嵌页面按比例缩放居中放入 */
@@ -67,9 +70,16 @@ export interface SnoopyApi {
   stop(): Promise<void>;
   getRunnerState(): Promise<RunnerState>;
 
+  /** 进入采集模式；采集完成/取消（Esc）后自动回到 idle，并通过 onOverlayEvent 通知 */
+  setPickMode(mode: PickMode): Promise<void>;
+  /** 指定可在页面上拖动/缩放的 Canvas 区域；null 取消 */
+  setEditingRegion(id: string | null): Promise<void>;
+
   onLog(cb: (entry: LogEntry) => void): () => void;
   onRunnerState(cb: (state: RunnerState) => void): () => void;
   onBrowserState(cb: (state: BrowserState) => void): () => void;
+  onOverlayEvent(cb: (e: OverlayEvent) => void): () => void;
+  onComponentStatus(cb: (s: ComponentStatuses) => void): () => void;
 }
 
 export const IPC = {
@@ -86,8 +96,12 @@ export const IPC = {
   resume: 'runner:resume',
   stop: 'runner:stop',
   getRunnerState: 'runner:state',
+  setPickMode: 'overlay:pick-mode',
+  setEditingRegion: 'overlay:editing-region',
   // 主进程 → 渲染进程事件
   evLog: 'event:log',
   evRunnerState: 'event:runner-state',
   evBrowserState: 'event:browser-state',
+  evOverlay: 'event:overlay',
+  evComponentStatus: 'event:component-status',
 } as const;

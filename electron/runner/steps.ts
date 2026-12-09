@@ -6,34 +6,13 @@ import { join } from 'node:path';
 import type { Step } from '../../shared/types';
 import { poll, sleep, type Probe, type RunContext } from './context';
 import { PopupGuard, popupEnabled } from './popup-guard';
-import { checkCondition, clickAt, describeCondition, domLocator, findDom, locateTarget, resolveText, targetLabel } from './targets';
+import { checkCondition, clickAt, domLocator, findDom, locateTarget, resolveText } from './targets';
 
 const ACTION_POLL_MS = 200;
 
 function must<T>(p: Probe<T>): T {
   if (!p.ok) throw new Error(p.reason);
   return p.value;
-}
-
-export function describeStep(ctx: RunContext, step: Step): string {
-  switch (step.type) {
-    case 'navigate':
-      return `打开网页 ${step.url}`;
-    case 'click':
-      return `点击 ${targetLabel(ctx, step.target)}`;
-    case 'input':
-      return `输入到 ${targetLabel(ctx, { kind: 'dom', componentId: step.componentId })}`;
-    case 'wait':
-      return `等待 ${describeCondition(ctx, step.condition)}`;
-    case 'assert':
-      return `断言 ${describeCondition(ctx, step.condition)}`;
-    case 'sleep':
-      return `延时 ${step.durationMs}ms`;
-    case 'pressKey':
-      return `按键 ${step.key}`;
-    case 'screenshot':
-      return '截图';
-  }
 }
 
 export async function executeStep(ctx: RunContext, step: Step, guard: PopupGuard): Promise<void> {
@@ -87,6 +66,7 @@ export async function executeStep(ctx: RunContext, step: Step, guard: PopupGuard
       return;
 
     case 'pressKey':
+      if (!step.key.trim()) throw new Error('未设置按键');
       await sweep();
       await ctx.page.keyboard.press(step.key);
       return;

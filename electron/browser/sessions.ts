@@ -56,6 +56,8 @@ export interface EmbeddedTarget {
 export class EmbeddedSession implements BrowserSession {
   readonly kind = 'builtin' as const;
   pointerScale = 1;
+  private h5 = false;
+  private mouseAsTouch = true;
 
   private constructor(
     private readonly browser: Browser,
@@ -90,8 +92,19 @@ export class EmbeddedSession implements BrowserSession {
     this.pointerScale = scale;
     await this.cdp.send('Emulation.setTouchEmulationEnabled', { enabled: h5, maxTouchPoints: h5 ? 5 : undefined });
     // 让用户在内嵌视图里的鼠标操作也按触摸处理（与 DevTools 设备模式一致）
-    await this.cdp.send('Emulation.setEmitTouchEventsForMouse', { enabled: h5, configuration: 'mobile' });
+    this.h5 = h5;
+    await this.applyMouseAsTouch();
     await this.cdp.send('Emulation.setUserAgentOverride', { userAgent: h5 ? IPHONE_UA : this.defaultUserAgent });
+  }
+
+  /** H5 模式下是否把用户的鼠标操作模拟成触摸；采集/编辑标记时需关闭 */
+  async setMouseAsTouch(enabled: boolean): Promise<void> {
+    this.mouseAsTouch = enabled;
+    await this.applyMouseAsTouch();
+  }
+
+  private applyMouseAsTouch() {
+    return this.cdp.send('Emulation.setEmitTouchEventsForMouse', { enabled: this.h5 && this.mouseAsTouch, configuration: 'mobile' });
   }
 
   /** 只断开 Playwright 连接；内嵌视图由主进程销毁 */

@@ -21,9 +21,13 @@ const api: SnoopyApi = {
   resume: () => ipcRenderer.invoke(IPC.resume),
   stop: () => ipcRenderer.invoke(IPC.stop),
   getRunnerState: () => ipcRenderer.invoke(IPC.getRunnerState),
+  setPickMode: (mode) => ipcRenderer.invoke(IPC.setPickMode, mode),
+  setEditingRegion: (id) => ipcRenderer.invoke(IPC.setEditingRegion, id),
   onLog: (cb) => subscribe(IPC.evLog, cb),
   onRunnerState: (cb) => subscribe(IPC.evRunnerState, cb),
   onBrowserState: (cb) => subscribe(IPC.evBrowserState, cb),
+  onOverlayEvent: (cb) => subscribe(IPC.evOverlay, cb),
+  onComponentStatus: (cb) => subscribe(IPC.evComponentStatus, cb),
 };
 
 contextBridge.exposeInMainWorld('snoopy', api);

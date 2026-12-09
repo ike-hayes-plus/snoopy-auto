@@ -1,0 +1,152 @@
+/**
+ * 界面端到端：预置配置启动应用，经界面打开内置浏览器、运行流程、采集回填。需先 pnpm build。
+ */
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import electronPath from 'electron';
+import { _electron, type ElectronApplication, type Page } from 'playwright-core';
+import { afterAll, beforeAll, expect, it } from 'vitest';
+import type { AppConfig } from '../shared/types';
+import { demoConfig } from './fixtures/demo-config';
+import { startFixtures, type FixtureServers } from './fixtures/server';
+
+let fx: FixtureServers;
+let app: ElectronApplication;
+let ui: Page;
+let dataDir: string;
+const shot = (name: string) => join(tmpdir(), name);
+
+beforeAll(async () => {
+  fx = await startFixtures();
+  dataDir = await mkdtemp(join(tmpdir(), 'snoopy-ui-'));
+  const config = demoConfig(fx.host);
+  config.browser.url = '{{host}}/index.html';
+  config.activeFlowId = 'main';
+  await writeFile(join(dataDir, 'config.json'), JSON.stringify(config));
+  app = await _electron.launch({
+    executablePath: electronPath as unknown as string,
+    args: [join(import.meta.dirname, '..')],
+    env: { ...process.env, SNOOPY_DATA_DIR: dataDir },
+  });
+  ui = await app.firstWindow();
+  await ui.getByText('环境与变量配置').waitFor();
+}, 60_000);
+
+afterAll(async () => {
+  await app?.close();
+  await fx?.close();
+});
+
+/** 内嵌视图对应的 Playwright 页面 */
+const viewPage = async () => {
+  for (let i = 0; i < 50; i++) {
+    const p = app.windows().find((w) => w.url().startsWith(fx.host));
+    if (p) return p;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error('未找到内嵌页面');
+};
+
+const savedConfig = async (): Promise<AppConfig> => JSON.parse(await readFile(join(dataDir, 'config.json'), 'utf8'));
+
+/** 主界面与内嵌视图合成的整窗截图（原生视图不在主界面截图里） */
+async function captureWindow(name: string) {
+  const shots = await app.evaluate(async ({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows()[0]!;
+    const v = win.contentView.children[0] as Electron.WebContentsView | undefined;
+    const [width, height] = win.getContentSize();
+    return {
+      ui: (await win.webContents.capturePage()).toDataURL(),
+      view: v ? (await v.webContents.capturePage()).toDataURL() : '',
+      bounds: v?.getBounds(),
+      size: { width, height },
+    };
+  });
+  const png = await ui.evaluate(async (s) => {
+    const load = (src: string) => new Promise<HTMLImageElement>((r) => { const i = new Image(); i.onload = () => r(i); i.src = src; });
+    const c = document.createElement('canvas');
+    c.width = s.size.width!;
+    c.height = s.size.height!;
+    const g = c.getContext('2d')!;
+    g.drawImage(await load(s.ui), 0, 0, c.width, c.height);
+    if (s.view && s.bounds) g.drawImage(await load(s.view), s.bounds.x, s.bounds.y, s.bounds.width, s.bounds.height);
+    return c.toDataURL('image/png').split(',')[1]!;
+  }, shots);
+  await writeFile(shot(name), Buffer.from(png, 'base64'));
+}
+
+async function captureView(name: string) {
+  const b64 = await app.evaluate(async ({ BrowserWindow }) => {
+    const v = BrowserWindow.getAllWindows()[0]!.contentView.children[0] as Electron.WebContentsView | undefined;
+    return v ? (await v.webContents.capturePage()).toPNG().toString('base64') : '';
+  });
+  if (b64) await writeFile(shot(name), Buffer.from(b64, 'base64'));
+}
+
+it('初始界面展示预置配置', async () => {
+  await ui.screenshot({ path: shot('snoopy-ui-initial.png') });
+  await expect(ui.getByText('账号框').count()).resolves.toBeGreaterThan(0);
+  await expect(ui.getByText('领奖按钮').count()).resolves.toBeGreaterThan(0);
+  await expect(ui.locator('select').filter({ hasText: '登录领奖' }).count()).resolves.toBe(1);
+});
+
+it('打开内置浏览器后组件状态变为已就绪', async () => {
+  await ui.getByRole('button', { name: '打开', exact: true }).click();
+  await ui.getByText('已就绪').first().waitFor({ timeout: 15_000 });
+  await expect(ui.getByText('缩放：')).toBeDefined();
+  await ui.screenshot({ path: shot('snoopy-ui-opened.png') });
+}, 30_000);
+
+it('点击运行流程，步骤全部完成', async () => {
+  await ui.getByRole('button', { name: '运行流程' }).click();
+  await ui.getByText('流程「登录领奖」执行完成').waitFor({ timeout: 30_000 });
+  await expect(ui.getByText('已完成').count()).resolves.toBe(8);
+  await ui.screenshot({ path: shot('snoopy-ui-run.png') });
+  await captureView('snoopy-ui-view-run.png');
+  await captureWindow('snoopy-ui-window-run.png');
+}, 40_000);
+
+it('取色器采集回填为新 DOM 组件（含绑定网址）', async () => {
+  await ui.getByRole('button', { name: '取色器采集' }).click();
+  await ui.getByText('取色器：在页面中点击要采集的元素').waitFor();
+  const view = await viewPage();
+  // 在页面内模拟一次点击采集（真实点击已在 overlay 端到端测试覆盖）
+  await view.evaluate(() => (window as any).__snoopyEmit({ type: 'domPicked', selector: '#status', text: '已登录' }));
+  await ui.getByText('已采集 DOM：#status').waitFor();
+  await new Promise((r) => setTimeout(r, 600));
+  const cfg = await savedConfig();
+  expect(cfg.domComponents.at(-1)).toMatchObject({ name: '已登录', selector: '#status', framePath: [], binding: { pattern: '/index.html', matchMode: 'exact' } });
+});
+
+it('展开 Canvas 区域进入编辑，页面拖动结果回写配置', async () => {
+  await ui.getByText('领奖按钮').first().click();
+  await ui.getByText('展开时可在页面上拖动标记框').waitFor();
+  await new Promise((r) => setTimeout(r, 1200));
+  await captureView('snoopy-ui-view-editing.png');
+  const view = await viewPage();
+  const game = view.frames().find((f) => f.url().includes('game.html'))!;
+  await game.evaluate(() => (window as any).__snoopyEmit({ type: 'regionEdited', id: 'claim', rect: { x: 0.2, y: 0.7, w: 0.6, h: 0.12 }, size: { width: 300, height: 400 } }));
+  await new Promise((r) => setTimeout(r, 800));
+  const cfg = await savedConfig();
+  expect(cfg.canvasRegions.find((r) => r.id === 'claim')!.rect).toEqual({ x: 0.2, y: 0.7, w: 0.6, h: 0.12 });
+  await ui.screenshot({ path: shot('snoopy-ui-editing.png') });
+}, 30_000);
+
+it('H5 内嵌视图中用真实鼠标取色（采集期间鼠标不被模拟成触摸）', async () => {
+  await ui.getByRole('button', { name: '取色器采集' }).click();
+  await ui.getByText('取色器：在页面中点击要采集的元素').waitFor();
+  const view = await viewPage();
+  const box = await view.evaluate(() => {
+    const r = document.getElementById('ad-close')!.closest('body')!.querySelector('#submit')!.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  });
+  const scale: number = await ui.evaluate(async () => (await (window as any).snoopy.getBrowserState()).scale);
+  // CDP 输入坐标按缩放后的视图像素解释
+  await view.mouse.move(box.x * scale, box.y * scale);
+  await view.mouse.click(box.x * scale, box.y * scale);
+  await ui.getByText('已采集 DOM：#submit').waitFor({ timeout: 5000 });
+  await new Promise((r) => setTimeout(r, 600)); // 等自动保存
+  const cfg = await savedConfig();
+  expect(cfg.domComponents.some((c) => c.selector === '#submit' && c.id !== 'submit')).toBe(true);
+}, 30_000);

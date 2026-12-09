@@ -10,7 +10,9 @@
     "esModuleInterop": true,
     "skipLibCheck": true,
     "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "jsx": "react-jsx",
     "types": ["node"]
   },
-  "include": ["shared", "electron", "inject-script", "src", "tests", "electron.vite.config.ts"]
+  "include": ["shared", "electron", "inject-script", "src", "tests", "build", "electron.vite.config.ts", "vitest.config.ts"]
 }

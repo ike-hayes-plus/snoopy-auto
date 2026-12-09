@@ -1,0 +1,392 @@
+/**
+ * 右侧栏：流程编排（多流程、循环设置、步骤增删改排）与执行日志。
+ */
+import { Copy, GripVertical, Hourglass, Pencil, Plus, Repeat, Trash2 } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { describeStep, STEP_TYPE_LABEL } from '../../shared/describe';
+import type { StepStatus } from '../../shared/ipc';
+import type { Flow, Step, StepType } from '../../shared/types';
+import { newCondition, newFlow, newStep, uid } from '../lib/factory';
+import { useStore } from '../store';
+import { ConditionEditor, DomSelect, TargetSelect } from './editors';
+import { Badge, Button, Check, cx, Field, IconButton, Input, NumberInput, Select, Toggle } from './ui';
+
+const STEP_BADGE: Record<StepStatus, { tone: 'green' | 'amber' | 'red' | 'gray'; text: string }> = {
+  done: { tone: 'green', text: '已完成' },
+  running: { tone: 'amber', text: '执行中' },
+  failed: { tone: 'red', text: '失败' },
+  skipped: { tone: 'gray', text: '已跳过' },
+  pending: { tone: 'gray', text: '待执行' },
+};
+
+// ───────────────────────── 步骤编辑 ─────────────────────────
+
+function StepEditor({ step, onChange }: { step: Step; onChange(s: Step): void }) {
+  const set = <K extends keyof Step>(k: K, v: Step[K]) => onChange({ ...step, [k]: v } as Step);
+  return (
+    <div className="space-y-2.5">
+      <Field label="名称（可选，留空自动描述）">
+        <Input value={step.name} placeholder={STEP_TYPE_LABEL[step.type]} onChange={(e) => set('name', e.target.value)} />
+      </Field>
+
+      {step.type === 'navigate' && (
+        <Field label="网址" hint="支持 {{变量}}">
+          <Input className="font-mono text-[12px]" value={step.url} onChange={(e) => onChange({ ...step, url: e.target.value })} />
+        </Field>
+      )}
+      {step.type === 'click' && (
+        <Field label="点击目标" hint="H5 模式发送触摸点按，Web 模式发送鼠标点击">
+          <TargetSelect value={step.target} onChange={(target) => onChange({ ...step, target })} />
+        </Field>
+      )}
+      {step.type === 'input' && (
+        <>
+          <Field label="输入框">
+            <DomSelect value={step.componentId} onChange={(componentId) => onChange({ ...step, componentId })} />
+          </Field>
+          <Field label="内容" hint="支持 {{变量}}，如 {{测试账号}}">
+            <Input value={step.value} onChange={(e) => onChange({ ...step, value: e.target.value })} />
+          </Field>
+          <Check checked={step.clear} onChange={(clear) => onChange({ ...step, clear })} label="先清空再输入" />
+        </>
+      )}
+      {(step.type === 'wait' || step.type === 'assert') && (
+        <Field label={step.type === 'wait' ? '等待直到' : '断言条件'}>
+          <ConditionEditor value={step.condition} onChange={(condition) => onChange({ ...step, condition })} />
+        </Field>
+      )}
+      {step.type === 'wait' && (
+        <Field label="轮询间隔（毫秒）">
+          <NumberInput min={50} value={step.pollIntervalMs} onValue={(v) => onChange({ ...step, pollIntervalMs: Math.max(50, Math.round(v)) })} />
+        </Field>
+      )}
+      {step.type === 'sleep' && (
+        <Field label="时长（毫秒）">
+          <NumberInput min={0} value={step.durationMs} onValue={(v) => onChange({ ...step, durationMs: Math.max(0, Math.round(v)) })} />
+        </Field>
+      )}
+      {step.type === 'pressKey' && (
+        <Field label="按键" hint="如 Enter、Escape、Control+A">
+          <Input value={step.key} onChange={(e) => onChange({ ...step, key: e.target.value })} />
+        </Field>
+      )}
+
+      <div className="grid grid-cols-2 gap-2">
+        {step.type !== 'sleep' && (
+          <Field label="超时（毫秒）">
+            <NumberInput min={0} value={step.timeoutMs} onValue={(v) => set('timeoutMs', Math.max(0, Math.round(v)))} />
+          </Field>
+        )}
+        <Field label="自动关弹窗">
+          <Select value={step.autoClosePopup} onChange={(e) => set('autoClosePopup', e.target.value as Step['autoClosePopup'])}>
+            <option value="inherit">跟随全局</option>
+            <option value="on">开启</option>
+            <option value="off">关闭（测弹窗时用）</option>
+          </Select>
+        </Field>
+      </div>
+      <Field label="失败策略">
+        <div className="flex items-center gap-1.5">
+          <Select
+            className="flex-1"
+            value={step.onFailure.policy}
+            onChange={(e) => set('onFailure', { ...step.onFailure, policy: e.target.value as Step['onFailure']['policy'] })}
+          >
+            <option value="abort">中止流程</option>
+            <option value="skip">跳过继续</option>
+            <option value="retry">重试</option>
+          </Select>
+          {step.onFailure.policy === 'retry' && (
+            <>
+              <NumberInput className="w-14" min={1} value={step.onFailure.retries} onValue={(v) => set('onFailure', { ...step.onFailure, retries: Math.max(1, Math.round(v)) })} />
+              <span className="text-[12px] whitespace-nowrap text-slate-500">次，间隔</span>
+              <NumberInput
+                className="w-20"
+                min={0}
+                value={step.onFailure.retryIntervalMs}
+                onValue={(v) => set('onFailure', { ...step.onFailure, retryIntervalMs: Math.max(0, Math.round(v)) })}
+              />
+              <span className="text-[12px] text-slate-500">ms</span>
+            </>
+          )}
+        </div>
+      </Field>
+    </div>
+  );
+}
+
+// ───────────────────────── 流程 ─────────────────────────
+
+function RepeatEditor({ flow, onChange }: { flow: Flow; onChange(f: Flow): void }) {
+  const r = flow.repeat;
+  const set = (patch: Partial<Flow['repeat']>) => onChange({ ...flow, repeat: { ...r, ...patch } });
+  return (
+    <div className="space-y-2 rounded-md border border-line bg-panel-2 p-2.5">
+      <div className="flex items-center gap-1.5">
+        <Repeat size={14} className="shrink-0 text-slate-400" />
+        <Select className="w-28" value={r.mode} onChange={(e) => set({ mode: e.target.value as Flow['repeat']['mode'] })}>
+          <option value="once">执行一次</option>
+          <option value="times">指定次数</option>
+          <option value="forever">无限循环</option>
+        </Select>
+        {r.mode === 'times' && (
+          <>
+            <NumberInput className="w-16" min={1} value={r.times} onValue={(v) => set({ times: Math.max(1, Math.round(v)) })} />
+            <span className="text-[12px] text-slate-500">次</span>
+          </>
+        )}
+        {r.mode !== 'once' && (
+          <>
+            <span className="ml-auto text-[12px] whitespace-nowrap text-slate-500">间隔</span>
+            <NumberInput className="w-20" min={0} value={r.intervalMs} onValue={(v) => set({ intervalMs: Math.max(0, Math.round(v)) })} />
+            <span className="text-[12px] text-slate-500">ms</span>
+          </>
+        )}
+      </div>
+      {r.mode !== 'once' && (
+        <>
+          <Check checked={!!r.stopWhen} onChange={(v) => set({ stopWhen: v ? newCondition('domVisible') : undefined })} label="满足条件时停止循环（每轮开始前检查）" />
+          {r.stopWhen && <ConditionEditor value={r.stopWhen} onChange={(stopWhen) => set({ stopWhen })} />}
+        </>
+      )}
+    </div>
+  );
+}
+
+function FlowSection() {
+  const { config, update, runner } = useStore();
+  const flow = config.flows.find((f) => f.id === config.activeFlowId) ?? config.flows[0];
+  const flowIndex = flow ? config.flows.indexOf(flow) : -1;
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState(false);
+  const [dragFrom, setDragFrom] = useState<number | null>(null);
+  const [dragOver, setDragOver] = useState<number | null>(null);
+  const idle = runner.status === 'idle';
+  const statuses = runner.flowId === flow?.id ? runner.stepStatuses : {};
+
+  const setFlow = (mut: (f: Flow) => void) => update((d) => mut(d.flows[flowIndex]!));
+  const addFlow = () =>
+    update((d) => {
+      const f = newFlow(d);
+      d.flows.push(f);
+      d.activeFlowId = f.id;
+    });
+  const addStep = (type: StepType) =>
+    update((d) => {
+      const s = newStep(type, d);
+      if (!d.flows.length) {
+        const f = newFlow(d);
+        d.flows.push(f);
+        d.activeFlowId = f.id;
+      }
+      (d.flows.find((f) => f.id === d.activeFlowId) ?? d.flows[0]!).steps.push(s);
+      setExpanded(s.id);
+    });
+
+  const move = (from: number, to: number) =>
+    setFlow((f) => {
+      const [s] = f.steps.splice(from, 1);
+      f.steps.splice(to, 0, s!);
+    });
+
+  return (
+    <section className="flex min-h-0 flex-1 flex-col border-b border-line">
+      <div className="flex items-center justify-between px-4 pt-3.5 pb-2.5">
+        <h2 className="text-[14px] font-semibold whitespace-nowrap text-slate-100">流程编排</h2>
+        <Select
+          className="h-7 w-[128px] border-blue-500/40 bg-blue-500/10 text-blue-200"
+          value=""
+          onChange={(e) => e.target.value && addStep(e.target.value as StepType)}
+        >
+          <option value="">＋ 添加步骤</option>
+          {Object.entries(STEP_TYPE_LABEL).map(([k, label]) => (
+            <option key={k} value={k}>
+              {label}
+            </option>
+          ))}
+        </Select>
+      </div>
+
+      <div className="flex items-center gap-1.5 px-4 pb-2.5">
+        {renaming && flow ? (
+          <Input autoFocus value={flow.name} onChange={(e) => setFlow((f) => void (f.name = e.target.value))} onBlur={() => setRenaming(false)} onKeyDown={(e) => e.key === 'Enter' && setRenaming(false)} />
+        ) : (
+          <Select value={flow?.id ?? ''} disabled={!idle} onChange={(e) => update((d) => void (d.activeFlowId = e.target.value))}>
+            {!flow && <option value="">（暂无流程）</option>}
+            {config.flows.map((f) => (
+              <option key={f.id} value={f.id}>
+                {f.name || '未命名流程'}（{f.steps.length} 步）
+              </option>
+            ))}
+          </Select>
+        )}
+        <IconButton title="新建流程" disabled={!idle} onClick={addFlow}>
+          <Plus size={15} />
+        </IconButton>
+        <IconButton title="重命名流程" disabled={!flow} onClick={() => setRenaming(true)}>
+          <Pencil size={14} />
+        </IconButton>
+        <IconButton
+          title="复制流程"
+          disabled={!flow || !idle}
+          onClick={() =>
+            update((d) => {
+              const src = d.flows[flowIndex]!;
+              const copy: Flow = { ...structuredClone(src), id: uid(), name: `${src.name} 副本`, steps: src.steps.map((s) => ({ ...structuredClone(s), id: uid() })) };
+              d.flows.splice(flowIndex + 1, 0, copy);
+              d.activeFlowId = copy.id;
+            })
+          }
+        >
+          <Copy size={14} />
+        </IconButton>
+        <IconButton
+          title="删除流程"
+          disabled={!flow || !idle}
+          onClick={() =>
+            confirm(`删除流程「${flow!.name}」？`) &&
+            update((d) => {
+              d.flows.splice(flowIndex, 1);
+              d.activeFlowId = d.flows[0]?.id;
+            })
+          }
+        >
+          <Trash2 size={14} />
+        </IconButton>
+      </div>
+
+      {flow && (
+        <div className="px-4 pb-2.5">
+          <RepeatEditor flow={flow} onChange={(f) => setFlow((x) => void (x.repeat = f.repeat))} />
+        </div>
+      )}
+
+      <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-4 pb-3">
+        {!flow && (
+          <Button className="w-full" onClick={addFlow}>
+            <Plus size={14} />
+            新建流程
+          </Button>
+        )}
+        {flow?.steps.length === 0 && <p className="py-4 text-center text-[12px] text-slate-500">点击右上角“添加步骤”开始编排</p>}
+        {flow?.steps.map((step, i) => {
+          const status = statuses[step.id];
+          const isRunning = runner.currentStepId === step.id && runner.status !== 'idle';
+          const open = expanded === step.id;
+          return (
+            <div
+              key={step.id}
+              onDragOver={(e) => {
+                if (dragFrom === null) return;
+                e.preventDefault();
+                setDragOver(i);
+              }}
+              onDrop={() => {
+                if (dragFrom !== null && dragFrom !== i) move(dragFrom, i);
+                setDragFrom(null);
+                setDragOver(null);
+              }}
+              className={cx(
+                'rounded-md border bg-panel-2 transition-colors',
+                isRunning ? 'border-amber-500/60' : open ? 'border-blue-500/50' : 'border-line',
+                dragOver === i && dragFrom !== i && 'border-t-2 border-t-blue-400',
+                !step.enabled && 'opacity-50',
+              )}
+            >
+              <div className="flex min-h-12 items-center gap-1.5 py-1.5 pr-2 pl-1">
+                <span
+                  draggable={idle}
+                  onDragStart={() => setDragFrom(i)}
+                  onDragEnd={() => {
+                    setDragFrom(null);
+                    setDragOver(null);
+                  }}
+                  className="cursor-grab p-1 text-slate-500 active:cursor-grabbing"
+                  title="拖动调整顺序"
+                >
+                  <GripVertical size={15} />
+                </span>
+                <button type="button" className="min-w-0 flex-1 text-left" onClick={() => setExpanded(open ? null : step.id)}>
+                  <div className="truncate text-[13px] text-slate-100">
+                    {i + 1}. {step.name || STEP_TYPE_LABEL[step.type]}
+                  </div>
+                  <div className="truncate text-[11px] text-slate-500">
+                    {describeStep(config, step)}
+                    {step.autoClosePopup === 'off' && ' · 不关弹窗'}
+                  </div>
+                </button>
+                {status && (
+                  <Badge tone={STEP_BADGE[status].tone}>
+                    {status === 'running' && <Hourglass size={11} />}
+                    {STEP_BADGE[status].text}
+                  </Badge>
+                )}
+                <Toggle checked={step.enabled} label="启用步骤" onChange={(v) => setFlow((f) => void (f.steps[i]!.enabled = v))} />
+                <IconButton title="编辑" onClick={() => setExpanded(open ? null : step.id)}>
+                  <Pencil size={14} />
+                </IconButton>
+                <IconButton title="删除" disabled={!idle} onClick={() => setFlow((f) => void f.steps.splice(i, 1))}>
+                  <Trash2 size={14} />
+                </IconButton>
+              </div>
+              {open && (
+                <div className="border-t border-line px-3 py-2.5">
+                  <StepEditor step={step} onChange={(s) => setFlow((f) => void (f.steps[i] = s))} />
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+// ───────────────────────── 日志 ─────────────────────────
+
+const time = (t: number) => new Date(t).toLocaleTimeString('zh-CN', { hour12: false });
+
+function LogSection() {
+  const { logs, clearLogs } = useStore();
+  const box = useRef<HTMLDivElement>(null);
+  const stick = useRef(true);
+  useEffect(() => {
+    const el = box.current;
+    if (el && stick.current) el.scrollTop = el.scrollHeight;
+  }, [logs]);
+  return (
+    <section className="flex h-[34%] min-h-[180px] shrink-0 flex-col">
+      <div className="flex items-center justify-between px-4 pt-3 pb-2">
+        <h2 className="text-[14px] font-semibold text-slate-100">执行日志</h2>
+        <Button className="h-6 px-2 text-[12px]" tone="ghost" onClick={clearLogs}>
+          清空
+        </Button>
+      </div>
+      <div
+        ref={box}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+        }}
+        className="min-h-0 flex-1 overflow-y-auto px-4 pb-3 font-mono text-[12px] leading-[1.7] select-text"
+      >
+        {logs.length === 0 && <p className="text-slate-600">暂无日志</p>}
+        {logs.map((l, i) => (
+          <div key={i} className={cx('break-all whitespace-pre-wrap', { info: 'text-slate-300', warn: 'text-amber-300', error: 'text-red-400' }[l.level])}>
+            <span className="text-slate-500">[{time(l.time)}]</span> {l.message}
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+export function RightPanel() {
+  return (
+    <aside className="flex w-[380px] shrink-0 flex-col border-l border-line bg-panel">
+      <FlowSection />
+      <LogSection />
+    </aside>
+  );
+}
+

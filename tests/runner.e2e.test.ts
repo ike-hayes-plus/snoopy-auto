@@ -52,8 +52,9 @@ describe.each(['h5', 'web'] as const)('主流程（%s 模式）', (pageMode) => 
       expect(await h.session.page.evaluate('window.claims')).toBe(1);
       const hits = await h.frameEval<{ type: string; x?: number; y?: number }[]>('window.hits');
       const click = hits.find((x) => x.type === 'click')!;
-      expect(click.x).toBeCloseTo(0.5, 1);
-      expect(click.y).toBeCloseTo(0.8, 1);
+      // 1.5px 以内（canvas 300×400）
+      expect(click.x).toBeCloseTo(0.5, 2);
+      expect(click.y).toBeCloseTo(0.8, 2);
       if (pageMode === 'h5') expect(hits.some((x) => x.type === 'touchstart')).toBe(true);
       expect(h.text()).toContain('已关闭弹窗「广告」');
       expect(h.states.at(-1)).toMatchObject({ status: 'idle', stepStatuses: { s1: 'done', s8: 'done' } });
