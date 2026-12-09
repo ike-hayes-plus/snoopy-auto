@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- 应用图标源文件；修改后重新导出 resources/icon.png（1024×1024） -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1e293b"/>
+      <stop offset="1" stop-color="#0b1220"/>
+    </linearGradient>
+    <linearGradient id="box" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#60a5fa"/>
+      <stop offset="1" stop-color="#2563eb"/>
+    </linearGradient>
+    <clipPath id="plate">
+      <rect x="100" y="100" width="824" height="824" rx="184"/>
+    </clipPath>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="12" stdDeviation="16" flood-color="#000" flood-opacity="0.5"/>
+    </filter>
+  </defs>
+
+  <!-- 底板：macOS 图标网格，四周留白 100px -->
+  <rect x="100" y="100" width="824" height="824" rx="184" fill="url(#bg)"/>
+
+  <g clip-path="url(#plate)">
+    <g transform="translate(44 0)">
+    <!-- 标记框：Canvas 画框采集 -->
+    <rect x="236" y="236" width="420" height="420" rx="24" fill="#3b82f6" fill-opacity="0.14"
+          stroke="url(#box)" stroke-width="40" stroke-dasharray="88 52" stroke-dashoffset="44" stroke-linecap="round"/>
+    <!-- 三个角手柄（第四角被指针压住） -->
+    <g fill="#e2e8f0" stroke="#2563eb" stroke-width="14">
+      <rect x="200" y="200" width="72" height="72" rx="16"/>
+      <rect x="620" y="200" width="72" height="72" rx="16"/>
+      <rect x="200" y="620" width="72" height="72" rx="16"/>
+    </g>
+
+    <!-- 点击波纹 -->
+    <circle cx="530" cy="530" r="92" fill="none" stroke="#38bdf8" stroke-opacity="0.55" stroke-width="20"/>
+    <circle cx="530" cy="530" r="38" fill="#38bdf8"/>
+
+    <!-- 鼠标指针：尖端落在点击点 -->
+    <g filter="url(#shadow)" transform="translate(530 530) scale(0.86)">
+      <path d="M0 0 L0 300 L72 232 L122 340 L178 314 L128 210 L226 206 Z"
+            fill="#ffffff" stroke="#0b1220" stroke-width="24" stroke-linejoin="round"/>
+    </g>
+    </g>
+  </g>
+
+  <!-- 底板细边 -->
+  <rect x="101.5" y="101.5" width="821" height="821" rx="182.5" fill="none" stroke="#ffffff" stroke-opacity="0.08" stroke-width="3"/>
+</svg>

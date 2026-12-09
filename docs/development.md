@@ -17,7 +17,8 @@
 ## 打包说明
 
 - 配置在 `electron-builder.yml`。只打入 `out/` 与运行时依赖（`dependencies`），开发依赖不进安装包。
-- `build/` 目录放的是构建插件，所以打包资源目录改为 `resources/`；要换应用图标，放 `resources/icon.png`（≥ 512×512），electron-builder 会自动生成各平台格式。
+- `build/` 目录放的是构建插件，所以打包资源目录改为 `resources/`。
+- 应用图标：源文件 `resources/icon.svg`，导出为 `resources/icon.png`（1024×1024，透明背景）。electron-builder 据此生成 macOS 的 icns 与 Windows 的 ico。修改 SVG 后需重新导出 PNG。
 - macOS 未购买开发者证书，只做 ad-hoc 签名（Apple 芯片要求至少有签名才能运行），并关闭 hardened runtime（ad-hoc 签名下开启可能无法启动）。正式分发需要 Apple Developer 证书并配置签名与公证。
 - Windows 未签名；有代码签名证书后通过环境变量 `CSC_LINK` / `CSC_KEY_PASSWORD` 提供即可。证书文件已在 `.gitignore` 中排除。
 
