@@ -4,3 +4,8 @@ out/
 # 本地配置含明文密码，不入库
 userData/
 .DS_Store
+
+# 环境变量与打包产物
+.env*
+*.log
+release/
