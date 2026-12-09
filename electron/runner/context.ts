@@ -1,6 +1,7 @@
 import type { Page } from 'playwright-core';
 import type { LogLevel } from '../../shared/ipc';
 import type { AppConfig } from '../../shared/types';
+import type { ScriptHost } from '../browser/scripts';
 
 /** 一次运行期间步骤执行所需的一切 */
 export interface RunContext {
@@ -9,6 +10,8 @@ export interface RunContext {
   pointerScale(): number;
   /** 运行开始时的配置快照，运行中不变 */
   config: AppConfig;
+  /** 用户脚本注入；未接入时为 null */
+  scripts: ScriptHost | null;
   /** 截图保存目录 */
   screenshotDir: string;
   log(level: LogLevel, message: string): void;

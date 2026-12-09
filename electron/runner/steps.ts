@@ -71,6 +71,18 @@ export async function executeStep(ctx: RunContext, step: Step, guard: PopupGuard
       await ctx.page.keyboard.press(step.key);
       return;
 
+    case 'injectScript': {
+      if (!step.scriptId) throw new Error('未选择脚本');
+      const script = ctx.config.scripts.find((s) => s.id === step.scriptId);
+      if (!script) throw new Error(`脚本不存在（${step.scriptId}）`);
+      if (!ctx.scripts) throw new Error('当前浏览器不支持脚本注入');
+      await sweep();
+      const result = await ctx.scripts.apply(script, step.timeoutMs);
+      if (script.timing === 'beforeLoad') ctx.log('info', `已注入脚本「${script.name}」，之后打开的页面会先执行它`);
+      else if (result !== undefined) ctx.log('info', `脚本「${script.name}」返回：${JSON.stringify(result)?.slice(0, 500)}`);
+      return;
+    }
+
     case 'screenshot': {
       await mkdir(ctx.screenshotDir, { recursive: true });
       const stamp = new Date().toISOString().replace(/[:.]/g, '-');

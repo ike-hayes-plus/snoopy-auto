@@ -7,6 +7,7 @@
  */
 import type { LogEntry, LogLevel, RunnerState } from '../../shared/ipc';
 import type { AppConfig, Flow, Step } from '../../shared/types';
+import type { ScriptHost } from '../browser/scripts';
 import type { BrowserSession } from '../browser/sessions';
 import { sleep, StopError, type RunContext } from './context';
 import { PopupGuard } from './popup-guard';
@@ -16,6 +17,7 @@ import { checkCondition } from './targets';
 
 export interface FlowRunnerDeps {
   getSession(): BrowserSession | null;
+  getScriptHost?(): ScriptHost | null;
   getConfig(): AppConfig;
   screenshotDir: string;
   onLog(entry: LogEntry): void;
@@ -73,6 +75,7 @@ export class FlowRunner {
     const ctx: RunContext = {
       page: session.page,
       pointerScale: () => session.pointerScale,
+      scripts: this.deps.getScriptHost?.() ?? null,
       config,
       screenshotDir: this.deps.screenshotDir,
       signal: this.abort.signal,

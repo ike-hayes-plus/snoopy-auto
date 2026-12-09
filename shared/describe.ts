@@ -3,7 +3,7 @@
  */
 import type { AppConfig, Condition, Step, StepType, Target } from './types';
 
-type Lookup = Pick<AppConfig, 'domComponents' | 'canvasRegions'>;
+type Lookup = Pick<AppConfig, 'domComponents' | 'canvasRegions'> & Partial<Pick<AppConfig, 'scripts'>>;
 
 export const STEP_TYPE_LABEL: Record<StepType, string> = {
   navigate: '打开网页',
@@ -14,6 +14,7 @@ export const STEP_TYPE_LABEL: Record<StepType, string> = {
   sleep: '延时',
   pressKey: '按键',
   screenshot: '截图',
+  injectScript: '注入脚本',
 };
 
 export const CONDITION_KIND_LABEL: Record<Condition['kind'], string> = {
@@ -74,5 +75,9 @@ export function describeStep(cfg: Lookup, step: Step): string {
       return `按键 ${step.key}`;
     case 'screenshot':
       return '截图';
+    case 'injectScript': {
+      if (!step.scriptId) return '注入脚本（未选择）';
+      return `注入脚本「${cfg.scripts?.find((s) => s.id === step.scriptId)?.name || '已删除'}」`;
+    }
   }
 }

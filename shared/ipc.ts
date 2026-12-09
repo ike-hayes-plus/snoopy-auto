@@ -72,6 +72,10 @@ export interface SnoopyApi {
 
   /** 进入采集模式；采集完成/取消（Esc）后自动回到 idle，并通过 onOverlayEvent 通知 */
   setPickMode(mode: PickMode): Promise<void>;
+  /** 在当前页面执行一次脚本（需已保存） */
+  runScript(id: string): Promise<void>;
+  /** 界面弹窗打开期间隐藏内嵌页面视图 */
+  setViewHidden(hidden: boolean): void;
   /** 指定可在页面上拖动/缩放的 Canvas 区域；null 取消 */
   setEditingRegion(id: string | null): Promise<void>;
 
@@ -98,6 +102,8 @@ export const IPC = {
   getRunnerState: 'runner:state',
   setPickMode: 'overlay:pick-mode',
   setEditingRegion: 'overlay:editing-region',
+  runScript: 'script:run',
+  setViewHidden: 'browser:set-view-hidden',
   // 主进程 → 渲染进程事件
   evLog: 'event:log',
   evRunnerState: 'event:runner-state',

@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 import { describeStep, STEP_TYPE_LABEL } from '../../shared/describe';
 import type { StepStatus } from '../../shared/ipc';
 import type { Flow, Step, StepType } from '../../shared/types';
-import { newCondition, newFlow, newStep, uid } from '../lib/factory';
+import { newCondition, newFlow, newScript, newStep, uid } from '../lib/factory';
 import { useStore } from '../store';
 import { ConditionEditor, DomSelect, TargetSelect } from './editors';
 import { Badge, Button, Check, cx, Field, IconButton, Input, NumberInput, Select, Toggle } from './ui';
@@ -65,6 +65,7 @@ function StepEditor({ step, onChange }: { step: Step; onChange(s: Step): void })
           <NumberInput min={0} value={step.durationMs} onValue={(v) => onChange({ ...step, durationMs: Math.max(0, Math.round(v)) })} />
         </Field>
       )}
+      {step.type === 'injectScript' && <ScriptStepFields step={step} onChange={onChange} />}
       {step.type === 'pressKey' && (
         <Field label="按键" hint="如 Enter、Escape、Control+A">
           <Input value={step.key} onChange={(e) => onChange({ ...step, key: e.target.value })} />
@@ -112,6 +113,51 @@ function StepEditor({ step, onChange }: { step: Step; onChange(s: Step): void })
         </div>
       </Field>
     </div>
+  );
+}
+
+function ScriptStepFields({ step, onChange }: { step: Extract<Step, { type: 'injectScript' }>; onChange(s: Step): void }) {
+  const { config, update, openScripts } = useStore();
+  const script = config.scripts.find((s) => s.id === step.scriptId);
+  return (
+    <Field
+      label="脚本"
+      hint={
+        script
+          ? script.timing === 'beforeLoad'
+            ? '页面加载前注入：之后打开的页面都会先执行它；拦截 WebSocket 请放在“打开网页”之前'
+            : '立即在当前页执行一次，return 的值写入日志'
+          : '在顶部“脚本”中编写'
+      }
+    >
+      <div className="flex gap-1.5">
+        <Select value={step.scriptId} onChange={(e) => onChange({ ...step, scriptId: e.target.value })}>
+          <option value="">（请选择脚本）</option>
+          {config.scripts.map((s) => (
+            <option key={s.id} value={s.id}>
+              {s.name || '未命名脚本'}（{s.timing === 'beforeLoad' ? '加载前' : '立即'}）
+            </option>
+          ))}
+        </Select>
+        {script ? (
+          <Button className="px-2" onClick={() => openScripts(script.id)}>
+            编辑
+          </Button>
+        ) : (
+          <Button
+            className="px-2"
+            onClick={() => {
+              const id = uid();
+              update((d) => void d.scripts.push(newScript(d, { id })));
+              onChange({ ...step, scriptId: id });
+              openScripts(id);
+            }}
+          >
+            新建
+          </Button>
+        )}
+      </div>
+    </Field>
   );
 }
 

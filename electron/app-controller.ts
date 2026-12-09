@@ -9,6 +9,7 @@ import type { ComponentStatuses, OverlayEvent, PickMode } from '../shared/overla
 import { createDefaultConfig, type AppConfig } from '../shared/types';
 import { interpolate } from '../shared/variables';
 import { OverlayController } from './browser/overlay';
+import { ScriptHost } from './browser/scripts';
 import { EmbeddedSession, launchChrome, type BrowserSession } from './browser/sessions';
 import { loadConfig, saveConfig } from './config-store';
 import { FlowRunner } from './runner/flow-runner';
@@ -27,6 +28,7 @@ export class AppController {
   private config: AppConfig = createDefaultConfig();
   private session: BrowserSession | null = null;
   private overlay: OverlayController | null = null;
+  private scripts: ScriptHost | null = null;
   private view: WebContentsView | null = null;
   private viewArea: ViewArea | null = null;
   readonly runner: FlowRunner;
@@ -38,6 +40,7 @@ export class AppController {
   ) {
     this.runner = new FlowRunner({
       getSession: () => this.session,
+      getScriptHost: () => this.scripts,
       getConfig: () => this.config,
       screenshotDir: join(dataDir, 'screenshots'),
       onLog: (e) => events.log(e),
@@ -70,6 +73,7 @@ export class AppController {
       await this.layout();
     }
     void this.overlay?.sync();
+    void this.scripts?.syncAuto(this.config.scripts);
     return this.config;
   }
 
@@ -100,6 +104,9 @@ export class AppController {
       event: (e) => this.events.overlayEvent(e),
       status: (s) => this.events.componentStatus(s),
     });
+
+    this.scripts = await ScriptHost.attach(this.session.page, (level, message) => this.log(level, message));
+    await this.scripts.syncAuto(this.config.scripts);
 
     const page = this.session.page;
     page.on('framenavigated', (f) => {
@@ -155,6 +162,7 @@ export class AppController {
     this.session = null;
     this.overlay?.dispose();
     this.overlay = null;
+    this.scripts = null;
     await session.close().catch(() => undefined);
     this.destroyView();
     this.log('info', '浏览器已关闭');
@@ -184,6 +192,20 @@ export class AppController {
 
   async setEditingRegion(id: string | null): Promise<void> {
     await this.overlay?.setEditingRegion(id);
+  }
+
+  /** 在当前页面执行一次脚本（脚本编辑器中的“试运行”） */
+  async runScript(id: string): Promise<void> {
+    const script = this.config.scripts.find((s) => s.id === id);
+    if (!script) throw new Error('脚本不存在，请先保存');
+    if (!this.scripts) throw new Error('请先打开浏览器');
+    const result = await this.scripts.apply(script, 10_000);
+    this.log('info', script.timing === 'beforeLoad' ? `已注入脚本「${script.name}」（当前页已执行，刷新或打开新页面也会生效）` : `脚本「${script.name}」执行完成${result === undefined ? '' : `，返回：${JSON.stringify(result)?.slice(0, 500)}`}`);
+  }
+
+  /** 界面弹窗打开时隐藏原生页面视图（原生视图总在界面之上，会挡住弹窗） */
+  setViewHidden(hidden: boolean): void {
+    this.view?.setVisible(!hidden);
   }
 
   setViewArea(area: ViewArea): void {

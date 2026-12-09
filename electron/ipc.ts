@@ -32,6 +32,10 @@ export function registerIpc(win: BrowserWindow, ctl: AppController): void {
   handle(IPC.closeBrowser, () => ctl.closeBrowser());
   handle(IPC.navigate, (url: unknown) => ctl.navigate(Url.parse(url)));
   handle(IPC.getBrowserState, () => ctl.browserState());
+  handle(IPC.runScript, (id: unknown) => ctl.runScript(z.string().min(1).parse(id)));
+  ipcMain.on(IPC.setViewHidden, (e, hidden: unknown) => {
+    if (fromUi(e)) ctl.setViewHidden(z.boolean().parse(hidden));
+  });
   ipcMain.on(IPC.setViewArea, (e, area: unknown) => {
     if (fromUi(e)) ctl.setViewArea(Area.parse(area));
   });

@@ -38,7 +38,24 @@ beforeEach(async () => {
   });
   await session.page.goto(`${fx.host}/index.html`);
   await session.page.frameLocator('#game-frame').locator('#game').waitFor();
+  await warmIframeInput();
 });
+
+/**
+ * 跨域 iframe 在独立进程里，刚加载完时 Chrome 的命中测试数据可能还没就绪，
+ * 第一次鼠标事件会被路由给父页面。先移入鼠标直到 iframe 收到事件（真实用户总会先悬停）。
+ */
+async function warmIframeInput() {
+  const game = session.page.frames().find((f) => f.url().includes('/game.html'))!;
+  await game.evaluate(() => addEventListener('pointermove', () => ((window as { moved?: boolean }).moved = true), true));
+  const b = await canvasBox();
+  for (let i = 0; i < 40; i++) {
+    await session.page.mouse.move(b.x + 20 + (i % 2), b.y + 20);
+    if (await game.evaluate(() => (window as { moved?: boolean }).moved === true)) break;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  await session.page.mouse.move(0, 0);
+}
 
 afterEach(async () => {
   overlay.dispose();

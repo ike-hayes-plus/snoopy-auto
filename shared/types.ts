@@ -162,6 +162,8 @@ export const StepSchema = z.discriminatedUnion('type', [
   /** Playwright 键名，如 Enter / Escape / Control+A */
   z.object({ ...stepBase, type: z.literal('pressKey'), key: z.string().default('') }),
   z.object({ ...stepBase, type: z.literal('screenshot') }),
+  /** 应用脚本库中的脚本 */
+  z.object({ ...stepBase, type: z.literal('injectScript'), scriptId: ref }),
 ]);
 export type Step = z.infer<typeof StepSchema>;
 export type StepType = Step['type'];
@@ -205,6 +207,26 @@ export const PopupRuleSchema = z.object({
 });
 export type PopupRule = z.infer<typeof PopupRuleSchema>;
 
+// ───────────────────────── 脚本 ─────────────────────────
+
+/**
+ * 用户脚本。代码中可用 snoopy.log / warn / error 输出到执行日志。
+ * - beforeLoad：页面加载前注入（之后每次打开/刷新页面都先于页面代码执行），可拦截 WebSocket、fetch 等；
+ *   注入时也会在当前页面执行一次。
+ * - now：在当前页面立即执行一次，可 await，return 的值写入日志。
+ */
+export const UserScriptSchema = z.object({
+  id,
+  name: z.string().default(''),
+  code: z.string().default(''),
+  timing: z.enum(['beforeLoad', 'now']).default('beforeLoad'),
+  /** top：仅顶层页面；all：包括所有 iframe */
+  scope: z.enum(['top', 'all']).default('top'),
+  /** 打开浏览器时自动注入（仅 beforeLoad） */
+  autoInject: z.boolean().default(false),
+});
+export type UserScript = z.infer<typeof UserScriptSchema>;
+
 // ───────────────────────── 总配置 ─────────────────────────
 
 export const BrowserSettingsSchema = z.object({
@@ -235,6 +257,7 @@ export const AppConfigSchema = z.object({
   domComponents: z.array(DomComponentSchema).default([]),
   canvasRegions: z.array(CanvasRegionSchema).default([]),
   flows: z.array(FlowSchema).default([]),
+  scripts: z.array(UserScriptSchema).default([]),
   activeFlowId: z.string().optional(),
 });
 export type AppConfig = z.infer<typeof AppConfigSchema>;

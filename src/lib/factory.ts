@@ -8,6 +8,7 @@ import {
   FlowSchema,
   PopupRuleSchema,
   StepSchema,
+  UserScriptSchema,
   VariableSchema,
   type AppConfig,
   type CanvasRegion,
@@ -17,6 +18,7 @@ import {
   type PopupRule,
   type Step,
   type StepType,
+  type UserScript,
   type Variable,
 } from '../../shared/types';
 
@@ -77,9 +79,14 @@ export function newStep(type: StepType, cfg: AppConfig): Step {
       return StepSchema.parse({ ...base, condition: newCondition() });
     case 'pressKey':
       return StepSchema.parse({ ...base, key: 'Enter' });
+    case 'injectScript':
+      return StepSchema.parse({ ...base, scriptId: cfg.scripts[0]?.id ?? '' });
     default:
       return StepSchema.parse(base);
   }
 }
+
+export const newScript = (cfg: AppConfig, init: Partial<UserScript> = {}): UserScript =>
+  UserScriptSchema.parse({ id: uid(), name: nextName('脚本 ', cfg.scripts), ...init });
 
 export const newFlow = (cfg: AppConfig): Flow => FlowSchema.parse({ id: uid(), name: nextName('流程 ', cfg.flows) });

@@ -1,7 +1,7 @@
 /**
  * 顶部栏：浏览器 / H5 / 分辨率 / 网址 / 开关 / 运行控制与状态。
  */
-import { Layers, Monitor, Pause, Play, Power, ShieldCheck, Square, StepForward } from 'lucide-react';
+import { FileCode2, Layers, Monitor, Pause, Play, Power, ShieldCheck, Square, StepForward } from 'lucide-react';
 import { useState } from 'react';
 import type { BrowserSettings } from '../../shared/types';
 import { api } from '../lib/api';
@@ -170,6 +170,11 @@ export function TopBar() {
           遮挡自动关弹窗
           <Toggle color="blue" checked={config.popup.autoClose} label="遮挡自动关弹窗" onChange={(v) => update((d) => void (d.popup.autoClose = v))} />
         </label>
+        <span className="h-4 w-px bg-line" />
+        <Button className="h-7 px-2.5" onClick={() => store.openScripts()}>
+          <FileCode2 size={14} className="text-blue-400" />
+          脚本{config.scripts.length > 0 && <span className="text-slate-500">（{config.scripts.length}）</span>}
+        </Button>
         {saveError && (
           <span className="truncate text-[12px] text-red-400" title={saveError}>
             配置未保存：{saveError.split('\n')[0]}

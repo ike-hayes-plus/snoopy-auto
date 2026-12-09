@@ -1,0 +1,194 @@
+/**
+ * 脚本编辑弹窗：管理脚本库，编辑代码，插入模板，在当前页试运行。
+ */
+import { FileCode2, Play, Plus, Trash2, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import type { UserScript } from '../../shared/types';
+import { api } from '../lib/api';
+import { newScript } from '../lib/factory';
+import { SCRIPT_TEMPLATES } from '../lib/scriptTemplates';
+import { useStore } from '../store';
+import { Badge, Button, Check, cx, Field, IconButton, Input, Segmented, Select } from './ui';
+
+function CodeEditor({ value, onChange }: { value: string; onChange(v: string): void }) {
+  return (
+    <textarea
+      spellCheck={false}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      onKeyDown={(e) => {
+        // Tab 插入两个空格
+        if (e.key !== 'Tab') return;
+        e.preventDefault();
+        const el = e.currentTarget;
+        const { selectionStart: a, selectionEnd: b } = el;
+        onChange(`${value.slice(0, a)}  ${value.slice(b)}`);
+        requestAnimationFrame(() => el.setSelectionRange(a + 2, a + 2));
+      }}
+      placeholder={'// 可用 snoopy.log(...) / snoopy.warn(...) / snoopy.error(...) 写入执行日志'}
+      className="min-h-0 w-full flex-1 resize-none rounded-md border border-line bg-[#0a0f18] p-3 font-mono text-[12.5px] leading-[1.6] text-slate-200 outline-none select-text placeholder:text-slate-600 focus:border-blue-500/70"
+    />
+  );
+}
+
+export function ScriptDialog() {
+  const { config, update, flush, closeScripts, scriptDialog, browser, run } = useStore();
+  const [selected, setSelected] = useState<string | undefined>(scriptDialog?.selectedId ?? config.scripts[0]?.id);
+  const index = config.scripts.findIndex((s) => s.id === selected);
+  const script = config.scripts[index];
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && closeScripts();
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [closeScripts]);
+
+  const set = (mut: (s: UserScript) => void) => update((d) => mut(d.scripts[index]!));
+  const usedBy = (id: string) =>
+    config.flows.flatMap((f) => f.steps.filter((s) => s.type === 'injectScript' && s.scriptId === id).map(() => f.name));
+
+  const add = (init: Partial<UserScript> = {}) =>
+    update((d) => {
+      const s = newScript(d, init);
+      d.scripts.push(s);
+      setSelected(s.id);
+    });
+
+  const remove = () => {
+    if (!script) return;
+    const refs = usedBy(script.id);
+    if (!confirm(refs.length ? `脚本「${script.name}」被 ${refs.length} 个步骤引用（${[...new Set(refs)].join('、')}），仍要删除？` : `删除脚本「${script.name}」？`)) return;
+    update((d) => void d.scripts.splice(index, 1));
+    setSelected(config.scripts[index + 1]?.id ?? config.scripts[index - 1]?.id);
+  };
+
+  const tryRun = async () => {
+    if (!script) return;
+    await flush();
+    await run(() => api().runScript(script.id));
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-8" onMouseDown={(e) => e.target === e.currentTarget && closeScripts()}>
+      <div className="flex h-full max-h-[720px] w-full max-w-[1080px] flex-col overflow-hidden rounded-lg border border-line bg-panel shadow-2xl">
+        <div className="flex items-center gap-2 border-b border-line px-4 py-3">
+          <FileCode2 size={16} className="text-blue-400" />
+          <h2 className="text-[15px] font-semibold text-slate-100">脚本</h2>
+          <span className="text-[12px] text-slate-500">在流程中添加“注入脚本”步骤来应用；拦截 WebSocket / fetch 请放在“打开网页”之前</span>
+          <IconButton className="ml-auto" title="关闭（Esc）" onClick={closeScripts}>
+            <X size={16} />
+          </IconButton>
+        </div>
+
+        <div className="flex min-h-0 flex-1">
+          <div className="flex w-[240px] shrink-0 flex-col border-r border-line">
+            <div className="space-y-1 overflow-y-auto p-2">
+              {config.scripts.map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => setSelected(s.id)}
+                  className={cx('w-full rounded-md px-2.5 py-2 text-left', s.id === selected ? 'bg-blue-500/15 text-slate-100' : 'text-slate-300 hover:bg-white/5')}
+                >
+                  <div className="truncate text-[13px]">{s.name || '未命名脚本'}</div>
+                  <div className="mt-0.5 flex gap-1">
+                    <Badge tone={s.timing === 'beforeLoad' ? 'blue' : 'gray'}>{s.timing === 'beforeLoad' ? '加载前' : '立即'}</Badge>
+                    {s.autoInject && s.timing === 'beforeLoad' && <Badge tone="green">自动</Badge>}
+                    {usedBy(s.id).length > 0 && <Badge>{usedBy(s.id).length} 个步骤</Badge>}
+                  </div>
+                </button>
+              ))}
+              {config.scripts.length === 0 && <p className="px-2 py-3 text-[12px] text-slate-500">还没有脚本，新建一个或从模板开始。</p>}
+            </div>
+            <div className="mt-auto space-y-1.5 border-t border-line p-2">
+              <Button className="w-full" onClick={() => add()}>
+                <Plus size={14} />
+                新建脚本
+              </Button>
+              <Select
+                value=""
+                onChange={(e) => {
+                  const t = SCRIPT_TEMPLATES[Number(e.target.value)];
+                  if (t) add({ name: t.label, timing: t.timing, code: t.code });
+                }}
+              >
+                <option value="">从模板新建…</option>
+                {SCRIPT_TEMPLATES.map((t, i) => (
+                  <option key={t.label} value={i}>
+                    {t.label}
+                  </option>
+                ))}
+              </Select>
+            </div>
+          </div>
+
+          {script ? (
+            <div className="flex min-w-0 flex-1 flex-col gap-3 p-4">
+              <div className="flex items-end gap-3">
+                <Field label="名称">
+                  <Input className="w-56" value={script.name} onChange={(e) => set((s) => void (s.name = e.target.value))} />
+                </Field>
+                <Field label="注入时机">
+                  <Segmented
+                    value={script.timing}
+                    onChange={(timing) => set((s) => void (s.timing = timing))}
+                    options={[
+                      { value: 'beforeLoad', label: '页面加载前' },
+                      { value: 'now', label: '立即执行一次' },
+                    ]}
+                  />
+                </Field>
+                <Field label="作用范围">
+                  <Select className="w-36" value={script.scope} onChange={(e) => set((s) => void (s.scope = e.target.value as UserScript['scope']))}>
+                    <option value="top">仅顶层页面</option>
+                    <option value="all">含所有 iframe</option>
+                  </Select>
+                </Field>
+                {script.timing === 'beforeLoad' && (
+                  <div className="pb-2">
+                    <Check checked={script.autoInject} onChange={(v) => set((s) => void (s.autoInject = v))} label="打开浏览器时自动注入" />
+                  </div>
+                )}
+              </div>
+              <p className="text-[12px] text-slate-500">
+                {script.timing === 'beforeLoad'
+                  ? '页面加载前：之后每次打开或刷新页面，都会先于页面自身代码执行（可拦截 WebSocket、fetch）；注入时当前页面也会执行一次。'
+                  : '立即执行一次：在当前页面执行，可使用 await，return 的值写入执行日志；出错时步骤失败。'}
+                {' '}可用 <code className="text-slate-300">snoopy.log / warn / error</code> 写入执行日志。
+              </p>
+              <CodeEditor value={script.code} onChange={(code) => set((s) => void (s.code = code))} />
+              <div className="flex items-center gap-2">
+                <Select
+                  className="w-44"
+                  value=""
+                  onChange={(e) => {
+                    const t = SCRIPT_TEMPLATES[Number(e.target.value)];
+                    if (t && (!script.code.trim() || confirm('用模板替换当前代码？'))) set((s) => void ((s.code = t.code), (s.timing = t.timing)));
+                  }}
+                >
+                  <option value="">插入模板…</option>
+                  {SCRIPT_TEMPLATES.map((t, i) => (
+                    <option key={t.label} value={i}>
+                      {t.label}
+                    </option>
+                  ))}
+                </Select>
+                <Button tone="ghost" className="text-red-400 hover:text-red-300" onClick={remove}>
+                  <Trash2 size={14} />
+                  删除脚本
+                </Button>
+                <Button className="ml-auto" tone="primary" disabled={!browser.open || !script.code.trim()} title={browser.open ? '' : '请先打开浏览器'} onClick={() => void tryRun()}>
+                  <Play size={14} />
+                  在当前页执行
+                </Button>
+                <Button onClick={closeScripts}>完成</Button>
+              </div>
+            </div>
+          ) : (
+            <div className="grid flex-1 place-items-center text-slate-500">选择或新建一个脚本</div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

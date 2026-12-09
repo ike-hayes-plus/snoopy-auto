@@ -48,6 +48,11 @@ interface Store {
   /** 新采集到的组件 id，列表据此展开 */
   focusId: string | null;
 
+  /** 脚本编辑弹窗；打开期间隐藏内嵌页面视图 */
+  scriptDialog: { selectedId?: string } | null;
+  openScripts(selectedId?: string): void;
+  closeScripts(): void;
+
   /** 执行主进程调用，失败写入日志 */
   run<T>(fn: () => Promise<T>): Promise<T | undefined>;
 }
@@ -71,6 +76,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [pick, setPick] = useState<PickTarget | null>(null);
   const [editingRegionId, setEditingRegionId] = useState<string | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
+  const [scriptDialog, setScriptDialog] = useState<{ selectedId?: string } | null>(null);
 
   const configRef = useRef<AppConfig | null>(null);
   const pickRef = useRef<PickTarget | null>(null);
@@ -258,6 +264,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [run],
   );
 
+  const openScripts = useCallback((selectedId?: string) => {
+    setScriptDialog({ selectedId });
+    api().setViewHidden(true);
+  }, []);
+
+  const closeScripts = useCallback(() => {
+    setScriptDialog(null);
+    api().setViewHidden(false);
+  }, []);
+
   const value = useMemo<Store | null>(
     () =>
       config && {
@@ -278,9 +294,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         editingRegionId,
         setEditingRegion,
         focusId,
+        scriptDialog,
+        openScripts,
+        closeScripts,
         run,
       },
-    [config, dataDir, update, flush, saveError, browser, runner, logs, log, statuses, pick, startPick, cancelPick, editingRegionId, setEditingRegion, focusId, run],
+    [config, dataDir, update, flush, saveError, browser, runner, logs, log, statuses, pick, startPick, cancelPick, editingRegionId, setEditingRegion, focusId, scriptDialog, openScripts, closeScripts, run],
   );
 
   if (!value) return <div className="grid h-full place-items-center text-slate-500">正在加载配置…</div>;

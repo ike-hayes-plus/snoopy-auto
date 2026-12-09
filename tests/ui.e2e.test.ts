@@ -150,3 +150,21 @@ it('H5 内嵌视图中用真实鼠标取色（采集期间鼠标不被模拟成�
   const cfg = await savedConfig();
   expect(cfg.domComponents.some((c) => c.selector === '#submit' && c.id !== 'submit')).toBe(true);
 }, 30_000);
+
+it('脚本弹窗：打开时隐藏内嵌页面，从模板新建并在当前页执行', async () => {
+  const viewVisible = () =>
+    app.evaluate(({ BrowserWindow }) => (BrowserWindow.getAllWindows()[0]!.contentView.children[0] as Electron.WebContentsView).getVisible());
+  await ui.getByRole('button', { name: /^脚本/ }).click();
+  await ui.getByRole('heading', { name: '脚本' }).waitFor();
+  expect(await viewVisible()).toBe(false);
+
+  await ui.locator('select').filter({ hasText: '从模板新建…' }).selectOption({ label: '读取页面状态' });
+  await ui.getByRole('button', { name: '在当前页执行' }).click();
+  await ui.getByText(/脚本「读取页面状态」执行完成，返回：\{"url":"http/).waitFor({ timeout: 5000 });
+
+  await ui.getByRole('button', { name: '完成' }).click();
+  expect(await viewVisible()).toBe(true);
+  await new Promise((r) => setTimeout(r, 600)); // 等自动保存
+  const cfg = await savedConfig();
+  expect(cfg.scripts.map((s) => s.name)).toContain('读取页面状态');
+}, 30_000);
