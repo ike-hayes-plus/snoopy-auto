@@ -10,8 +10,23 @@ permissions:
   contents: write
 
 jobs:
+  # 先建好草稿 Release，避免两个平台（以及同平台的多个产物）并发上传时各自新建、产生重复草稿
+  draft:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 标签与版本号一致
+        run: |
+          v=$(node -p "require('./package.json').version")
+          [ "${GITHUB_REF_NAME}" = "v$v" ] || { echo "标签 ${GITHUB_REF_NAME} 与 package.json 版本 v$v 不一致"; exit 1; }
+      - name: 创建草稿 Release（已存在则跳过）
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --draft --title "$GITHUB_REF_NAME" --notes ""
+
   package:
     name: package (${{ matrix.os }})
+    needs: draft
     strategy:
       fail-fast: false
       matrix:
@@ -32,11 +47,6 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: 标签与版本号一致
-        shell: bash
-        run: |
-          v=$(node -p "require('./package.json').version")
-          [ "${GITHUB_REF_NAME}" = "v$v" ] || { echo "标签 ${GITHUB_REF_NAME} 与 package.json 版本 v$v 不一致"; exit 1; }
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm exec electron-vite build
