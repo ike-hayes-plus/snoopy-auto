@@ -116,6 +116,15 @@ function StepEditor({ step, onChange }: { step: Step; onChange(s: Step): void })
         </Field>
       )}
 
+      <div className="space-y-2 rounded-md border border-line/70 bg-black/15 p-2">
+        <Check checked={!!step.runIf} onChange={(v) => set('runIf', v ? newCondition('data') : undefined)} label="执行条件：不成立时跳过本步骤" />
+        {step.runIf && <ConditionEditor value={step.runIf} onChange={(runIf) => set('runIf', runIf)} />}
+        <Check checked={step.observed} onChange={(v) => set('observed', v)} label="受观察模式控制（观察模式下只记日志、不执行）" />
+        <Field label="每个键只执行一次（可空）" hint="如 {{data.round.id}}：同一局已执行过就跳过，失效恢复、重跑后也不会重复操作">
+          <Input aria-label="每个键只执行一次" className="font-mono text-[12px]" value={step.onceKey} placeholder="{{data.round.id}}" onChange={(e) => set('onceKey', e.target.value)} />
+        </Field>
+      </div>
+
       <div className="grid grid-cols-2 gap-2">
         {step.type !== 'sleep' && (
           <Field label="超时（毫秒，0 = 不限时）">
@@ -502,6 +511,9 @@ function FlowSection() {
                   </div>
                   <div className="truncate text-[11px] text-slate-500">
                     {describeStep(config, step)}
+                    {step.runIf && ' · 有执行条件'}
+                    {step.observed && ' · 受观察模式控制'}
+                    {step.onceKey.trim() && ' · 每键一次'}
                     {step.autoClosePopup === 'off' && ' · 不关弹窗'}
                   </div>
                 </button>
@@ -576,9 +588,31 @@ function DataList() {
   );
 }
 
+function DatasetList() {
+  const { datasets, setDatasetDialog } = useStore();
+  if (!datasets.length)
+    return <p className="px-4 text-[12px] text-slate-600">暂无数据集。在脚本中用 snoopy.dataset('bets').add({'{'} ... {'}'}) 写入，按方案保存到磁盘，重启后仍在。</p>;
+  return (
+    <div className="space-y-1 px-3 pb-3">
+      {datasets.map((d) => (
+        <button
+          key={d.name}
+          type="button"
+          onClick={() => setDatasetDialog(d.name)}
+          className="flex w-full items-center gap-2 rounded-md border border-line/60 bg-black/15 px-2.5 py-1.5 text-left text-[12px] hover:border-blue-500/50"
+        >
+          <span className="truncate font-mono font-medium text-slate-100">{d.name}</span>
+          <span className="text-slate-400">{d.rows} 条</span>
+          <span className="ml-auto text-slate-500">{new Date(d.updatedAt).toLocaleString('zh-CN', { hour12: false })}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function LogSection() {
-  const { logs, clearLogs, runtimeData, run } = useStore();
-  const [tab, setTab] = useState<'logs' | 'data'>('logs');
+  const { logs, clearLogs, runtimeData, datasets, run } = useStore();
+  const [tab, setTab] = useState<'logs' | 'data' | 'datasets'>('logs');
   const box = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   useEffect(() => {
@@ -593,6 +627,7 @@ function LogSection() {
             [
               ['logs', '执行日志'],
               ['data', `运行数据${runtimeData.length ? `（${runtimeData.length}）` : ''}`],
+              ['datasets', `数据集${datasets.length ? `（${datasets.length}）` : ''}`],
             ] as const
           ).map(([k, label]) => (
             <button
@@ -613,16 +648,22 @@ function LogSection() {
               日志文件
             </Button>
           )}
-          <Button
-            className="h-6 px-2 text-[12px]"
-            tone="ghost"
-            onClick={() => (tab === 'logs' ? clearLogs() : void run(() => api().clearRuntimeData()))}
-          >
-            清空
-          </Button>
+          {tab !== 'datasets' && (
+            <Button
+              className="h-6 px-2 text-[12px]"
+              tone="ghost"
+              onClick={() => (tab === 'logs' ? clearLogs() : void run(() => api().clearRuntimeData()))}
+            >
+              清空
+            </Button>
+          )}
         </div>
       </div>
-      {tab === 'data' ? (
+      {tab === 'datasets' ? (
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <DatasetList />
+        </div>
+      ) : tab === 'data' ? (
         <div className="min-h-0 flex-1 overflow-y-auto">
           <DataList />
         </div>

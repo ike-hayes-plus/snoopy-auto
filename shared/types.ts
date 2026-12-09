@@ -171,6 +171,15 @@ const stepBase = {
   /** 超时；0 = 不限时（与 Playwright 约定一致） */
   timeoutMs: ms(10_000),
   onFailure: FailurePolicySchema.prefault({}),
+  /** 执行条件：设置时步骤开始前检查，不成立则跳过本步骤 */
+  runIf: ConditionSchema.optional(),
+  /** 受观察模式控制：观察模式开启时只记日志、不执行（用于真实下单、提交等关键操作） */
+  observed: z.boolean().default(false),
+  /**
+   * 每个键只执行一次（如 {{data.round.id}}）：本次运行中同一键已成功执行过则跳过，
+   * 防止失效恢复、重跑后对同一局重复操作。空 = 不限制
+   */
+  onceKey: z.string().default(''),
 };
 
 export const StepSchema = z.discriminatedUnion('type', [
@@ -368,6 +377,8 @@ export const AppConfigSchema = z.object({
   keepAlive: KeepAliveSchema.prefault({}),
   /** 运行中止、失效恢复、空闲告警时发系统通知 */
   notifications: z.boolean().default(true),
+  /** 观察模式：勾选了“受观察模式控制”的步骤只记日志、不执行；运行中切换立即生效 */
+  observeMode: z.boolean().default(false),
   activeFlowId: z.string().optional(),
 });
 export type AppConfig = z.infer<typeof AppConfigSchema>;

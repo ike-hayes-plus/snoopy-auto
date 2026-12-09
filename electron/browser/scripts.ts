@@ -8,22 +8,32 @@
  * - now：在当前文档立即执行，返回值交给调用方。
  * - 运行数据：snoopy.set(key, value, { ttl }) / snoopy.get(key) / snoopy.del(key)，均返回 Promise；
  *   写入出错（数据名不合法、过大等）时 Promise 失败，并在执行日志中提示（同一错误 5 秒内只提示一次）。
+ * - 持久数据集：snoopy.dataset(name).add(row) / update(id, patch) / get(id) / list({ limit })，按方案保存到磁盘；
+ *   get / list 返回记录字段（含 id），出错同上。
  */
 import { createHash } from 'node:crypto';
 import type { Disposable, Frame, Page } from 'playwright-core';
 import { z } from 'zod';
 import type { LogLevel } from '../../shared/ipc';
 import type { UserScript } from '../../shared/types';
+import { MAX_LIST, type DatasetStore } from '../datasets';
 import type { RuntimeData } from '../runtime-data';
 
 const LOG_BINDING = '__snoopyScriptLog';
 const DATA_BINDING = '__snoopyData';
+const DATASET_BINDING = '__snoopyDataset';
 const WARN_DEDUPE_MS = 5000;
 
 const DataCallSchema = z.discriminatedUnion('op', [
   z.object({ op: z.literal('set'), script: z.string().max(200), key: z.string().max(200), value: z.unknown(), ttl: z.number().optional() }),
   z.object({ op: z.literal('get'), script: z.string().max(200), key: z.string().max(200) }),
   z.object({ op: z.literal('del'), script: z.string().max(200), key: z.string().max(200) }),
+]);
+const DatasetCallSchema = z.discriminatedUnion('op', [
+  z.object({ op: z.literal('add'), script: z.string().max(200), name: z.string().max(200), row: z.unknown() }),
+  z.object({ op: z.literal('update'), script: z.string().max(200), name: z.string().max(200), id: z.unknown(), patch: z.unknown() }),
+  z.object({ op: z.literal('get'), script: z.string().max(200), name: z.string().max(200), id: z.unknown() }),
+  z.object({ op: z.literal('list'), script: z.string().max(200), name: z.string().max(200), limit: z.number().int().min(1).max(MAX_LIST).optional() }),
 ]);
 const MAX_LOG = 4000;
 
@@ -43,7 +53,14 @@ function prelude(name: string): string {
   const fmt = (a) => { if (typeof a === 'string') return a; try { return JSON.stringify(a); } catch { return String(a); } };
   const send = (level, args) => { try { window.${LOG_BINDING}?.({ script: ${JSON.stringify(name)}, level, text: args.map(fmt).join(' ').slice(0, ${MAX_LOG}) }); } catch {} };
   const data = (op, key, rest) => window.${DATA_BINDING} ? window.${DATA_BINDING}({ op, script: ${JSON.stringify(name)}, key: String(key), ...rest }) : Promise.reject(new Error('运行数据不可用'));
+  const ds = (op, name, rest) => window.${DATASET_BINDING} ? window.${DATASET_BINDING}({ op, script: ${JSON.stringify(name)}, name: String(name), ...rest }) : Promise.reject(new Error('数据集不可用'));
   return {
+    dataset: (name) => ({
+      add: (row) => ds('add', name, { row }),
+      update: (id, patch) => ds('update', name, { id, patch }),
+      get: (id) => ds('get', name, { id }),
+      list: (opts) => ds('list', name, { limit: opts && opts.limit }),
+    }),
     log: (...a) => send('info', a), warn: (...a) => send('warn', a), error: (...a) => send('error', a),
     set: (key, value, opts) => data('set', key, { value, ttl: opts && opts.ttl }),
     get: (key) => data('get', key, {}),
@@ -101,14 +118,51 @@ export class ScriptHost {
   ) {}
 
   /** @param data 运行数据（随浏览器存在）；为 null 时页面里的 snoopy.set/get/del 会失败 */
-  static async attach(page: Page, onLog: (level: LogLevel, message: string) => void, data: RuntimeData | null = null): Promise<ScriptHost> {
+  static async attach(
+    page: Page,
+    onLog: (level: LogLevel, message: string) => void,
+    data: RuntimeData | null = null,
+    getDatasets: () => DatasetStore | null = () => null,
+  ): Promise<ScriptHost> {
     const host = new ScriptHost(page, onLog);
     await page.exposeBinding(LOG_BINDING, (_source, payload: unknown) => {
       const p = LogSchema.safeParse(payload);
       if (p.success) onLog(p.data.level, `[脚本「${p.data.script || '未命名'}」] ${p.data.text.slice(0, MAX_LOG)}`);
     });
     await page.exposeBinding(DATA_BINDING, (_source, payload: unknown) => host.dataCall(data, payload));
+    await page.exposeBinding(DATASET_BINDING, (_source, payload: unknown) => host.datasetCall(getDatasets(), payload));
     return host;
+  }
+
+  private datasetCall(store: DatasetStore | null, payload: unknown): unknown {
+    const p = DatasetCallSchema.safeParse(payload);
+    if (!p.success) throw new Error('数据集调用参数不正确');
+    const call = p.data;
+    if (!store) throw new Error('数据集不可用');
+    try {
+      switch (call.op) {
+        case 'add':
+          return store.add(call.name, call.row).row;
+        case 'update':
+          return store.update(call.name, call.id, call.patch).row;
+        case 'get':
+          return store.get(call.name, call.id)?.row;
+        case 'list':
+          return store.rows(call.name, call.limit ?? 100).map((r) => r.row);
+      }
+    } catch (e) {
+      this.warnOnce(`[脚本「${call.script || '未命名'}」] ${(e as Error).message}`);
+      throw e;
+    }
+  }
+
+  /** 同一提示 5 秒内只写一次日志 */
+  private warnOnce(message: string): void {
+    const now = Date.now();
+    if ((this.lastWarn.get(message) ?? 0) + WARN_DEDUPE_MS < now) {
+      this.lastWarn.set(message, now);
+      this.onLog('warn', message);
+    }
   }
 
   private dataCall(data: RuntimeData | null, payload: unknown): unknown {
@@ -128,12 +182,7 @@ export class ScriptHost {
           return undefined;
       }
     } catch (e) {
-      const message = `[脚本「${call.script || '未命名'}」] ${(e as Error).message}`;
-      const now = Date.now();
-      if ((this.lastWarn.get(message) ?? 0) + WARN_DEDUPE_MS < now) {
-        this.lastWarn.set(message, now);
-        this.onLog('warn', message);
-      }
+      this.warnOnce(`[脚本「${call.script || '未命名'}」] ${(e as Error).message}`);
       throw e;
     }
   }

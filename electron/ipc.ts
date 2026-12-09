@@ -5,6 +5,7 @@ import { ipcMain, type BrowserWindow, type IpcMainEvent, type IpcMainInvokeEvent
 import { z } from 'zod';
 import { IPC } from '../shared/ipc';
 import type { AppController } from './app-controller';
+import { MAX_LIST } from './datasets';
 
 const FlowId = z.string().min(1);
 const PickMode = z.enum(['idle', 'pickDom', 'pickCanvas', 'drawRegion']);
@@ -52,6 +53,10 @@ export function registerIpc(win: BrowserWindow, ctl: AppController, isAppUrl: (u
   handle(IPC.getRuntimeData, () => ctl.runtimeData?.view() ?? []);
   handle(IPC.deleteRuntimeData, (key: unknown) => void ctl.runtimeData?.delete(z.string().parse(key)));
   handle(IPC.clearRuntimeData, () => ctl.runtimeData?.clear());
+  handle(IPC.listDatasets, () => ctl.datasets.list());
+  handle(IPC.datasetRows, (name: unknown, limit: unknown) => ctl.datasets.rows(z.string().parse(name), z.number().int().min(1).max(MAX_LIST).parse(limit)));
+  handle(IPC.exportDataset, (name: unknown) => ctl.exportDataset(z.string().parse(name)));
+  handle(IPC.clearDataset, (name: unknown) => ctl.datasets.clear(z.string().parse(name)));
   handle(IPC.showFile, (path: unknown) => ctl.showFile(z.string().min(1).parse(path)));
   ipcMain.on(IPC.setViewHidden, (e, hidden: unknown) => {
     if (fromUi(e)) ctl.setViewHidden(z.boolean().parse(hidden));

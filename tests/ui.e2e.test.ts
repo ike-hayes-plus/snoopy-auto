@@ -207,6 +207,41 @@ it('运行数据页签：脚本写入后显示值与剩余有效期，可清空'
   await ui.getByRole('tab', { name: '执行日志' }).click();
 }, 30_000);
 
+it('数据集页签与表格；观察模式开关与步骤执行控制选项保存', async () => {
+  await ui.getByRole('button', { name: /^脚本/ }).click();
+  await ui.getByRole('button', { name: '新建脚本' }).click();
+  await ui.getByRole('button', { name: '立即执行一次', exact: true }).click();
+  await ui.getByLabel('脚本代码').fill("await snoopy.dataset('bets').add({ id: 'r1', side: 'B', amount: 20 });");
+  await ui.getByRole('button', { name: '在当前页执行' }).click();
+  await ui.getByText(/脚本「脚本 \d+」执行完成/).last().waitFor({ timeout: 5000 });
+  await ui.getByRole('button', { name: '完成' }).click();
+
+  await ui.getByRole('tab', { name: /数据集（1）/ }).click();
+  await ui.getByRole('button', { name: /bets\s*1 条/ }).click();
+  await ui.getByRole('heading', { name: '数据集「bets」' }).waitFor();
+  await ui.getByRole('cell', { name: 'r1', exact: true }).waitFor();
+  await ui.getByRole('cell', { name: '20', exact: true }).waitFor();
+  await ui.keyboard.press('Escape');
+  await ui.getByRole('tab', { name: '执行日志' }).click();
+
+  await ui.getByRole('switch', { name: '观察模式', exact: true }).click();
+  await ui.locator('aside').last().getByRole('button', { name: '编辑' }).first().click();
+  await ui.getByText('受观察模式控制（观察模式下只记日志、不执行）').click();
+  await ui.getByLabel('每个键只执行一次').fill('{{data.round.id}}');
+  await expect
+    .poll(async () => {
+      const c = await savedConfig();
+      const s = c.flows[0]!.steps[0]!;
+      return [c.observeMode, s.observed, s.onceKey];
+    })
+    .toEqual([true, true, '{{data.round.id}}']);
+  await ui.getByText('受观察模式控制（观察模式下只记日志、不执行）').click();
+  await ui.getByLabel('每个键只执行一次').fill('');
+  await ui.getByRole('switch', { name: '观察模式', exact: true }).click();
+  await ui.locator('aside').last().getByRole('button', { name: '编辑' }).first().click();
+  await expect.poll(async () => (await savedConfig()).observeMode).toBe(false);
+}, 30_000);
+
 it('方案：新建空白方案并切换，切回后配置还在；重命名、导出（不含密码）与导入', async () => {
   await ui.getByRole('button', { name: '管理' }).click();
   await ui.getByLabel('新方案名称').fill('项目 B');

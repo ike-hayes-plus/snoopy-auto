@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { LogEntry, RunnerState } from '../shared/ipc';
-import { FlowSchema, type AppConfig, type Flow } from '../shared/types';
+import { FlowSchema, StepSchema, type AppConfig, type Flow } from '../shared/types';
 import { launchChrome, type BrowserSession } from '../electron/browser/sessions';
 import { FlowRunner } from '../electron/runner/flow-runner';
 import { startFixtures, type FixtureServers } from './fixtures/server';
@@ -85,7 +85,7 @@ describe('弹窗与遮挡', () => {
     const steps = [
       ...flow.steps.slice(0, 4),
       { id: 'w', type: 'wait', name: '', enabled: true, autoClosePopup: 'off', timeoutMs: 2000, onFailure: { policy: 'abort', retries: 2, retryIntervalMs: 0 }, pollIntervalMs: 100, condition: { kind: 'domVisible', componentId: 'ad', negate: false } },
-    ] as Flow['steps'];
+    ].map((x) => StepSchema.parse(x));
     const h = await harness({ ...base, flows: [{ ...flow, steps }] });
     try {
       await h.runner.start('main');

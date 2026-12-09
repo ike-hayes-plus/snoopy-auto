@@ -1,0 +1,175 @@
+/**
+ * 持久数据集：按方案保存在磁盘上的记录表（如开奖历史、投注记录），跨浏览器会话、跨重启保留。
+ *
+ * - 每个数据集一个 JSONL 文件 datasets/<方案id>/<名称>.jsonl，每行一条完整记录 { id, at, up, row }；
+ *   新增和修改都追加一行（同步写入，崩溃不丢已确认的写入），读取时同一 id 以最后一行为准、保持首次出现的顺序。
+ * - 冗余行过多或超过条数上限时整体重写（先写临时文件再改名），超出上限丢弃最早的记录。
+ * - 首次访问时才读入内存；单条大小、条数、数据集个数都有上限，防止页面脚本写爆磁盘和内存。
+ */
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { DatasetInfo, DatasetRow } from '../shared/ipc';
+
+export const MAX_DATASET_ROWS = 10_000;
+export const MAX_ROW_BYTES = 16 * 1024;
+export const MAX_DATASETS = 50;
+/** 脚本与界面单次读取的条数上限 */
+export const MAX_LIST = 5000;
+/** 数据集名：同运行数据名，另外不能含文件名非法字符 */
+const NAME = /^[^\s.{}/\\:*?"<>|]{1,64}$/;
+
+export class DatasetError extends Error {}
+
+interface Table {
+  rows: Map<string, DatasetRow>;
+  /** 文件中的行数（含被覆盖的旧行） */
+  lines: number;
+}
+
+export function datasetName(name: string): string {
+  if (!NAME.test(name)) throw new DatasetError(`数据集名「${name.slice(0, 64)}」不合法：1–64 个字符，不能含空白、点、花括号和 / \\ : * ? " < > |`);
+  return name;
+}
+
+export class DatasetStore {
+  private tables = new Map<string, Table>();
+  private autoId = 0;
+
+  constructor(
+    readonly dir: string,
+    /** 数据集有变化（新增、修改、清空） */
+    private readonly onChange: (name: string) => void = () => undefined,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  list(): DatasetInfo[] {
+    if (!existsSync(this.dir)) return [];
+    return readdirSync(this.dir)
+      .filter((f) => f.endsWith('.jsonl'))
+      .map((f) => {
+        const name = f.slice(0, -'.jsonl'.length);
+        const rows = [...this.table(name).rows.values()];
+        return { name, rows: rows.length, updatedAt: rows.reduce((m, r) => Math.max(m, r.up), 0) || statSync(join(this.dir, f)).mtimeMs };
+      })
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+
+  /** 新增一条；row.id（字符串或数字）可省略，自动生成。id 已存在时报错 */
+  add(name: string, row: unknown): DatasetRow {
+    const t = this.table(datasetName(name), true);
+    const fields = plainObject(row, name);
+    const id = fields.id === undefined ? this.nextId() : idOf(fields.id);
+    if (t.rows.has(id)) throw new DatasetError(`数据集「${name}」中已有 id 为「${id}」的记录，修改请用 update`);
+    const now = this.now();
+    return this.write(name, t, { id, at: now, up: now, row: { ...fields, id } });
+  }
+
+  /** 按 id 浅合并修改 */
+  update(name: string, id: unknown, patch: unknown): DatasetRow {
+    const t = this.table(datasetName(name));
+    const key = idOf(id);
+    const prev = t.rows.get(key);
+    if (!prev) throw new DatasetError(`数据集「${name}」中没有 id 为「${key}」的记录`);
+    return this.write(name, t, { ...prev, up: this.now(), row: { ...prev.row, ...plainObject(patch, name), id: prev.row.id } });
+  }
+
+  get(name: string, id: unknown): DatasetRow | undefined {
+    return this.table(datasetName(name)).rows.get(idOf(id));
+  }
+
+  /** 最近 limit 条，按写入顺序（旧在前） */
+  rows(name: string, limit = 100): DatasetRow[] {
+    const all = [...this.table(datasetName(name)).rows.values()];
+    return all.slice(-Math.max(1, Math.floor(limit)));
+  }
+
+  clear(name: string): void {
+    rmSync(this.file(datasetName(name)), { force: true });
+    this.tables.delete(name);
+    this.onChange(name);
+  }
+
+  private write(name: string, t: Table, rec: DatasetRow): DatasetRow {
+    const line = JSON.stringify(rec);
+    if (line.length > MAX_ROW_BYTES) throw new DatasetError(`数据集「${name}」的记录过大（${line.length} 字节，上限 ${MAX_ROW_BYTES}）`);
+    mkdirSync(this.dir, { recursive: true });
+    appendFileSync(this.file(name), `${line}\n`);
+    t.rows.set(rec.id, rec);
+    t.lines++;
+    if (t.rows.size > MAX_DATASET_ROWS || t.lines > t.rows.size * 2 + 100) this.compact(name, t);
+    this.onChange(name);
+    return rec;
+  }
+
+  /** 丢弃超出上限的最早记录与被覆盖的旧行，整体重写 */
+  private compact(name: string, t: Table): void {
+    for (const id of t.rows.keys()) {
+      if (t.rows.size <= MAX_DATASET_ROWS) break;
+      t.rows.delete(id);
+    }
+    const file = this.file(name);
+    const tmp = `${file}.tmp`;
+    writeFileSync(tmp, [...t.rows.values()].map((r) => `${JSON.stringify(r)}\n`).join(''));
+    renameSync(tmp, file);
+    t.lines = t.rows.size;
+  }
+
+  private table(name: string, creating = false): Table {
+    let t = this.tables.get(name);
+    if (t) return t;
+    t = { rows: new Map(), lines: 0 };
+    const file = this.file(name);
+    if (existsSync(file)) {
+      for (const line of readFileSync(file, 'utf8').split('\n')) {
+        if (!line) continue;
+        t.lines++;
+        try {
+          const rec = JSON.parse(line) as DatasetRow;
+          if (typeof rec?.id === 'string' && rec.row && typeof rec.row === 'object') t.rows.set(rec.id, rec);
+        } catch {
+          // 断电等造成的半行：忽略，下次重写时清掉
+        }
+      }
+    } else if (creating && this.list().length >= MAX_DATASETS) {
+      throw new DatasetError(`数据集已达 ${MAX_DATASETS} 个上限，无法新建「${name}」`);
+    }
+    this.tables.set(name, t);
+    return t;
+  }
+
+  private file(name: string): string {
+    return join(this.dir, `${name}.jsonl`);
+  }
+
+  private nextId(): string {
+    return `${this.now().toString(36)}-${(this.autoId++).toString(36)}`;
+  }
+}
+
+function idOf(id: unknown): string {
+  if ((typeof id === 'string' && id.length > 0 && id.length <= 200) || (typeof id === 'number' && Number.isFinite(id))) return String(id);
+  throw new DatasetError('记录 id 应为非空字符串（200 字符以内）或数字');
+}
+
+function plainObject(v: unknown, name: string): Record<string, unknown> {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) throw new DatasetError(`数据集「${name}」的记录应为对象`);
+  try {
+    return JSON.parse(JSON.stringify(v)) as Record<string, unknown>;
+  } catch (e) {
+    throw new DatasetError(`数据集「${name}」的记录无法转成 JSON：${(e as Error).message}`);
+  }
+}
+
+/** 导出 CSV：列为 id、时间与各记录字段的并集；对象值写 JSON；带 BOM 便于 Excel 识别中文 */
+export function toCsv(rows: readonly DatasetRow[]): string {
+  const keys: string[] = [];
+  for (const r of rows) for (const k of Object.keys(r.row)) if (k !== 'id' && !keys.includes(k)) keys.push(k);
+  const cell = (v: unknown) => {
+    const s = v === undefined || v === null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v);
+    return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const stamp = (t: number) => new Date(t).toLocaleString('zh-CN', { hour12: false });
+  const lines = [['id', '创建时间', '更新时间', ...keys].map(cell).join(',')];
+  for (const r of rows) lines.push([r.id, stamp(r.at), stamp(r.up), ...keys.map((k) => r.row[k])].map(cell).join(','));
+  return `﻿${lines.join('\r\n')}\r\n`;
+}

@@ -14,6 +14,8 @@
  *   命中则中断当前步骤，等待递增的间隔后从规则指定的步骤重新执行；连续超过上限则中止。
  * - 空闲告警：一轮持续超过设定时长仍未结束时告警一次。
  * - 超时为 0（不限时）的等待类步骤与滚动步骤，看门狗按“多久没有进展”判断卡死。
+ * - 步骤开始前依次检查：每键一次（onceKey）→ 执行条件（runIf）→ 观察模式（observed，读最新配置，切换立即生效）。
+ *   观察模式下前两项都通过才记“将执行”，并同样计入每键一次，日志与真实运行一致、只是不动手。
  */
 import { mkdir, readdir, stat, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -28,7 +30,7 @@ import { sleep, StopError, type RunContext } from './context';
 import { PopupGuard } from './popup-guard';
 import { describeCondition, describeStep } from '../../shared/describe';
 import { executeStep } from './steps';
-import { checkCondition, ConfigError } from './targets';
+import { checkCondition, ConfigError, resolveText } from './targets';
 
 export interface FlowRunnerDeps {
   getSession(): BrowserSession | null;
@@ -79,6 +81,11 @@ export function loopStartIndex(flow: Flow): number {
   return Math.max(0, i);
 }
 
+/** 每个步骤记住的已执行键上限（超出丢弃最早的） */
+const MAX_ONCE_KEYS = 1000;
+
+type Gate = { skip: string; key: string | null } | { skip: null; key: string | null };
+
 const duration = (ms: number) => (ms >= 60_000 ? `${Math.round(ms / 6000) / 10} 分钟` : `${Math.round(ms / 1000)} 秒`);
 
 interface Deferred {
@@ -106,6 +113,8 @@ export class FlowRunner {
   private currentLabel = '';
   /** 失效条件配置有误时只提示一次 */
   private ruleErrors = new Set<string>();
+  /** 本次运行中各步骤已执行过的 onceKey */
+  private executedKeys = new Map<string, Set<string>>();
 
   constructor(private readonly deps: FlowRunnerDeps) {}
 
@@ -220,6 +229,7 @@ export class FlowRunner {
     let flow = initial;
     const title = flow.name || flow.id;
     this.log('info', `开始执行流程「${title}」`);
+    this.executedKeys.clear();
     let recoveries = 0;
     /** 连续失效恢复次数；完整跑完一轮清零 */
     let attempts = 0;
@@ -321,11 +331,19 @@ export class FlowRunner {
     this.currentLabel = label;
     this.setState({ currentStepId: step.id });
     this.setStepStatus(step.id, 'running');
-    this.log('info', `${label} 开始`);
 
     for (let attempt = 0; ; attempt++) {
       try {
+        const gate = await this.gate(ctx, step);
+        if (gate.skip !== null) {
+          if (gate.key !== null) this.remember(step.id, gate.key);
+          this.setStepStatus(step.id, 'skipped');
+          this.log('info', `${label} 跳过：${gate.skip}`);
+          return;
+        }
+        if (attempt === 0) this.log('info', `${label} 开始`);
         await this.watched(ctx, step, guard, monitor);
+        if (gate.key !== null) this.remember(step.id, gate.key);
         this.setStepStatus(step.id, 'done');
         this.log('info', `${label} 完成`);
         return;
@@ -427,6 +445,30 @@ export class FlowRunner {
         (e: unknown) => finish(this.deps.getSession()?.crashed ? new PageLost('页面崩溃') : e),
       );
     });
+  }
+
+  /** 步骤开始前的检查：返回跳过原因（null = 执行）与要记住的 onceKey；条件配置有误、键无法解析时抛错，按失败策略处理 */
+  private async gate(ctx: RunContext, step: Step): Promise<Gate> {
+    let key: string | null = null;
+    if (step.onceKey.trim()) {
+      const r = resolveText(ctx, step.onceKey.trim());
+      if (!r.ok) throw new Error(`“每个键只执行一次”的键无法解析：${r.reason}`);
+      key = r.value;
+      if (this.executedKeys.get(step.id)?.has(key)) return { skip: `已对「${key}」执行过`, key: null };
+    }
+    if (step.runIf) {
+      const r = await checkCondition(ctx, step.runIf);
+      if (!r.ok) return { skip: `执行条件不成立（${r.reason}）`, key: null };
+    }
+    if (step.observed && this.deps.getConfig().observeMode) return { skip: '观察模式，满足执行要求但未执行', key };
+    return { skip: null, key };
+  }
+
+  private remember(stepId: string, key: string): void {
+    let keys = this.executedKeys.get(stepId);
+    if (!keys) this.executedKeys.set(stepId, (keys = new Set()));
+    keys.add(key);
+    if (keys.size > MAX_ONCE_KEYS) keys.delete(keys.values().next().value!);
   }
 
   /** 依次检测启用的失效规则，返回第一个成立的；条件配置有误时提示一次并视为不成立 */

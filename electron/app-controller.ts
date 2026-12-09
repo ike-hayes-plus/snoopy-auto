@@ -1,10 +1,10 @@
 /**
  * 主进程状态中枢：配置、浏览器会话、内嵌视图布局与流程执行器。IPC 层只做参数校验后转发到这里。
  */
-import { mkdir, readFile, stat } from 'node:fs/promises';
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { join, relative, isAbsolute } from 'node:path';
 import { app, dialog, Notification, powerSaveBlocker, shell, WebContentsView, type BrowserWindow } from 'electron';
-import type { BrowserState, DataEntryView, LoadConfigResult, LogEntry, RunnerState, ViewArea, WorkspaceState } from '../shared/ipc';
+import type { BrowserState, DataEntryView, DatasetInfo, LoadConfigResult, LogEntry, RunnerState, ViewArea, WorkspaceState } from '../shared/ipc';
 import type { ComponentStatuses, OverlayEvent, PickMode } from '../shared/overlay';
 import { createDefaultConfig, type AppConfig } from '../shared/types';
 import { interpolate } from '../shared/variables';
@@ -12,6 +12,7 @@ import { DialogGuard } from './browser/dialogs';
 import { OverlayController } from './browser/overlay';
 import { ScriptHost } from './browser/scripts';
 import { EmbeddedSession, launchChrome, type BrowserSession } from './browser/sessions';
+import { DatasetStore, toCsv } from './datasets';
 import { KeepAliveTimer } from './keep-alive';
 import { FlowRunner } from './runner/flow-runner';
 import { RuntimeData } from './runtime-data';
@@ -26,6 +27,7 @@ export interface ControllerEvents {
   overlayEvent(e: OverlayEvent): void;
   componentStatus(s: ComponentStatuses): void;
   runtimeData(entries: DataEntryView[]): void;
+  datasets(list: DatasetInfo[]): void;
 }
 
 const DATA_PUSH_MS = 200;
@@ -57,6 +59,8 @@ export class AppController {
     log: (level, message) => this.log(level, message),
   });
   private workspace: Workspace | null = null;
+  private datasetStore: DatasetStore | null = null;
+  private datasetPush: ReturnType<typeof setTimeout> | null = null;
   private loadIssue: string | undefined;
 
   private get screenshotRoot(): string {
@@ -111,6 +115,38 @@ export class AppController {
       this.dataPush = null;
       this.events.runtimeData(this.runtimeData?.view() ?? []);
     }, DATA_PUSH_MS);
+  }
+
+  /** 当前方案的持久数据集（切换方案后指向新方案的目录） */
+  get datasets(): DatasetStore {
+    const dir = join(this.dataDir, 'datasets', this.workspace?.activeId ?? 'default');
+    if (this.datasetStore?.dir !== dir) {
+      this.datasetStore = new DatasetStore(dir, () => this.pushDatasets());
+      this.pushDatasets();
+    }
+    return this.datasetStore;
+  }
+
+  /** 合并推送数据集变化到界面 */
+  private pushDatasets(): void {
+    if (this.datasetPush) return;
+    this.datasetPush = setTimeout(() => {
+      this.datasetPush = null;
+      this.events.datasets(this.datasets.list());
+    }, DATA_PUSH_MS);
+  }
+
+  async exportDataset(name: string): Promise<string | null> {
+    const rows = this.datasets.rows(name, Number.MAX_SAFE_INTEGER);
+    const r = await dialog.showSaveDialog(this.win, {
+      title: '导出数据集',
+      defaultPath: `${name}.csv`,
+      filters: [{ name: 'CSV', extensions: ['csv'] }],
+    });
+    if (r.canceled || !r.filePath) return null;
+    await writeFile(r.filePath, toCsv(rows));
+    this.log('info', `已导出数据集「${name}」（${rows.length} 条）到 ${r.filePath}`);
+    return r.filePath;
   }
 
   private blockSleep(on: boolean): void {
@@ -282,7 +318,7 @@ export class AppController {
 
     const page = session.page;
     this.dialogs = await DialogGuard.attach(page, () => this.config.dialogs, (level, message) => this.log(level, message));
-    this.scripts = await ScriptHost.attach(page, (level, message) => this.log(level, message), this.runtimeData);
+    this.scripts = await ScriptHost.attach(page, (level, message) => this.log(level, message), this.runtimeData, () => this.datasets);
     await this.scripts.syncAuto(this.config.scripts);
 
     page.on('framenavigated', (f) => {

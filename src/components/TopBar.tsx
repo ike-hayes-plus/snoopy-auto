@@ -1,7 +1,7 @@
 /**
  * 顶部栏：浏览器 / H5 / 分辨率 / 网址 / 开关 / 运行控制与状态。
  */
-import { FileCode2, FolderOpen, Layers, Monitor, Pause, Play, Power, ShieldCheck, Square, StepForward } from 'lucide-react';
+import { Eye, FileCode2, FolderOpen, Layers, Monitor, Pause, Play, Power, ShieldCheck, Square, StepForward } from 'lucide-react';
 import { useState } from 'react';
 import type { BrowserSettings } from '../../shared/types';
 import { api } from '../lib/api';
@@ -192,6 +192,12 @@ export function TopBar() {
           <ShieldCheck size={14} className="text-slate-400" />
           遮挡自动关弹窗
           <Toggle color="blue" checked={config.popup.autoClose} label="遮挡自动关弹窗" onChange={(v) => update((d) => void (d.popup.autoClose = v))} />
+        </label>
+        <span className="h-4 w-px bg-line" />
+        <label className="flex items-center gap-2 text-slate-300" title="开启后，勾选了“受观察模式控制”的步骤只记日志、不执行（如真实下单、提交）；运行中切换立即生效">
+          <Eye size={14} className={config.observeMode ? 'text-amber-300' : 'text-slate-400'} />
+          观察模式
+          <Toggle color="blue" checked={config.observeMode} label="观察模式" onChange={(v) => update((d) => void (d.observeMode = v))} />
         </label>
         <span className="h-4 w-px bg-line" />
         <Button className="h-7 px-2.5" onClick={() => store.openScripts()}>

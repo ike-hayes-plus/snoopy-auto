@@ -40,6 +40,21 @@ export interface DataEntryView {
   expiresAt: number | null;
 }
 
+/** 持久数据集概况 */
+export interface DatasetInfo {
+  name: string;
+  rows: number;
+  updatedAt: number;
+}
+
+/** 数据集中的一条记录：row 为脚本写入的字段（含 id），at / up 为创建与最后修改时间 */
+export interface DatasetRow {
+  id: string;
+  at: number;
+  up: number;
+  row: Record<string, unknown>;
+}
+
 export interface BrowserState {
   open: boolean;
   kind?: BrowserSettings['kind'];
@@ -130,6 +145,13 @@ export interface SnoopyApi {
   deleteRuntimeData(key: string): Promise<void>;
   clearRuntimeData(): Promise<void>;
   onRuntimeData(cb: (entries: DataEntryView[]) => void): () => void;
+  /** 持久数据集（按方案保存）：列表、最近记录、导出 CSV、清空、变化推送 */
+  listDatasets(): Promise<DatasetInfo[]>;
+  datasetRows(name: string, limit: number): Promise<DatasetRow[]>;
+  /** 选择保存位置后导出；取消时返回 null */
+  exportDataset(name: string): Promise<string | null>;
+  clearDataset(name: string): Promise<void>;
+  onDatasets(cb: (list: DatasetInfo[]) => void): () => void;
   closeReady(): void;
 }
 
@@ -171,5 +193,10 @@ export const IPC = {
   getRuntimeData: 'data:get',
   deleteRuntimeData: 'data:delete',
   clearRuntimeData: 'data:clear',
+  evDatasets: 'event:datasets',
+  listDatasets: 'dataset:list',
+  datasetRows: 'dataset:rows',
+  exportDataset: 'dataset:export',
+  clearDataset: 'dataset:clear',
   closeReady: 'app:close-ready',
 } as const;

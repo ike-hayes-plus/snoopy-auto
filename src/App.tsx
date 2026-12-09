@@ -1,3 +1,4 @@
+import { DatasetDialog } from './components/DatasetDialog';
 import { LeftPanel } from './components/LeftPanel';
 import { ScriptDialog } from './components/ScriptDialog';
 import { RightPanel } from './components/RightPanel';
@@ -7,7 +8,7 @@ import { Viewport } from './components/Viewport';
 import { useStore } from './store';
 
 export function App() {
-  const { scriptDialog, schemeDialog, workspace } = useStore();
+  const { scriptDialog, schemeDialog, datasetDialog, workspace } = useStore();
   // 切换方案时整体重新挂载，清掉展开的卡片、选中的流程等局部状态
   return (
     <div key={workspace.activeId} className="flex h-full flex-col">
@@ -19,6 +20,7 @@ export function App() {
       </div>
       {scriptDialog && <ScriptDialog />}
       {schemeDialog && <SchemeDialog />}
+      {datasetDialog !== null && <DatasetDialog name={datasetDialog} />}
     </div>
   );
 }
