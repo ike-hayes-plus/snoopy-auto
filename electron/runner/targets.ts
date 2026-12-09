@@ -9,6 +9,7 @@
 import type { CDPSession, Frame, FrameLocator, Locator, Page } from 'playwright-core';
 import { clientRect, contentOrigin, hitTestElement, type HitPoint } from '../../inject-script/hit-test';
 import { aspectDrift, regionClickPoint, toPixelRect } from '../../shared/canvas-coords';
+import { getPath, InvalidPatternError, matchValue, preview, toText, type DataOp } from '../../shared/data-match';
 import { describeCondition } from '../../shared/describe';
 import { OVERLAY_ATTR } from '../../shared/overlay';
 import { matchUrl } from '../../shared/url-matcher';
@@ -74,9 +75,39 @@ async function findOccluder(page: Page, framePath: readonly string[], target: Lo
   return r.hit ? null : (r.occluder ?? '未知元素');
 }
 
-export function resolveText(ctx: Pick<RunContext, 'config'>, template: string): Probe<string> {
-  const r = interpolate(template, ctx.config.variables);
-  return r.missing.length ? fail(`变量未定义：${r.missing.join('、')}`) : ok(r.text);
+/** 替换 {{变量}} 与 {{data.数据名.字段}}（运行数据，取不到视为缺失） */
+export function resolveText(ctx: Pick<RunContext, 'config'> & Partial<Pick<RunContext, 'data'>>, template: string): Probe<string> {
+  const r = interpolate(template, ctx.config.variables, (name) => {
+    if (!name.startsWith('data.') || !ctx.data) return undefined;
+    const [key = '', ...path] = name.slice(5).split('.');
+    const v = getPath(ctx.data.get(key)?.value, path.join('.'));
+    return v === undefined || v === null ? undefined : toText(v);
+  });
+  if (!r.missing.length) return ok(r.text);
+  const data = r.missing.filter((n) => n.startsWith('data.'));
+  const vars = r.missing.filter((n) => !n.startsWith('data.'));
+  return fail([vars.length ? `变量未定义：${vars.join('、')}` : '', data.length ? `运行数据不存在或已失效：${data.join('、')}` : ''].filter(Boolean).join('；'));
+}
+
+export interface DataMatch {
+  key: string;
+  path: string;
+  op: DataOp;
+  value: string;
+}
+
+/** 判断一条运行数据的值是否满足比较（不检查是否存在） */
+export function checkDataValue(ctx: RunContext, m: DataMatch, value: unknown): { value: boolean; detail: string } {
+  if (!m.key.trim()) throw new ConfigError('未填写数据名');
+  const expected = resolveText(ctx, m.value);
+  if (!expected.ok) return { value: false, detail: expected.reason };
+  const v = getPath(value, m.path);
+  try {
+    return { value: matchValue(v, m.op, expected.value), detail: `当前值 ${preview(v)}` };
+  } catch (e) {
+    if (e instanceof InvalidPatternError) throw new ConfigError(e.message);
+    throw e;
+  }
 }
 
 function checkBinding(ctx: Env, binding: UrlBinding): Probe {
@@ -88,7 +119,7 @@ function checkBinding(ctx: Env, binding: UrlBinding): Probe {
     : fail(`当前页面 ${url} 不匹配绑定网址 ${pattern.value}`);
 }
 
-class ConfigError extends Error {}
+export class ConfigError extends Error {}
 
 export function findDom(ctx: RunContext, id: string): DomComponent {
   if (!id) throw new ConfigError('未选择 DOM 组件');
@@ -250,11 +281,20 @@ async function evaluateRaw(ctx: RunContext, c: Condition): Promise<{ value: bool
       const ratio = matchRatio(shot.value, c.color, c.tolerance);
       return { value: ratio >= c.minRatio, detail: `接近 ${c.color} 的像素占 ${Math.round(ratio * 100)}%，需 ≥${Math.round(c.minRatio * 100)}%` };
     }
+    case 'data': {
+      if (!c.key.trim()) throw new ConfigError('未填写数据名');
+      if (!ctx.data) return { value: false, detail: '运行数据不可用' };
+      const entry = ctx.data.get(c.key);
+      if (!entry) return { value: false, detail: `数据「${c.key}」不存在或已失效` };
+      return checkDataValue(ctx, c, entry.value);
+    }
     case 'script': {
       if (!c.expression.trim()) throw new ConfigError('脚本表达式为空');
       const frame = await resolveFrame(ctx.page, c.framePath);
       if (!frame) return { value: false, detail: '未找到 iframe' };
-      const value = Boolean(await frame.evaluate(c.expression));
+      // 表达式中用到 data 时，把运行数据作为参数传入（经 CDP 求值，不受页面 CSP 限制）
+      const expr = /\bdata\b/.test(c.expression) && ctx.data ? `((data) => (${c.expression}))(${JSON.stringify(ctx.data.values())})` : c.expression;
+      const value = Boolean(await frame.evaluate(expr));
       return { value, detail: value ? '表达式为真' : '表达式为假' };
     }
   }

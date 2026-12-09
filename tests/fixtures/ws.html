@@ -4,7 +4,7 @@
   <p id="state">connecting</p>
   <script>
     window.received = [];
-    const ws = new WebSocket('__WS_URL__');
+    const ws = (window.ws = new WebSocket('__WS_URL__'));
     ws.onopen = () => ws.send('hello');
     ws.onmessage = (e) => { window.received.push(e.data); document.getElementById('state').textContent = e.data; };
   </script>

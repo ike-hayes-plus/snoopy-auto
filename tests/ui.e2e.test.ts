@@ -186,6 +186,23 @@ it('对话框策略与区域颜色条件：界面编辑后保存，取当前颜�
   expect((detect as { color: string }).color).toMatch(/^#[0-9a-f]{6}$/);
 }, 30_000);
 
+it('运行数据页签：脚本写入后显示值与剩余有效期，可清空', async () => {
+  await ui.getByRole('button', { name: /^脚本/ }).click();
+  await ui.getByRole('button', { name: '新建脚本' }).click();
+  await ui.getByRole('button', { name: '立即执行一次', exact: true }).click();
+  await ui.getByLabel('脚本代码').fill("await snoopy.set('round', { id: 42, status: 'open' }, { ttl: 90000 });");
+  await ui.getByRole('button', { name: '在当前页执行' }).click();
+  await ui.getByText(/脚本「脚本 \d+」执行完成/).waitFor({ timeout: 5000 });
+  await ui.getByRole('button', { name: '完成' }).click();
+
+  await ui.getByRole('tab', { name: /运行数据（1）/ }).click();
+  await ui.getByText('{"id":42,"status":"open"}').waitFor();
+  await ui.getByText(/1 分 \d+ 秒|\d+ 秒/).first().waitFor();
+  await ui.getByRole('button', { name: '清空' }).click();
+  await ui.getByText('暂无数据', { exact: false }).waitFor();
+  await ui.getByRole('tab', { name: '执行日志' }).click();
+}, 30_000);
+
 // 放在最后：会关闭应用
 it('改完立即关闭窗口，防抖中的修改也会保存', async () => {
   await ui.locator('input[value="test_user_01"]').fill('changed_user');

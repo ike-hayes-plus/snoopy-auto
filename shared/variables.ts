@@ -8,8 +8,11 @@ export interface InterpolateResult {
   missing: string[];
 }
 
-/** 替换 {{变量名}}；同名变量取第一个。 */
-export function interpolate(template: string, variables: readonly Variable[]): InterpolateResult {
+/**
+ * 替换 {{变量名}}；同名变量取第一个。
+ * @param extra 变量中没有时的补充取值（如 {{data.xxx}} 运行数据），返回 undefined 视为未定义
+ */
+export function interpolate(template: string, variables: readonly Variable[], extra?: (name: string) => string | undefined): InterpolateResult {
   const values = new Map<string, string>();
   for (const v of variables) {
     const key = v.name.trim();
@@ -17,7 +20,7 @@ export function interpolate(template: string, variables: readonly Variable[]): I
   }
   const missing = new Set<string>();
   const text = template.replace(PLACEHOLDER, (whole, name: string) => {
-    const value = values.get(name);
+    const value = values.get(name) ?? extra?.(name);
     if (value === undefined) {
       missing.add(name);
       return whole;

@@ -30,6 +30,16 @@ export interface LogEntry {
   file?: string;
 }
 
+/** 运行数据（界面展示用） */
+export interface DataEntryView {
+  key: string;
+  /** JSON 预览，过长截断 */
+  preview: string;
+  updatedAt: number;
+  /** null：不失效 */
+  expiresAt: number | null;
+}
+
 export interface BrowserState {
   open: boolean;
   kind?: BrowserSettings['kind'];
@@ -92,6 +102,11 @@ export interface SnoopyApi {
   onComponentStatus(cb: (s: ComponentStatuses) => void): () => void;
   /** 窗口即将关闭：界面保存未写入的修改后调用 closeReady */
   onBeforeClose(cb: () => void): () => void;
+  /** 运行数据（随浏览器存在）：当前列表、删除、清空、变化推送 */
+  getRuntimeData(): Promise<DataEntryView[]>;
+  deleteRuntimeData(key: string): Promise<void>;
+  clearRuntimeData(): Promise<void>;
+  onRuntimeData(cb: (entries: DataEntryView[]) => void): () => void;
   closeReady(): void;
 }
 
@@ -122,5 +137,9 @@ export const IPC = {
   evOverlay: 'event:overlay',
   evComponentStatus: 'event:component-status',
   evBeforeClose: 'event:before-close',
+  evRuntimeData: 'event:runtime-data',
+  getRuntimeData: 'data:get',
+  deleteRuntimeData: 'data:delete',
+  clearRuntimeData: 'data:clear',
   closeReady: 'app:close-ready',
 } as const;

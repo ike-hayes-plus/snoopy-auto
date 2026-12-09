@@ -1,6 +1,7 @@
 /**
  * 步骤、条件、目标的中文描述。界面与执行日志共用。
  */
+import { DATA_OP_LABEL, type DataOp } from './data-match';
 import type { AppConfig, Condition, Step, StepType, Target } from './types';
 
 type Lookup = Pick<AppConfig, 'domComponents' | 'canvasRegions'> & Partial<Pick<AppConfig, 'scripts'>>;
@@ -15,7 +16,15 @@ export const STEP_TYPE_LABEL: Record<StepType, string> = {
   pressKey: '按键',
   screenshot: '截图',
   injectScript: '注入脚本',
+  waitData: '等待数据更新',
+  clearData: '清空数据',
 };
+
+/** 运行数据比较的描述：round.status 等于 open */
+export function describeDataMatch(m: { key: string; path: string; op: DataOp; value: string }): string {
+  const name = `${m.key || '（未填写）'}${m.path ? `.${m.path}` : ''}`;
+  return `${name} ${DATA_OP_LABEL[m.op]}${m.op === 'exists' ? '' : ` ${m.value}`}`;
+}
 
 export const CONDITION_KIND_LABEL: Record<Condition['kind'], string> = {
   domVisible: 'DOM 可见',
@@ -23,6 +32,7 @@ export const CONDITION_KIND_LABEL: Record<Condition['kind'], string> = {
   urlMatch: '网址匹配',
   canvasReady: 'Canvas 就绪',
   regionColor: 'Canvas 区域颜色',
+  data: '运行数据',
   script: '页面脚本为真',
 };
 
@@ -55,6 +65,8 @@ export function describeCondition(cfg: Lookup, c: Condition): string {
       return `${not}${regionLabel(cfg, c.regionId)} 画布就绪`;
     case 'regionColor':
       return `${not}${regionLabel(cfg, c.regionId)} 颜色接近 ${c.color || '（未设置）'}（≥${Math.round(c.minRatio * 100)}%）`;
+    case 'data':
+      return `${not}数据 ${describeDataMatch(c)}`;
     case 'script':
       return `${not}脚本 ${c.expression || '（空）'}`;
   }
@@ -78,6 +90,12 @@ export function describeStep(cfg: Lookup, step: Step): string {
       return `按键 ${step.key}`;
     case 'screenshot':
       return '截图';
+    case 'waitData': {
+      const cond = step.op !== 'exists' || step.path ? `，且 ${describeDataMatch(step)}` : '';
+      return `等待数据 ${step.key || '（未填写）'} 更新${cond}${step.consume ? '（取用后删除）' : ''}`;
+    }
+    case 'clearData':
+      return step.key ? `清空数据 ${step.key}` : '清空全部运行数据';
     case 'injectScript': {
       if (!step.scriptId) return '注入脚本（未选择）';
       return `注入脚本「${cfg.scripts?.find((s) => s.id === step.scriptId)?.name || '已删除'}」`;

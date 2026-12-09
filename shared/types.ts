@@ -6,6 +6,7 @@
  * 嵌套对象的缺省用 `.prefault({})`，这样内部字段的 default 仍会生效。
  */
 import { z } from 'zod';
+import { DATA_OPS } from './data-match';
 
 export const CONFIG_VERSION = 1;
 
@@ -104,6 +105,14 @@ export type Target = z.infer<typeof TargetSchema>;
 
 const negate = z.boolean().default(false);
 
+/** 运行数据匹配：数据名、字段路径（点分，可空）、比较方式、比较值（可含 {{变量}} / {{data.xxx}}） */
+const dataMatch = {
+  key: z.string().default(''),
+  path: z.string().default(''),
+  op: z.enum(DATA_OPS).default('exists'),
+  value: z.string().default(''),
+};
+
 /** 用于条件等待、断言、循环停止条件、弹窗识别 */
 export const ConditionSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('domVisible'), componentId: ref, negate }),
@@ -127,7 +136,9 @@ export const ConditionSchema = z.discriminatedUnion('kind', [
     minRatio: z.number().min(0.01).max(1).default(0.5),
     negate,
   }),
-  /** 页面（或指定 iframe）内表达式为真，例如 window.game?.state === 'ready' */
+  /** 运行数据满足比较（数据不存在或已失效时不成立） */
+  z.object({ kind: z.literal('data'), ...dataMatch, negate }),
+  /** 页面（或指定 iframe）内表达式为真，例如 window.game?.state === 'ready'；可用 data 读取运行数据 */
   z.object({ kind: z.literal('script'), expression: z.string().default(''), framePath, negate }),
 ]);
 export type Condition = z.infer<typeof ConditionSchema>;
@@ -172,7 +183,12 @@ export const StepSchema = z.discriminatedUnion('type', [
   z.object({ ...stepBase, type: z.literal('pressKey'), key: z.string().default('') }),
   z.object({ ...stepBase, type: z.literal('screenshot') }),
   /** 应用脚本库中的脚本 */
-  z.object({ ...stepBase, type: z.literal('injectScript'), scriptId: ref }),
+  /** saveAs：“立即执行”脚本的返回值存入该运行数据 */
+  z.object({ ...stepBase, type: z.literal('injectScript'), scriptId: ref, saveAs: z.string().default('') }),
+  /** 等待数据在本步骤开始后被写入且满足比较；consume：匹配后删除该数据（一局只处理一次） */
+  z.object({ ...stepBase, type: z.literal('waitData'), ...dataMatch, consume: z.boolean().default(false) }),
+  /** key 为空时清空全部运行数据 */
+  z.object({ ...stepBase, type: z.literal('clearData'), key: z.string().default('') }),
 ]);
 export type Step = z.infer<typeof StepSchema>;
 export type StepType = Step['type'];

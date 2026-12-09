@@ -13,6 +13,7 @@ import { Badge, Button, Check, cx, Field, IconButton, Input, Segmented, Select }
 function CodeEditor({ value, onChange }: { value: string; onChange(v: string): void }) {
   return (
     <textarea
+      aria-label="脚本代码"
       spellCheck={false}
       value={value}
       onChange={(e) => onChange(e.target.value)}
@@ -25,7 +26,7 @@ function CodeEditor({ value, onChange }: { value: string; onChange(v: string): v
         onChange(`${value.slice(0, a)}  ${value.slice(b)}`);
         requestAnimationFrame(() => el.setSelectionRange(a + 2, a + 2));
       }}
-      placeholder={'// 可用 snoopy.log(...) / snoopy.warn(...) / snoopy.error(...) 写入执行日志'}
+      placeholder={'// snoopy.log / warn / error 写执行日志\n// await snoopy.set(数据名, 值, { ttl: 毫秒 }) / snoopy.get(数据名) / snoopy.del(数据名) 读写运行数据'}
       className="min-h-0 w-full flex-1 resize-none rounded-md border border-line bg-[#0a0f18] p-3 font-mono text-[12.5px] leading-[1.6] text-slate-200 outline-none select-text placeholder:text-slate-600 focus:border-blue-500/70"
     />
   );
@@ -154,7 +155,7 @@ export function ScriptDialog() {
                 {script.timing === 'beforeLoad'
                   ? '页面加载前：之后每次打开或刷新页面，都会先于页面自身代码执行（可拦截 WebSocket、fetch）；注入时当前页面也会执行一次。'
                   : '立即执行一次：在当前页面执行，可使用 await，return 的值写入执行日志；出错时步骤失败。'}
-                {' '}可用 <code className="text-slate-300">snoopy.log / warn / error</code> 写入执行日志。
+                {' '}可用 <code className="text-slate-300">snoopy.log / warn / error</code> 写执行日志，<code className="text-slate-300">snoopy.set / get / del</code> 读写运行数据（随浏览器存在，可设 ttl 自动失效）。
               </p>
               <CodeEditor value={script.code} onChange={(code) => set((s) => void (s.code = code))} />
               <div className="flex items-center gap-2">

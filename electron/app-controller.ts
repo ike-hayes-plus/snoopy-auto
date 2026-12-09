@@ -4,7 +4,7 @@
 import { readFile, stat } from 'node:fs/promises';
 import { join, relative, isAbsolute } from 'node:path';
 import { app, powerSaveBlocker, shell, WebContentsView, type BrowserWindow } from 'electron';
-import type { BrowserState, LoadConfigResult, LogEntry, RunnerState, ViewArea } from '../shared/ipc';
+import type { BrowserState, DataEntryView, LoadConfigResult, LogEntry, RunnerState, ViewArea } from '../shared/ipc';
 import type { ComponentStatuses, OverlayEvent, PickMode } from '../shared/overlay';
 import { createDefaultConfig, type AppConfig } from '../shared/types';
 import { interpolate } from '../shared/variables';
@@ -14,6 +14,7 @@ import { ScriptHost } from './browser/scripts';
 import { EmbeddedSession, launchChrome, type BrowserSession } from './browser/sessions';
 import { loadConfig, saveConfig } from './config-store';
 import { FlowRunner } from './runner/flow-runner';
+import { RuntimeData } from './runtime-data';
 import { dominantColor } from './runner/region-color';
 import { findRegion, regionShot } from './runner/targets';
 
@@ -23,7 +24,10 @@ export interface ControllerEvents {
   browserState(state: BrowserState): void;
   overlayEvent(e: OverlayEvent): void;
   componentStatus(s: ComponentStatuses): void;
+  runtimeData(entries: DataEntryView[]): void;
 }
+
+const DATA_PUSH_MS = 200;
 
 const TARGET_PARTITION = 'persist:snoopy-target';
 
@@ -33,6 +37,9 @@ export class AppController {
   private overlay: OverlayController | null = null;
   private scripts: ScriptHost | null = null;
   private dialogs: DialogGuard | null = null;
+  /** 运行数据：随浏览器打开创建、关闭清空 */
+  runtimeData: RuntimeData | null = null;
+  private dataPush: ReturnType<typeof setTimeout> | null = null;
   private recovering: Promise<void> | null = null;
   /** 运行期间阻止系统休眠 */
   private sleepBlocker: number | null = null;
@@ -52,6 +59,7 @@ export class AppController {
       getSession: () => this.session,
       getScriptHost: () => this.scripts,
       getDialogs: () => this.dialogs,
+      getData: () => this.runtimeData,
       recoverPage: (reason) => this.recoverPage(reason),
       getConfig: () => this.config,
       screenshotDir: this.screenshotDir,
@@ -67,6 +75,15 @@ export class AppController {
 
   log(level: LogEntry['level'], message: string): void {
     this.events.log({ time: Date.now(), level, message });
+  }
+
+  /** 合并推送运行数据变化到界面 */
+  private pushRuntimeData(): void {
+    if (this.dataPush) return;
+    this.dataPush = setTimeout(() => {
+      this.dataPush = null;
+      this.events.runtimeData(this.runtimeData?.view() ?? []);
+    }, DATA_PUSH_MS);
   }
 
   private blockSleep(on: boolean): void {
@@ -121,6 +138,7 @@ export class AppController {
     await this.closeBrowser();
     const settings = this.config.browser;
     this.session = settings.kind === 'chrome' ? await launchChrome(settings) : await this.openEmbedded();
+    this.runtimeData = new RuntimeData(() => this.pushRuntimeData());
     await this.attachPage(this.session);
     this.log('info', `浏览器已启动（${settings.kind === 'chrome' ? '外部 Chrome' : '内置浏览器'}，${settings.pageMode === 'h5' ? 'H5' : 'Web'} 模式，${settings.viewport.width}×${settings.viewport.height}）`);
     this.emitBrowserState();
@@ -138,7 +156,7 @@ export class AppController {
 
     const page = session.page;
     this.dialogs = await DialogGuard.attach(page, () => this.config.dialogs, (level, message) => this.log(level, message));
-    this.scripts = await ScriptHost.attach(page, (level, message) => this.log(level, message));
+    this.scripts = await ScriptHost.attach(page, (level, message) => this.log(level, message), this.runtimeData);
     await this.scripts.syncAuto(this.config.scripts);
 
     page.on('framenavigated', (f) => {
@@ -234,6 +252,9 @@ export class AppController {
     this.overlay = null;
     this.scripts = null;
     this.dialogs = null;
+    this.runtimeData?.dispose();
+    this.runtimeData = null;
+    this.pushRuntimeData();
     await session.close().catch(() => undefined);
     this.destroyView();
     this.log('info', '浏览器已关闭');

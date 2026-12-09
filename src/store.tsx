@@ -2,7 +2,7 @@
  * 界面状态：配置（界面为准，自动保存到主进程）、浏览器/执行器状态、日志、组件就绪状态、采集流程。
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { BrowserState, LogEntry, RunnerState } from '../shared/ipc';
+import type { BrowserState, DataEntryView, LogEntry, RunnerState } from '../shared/ipc';
 import type { ComponentStatuses, OverlayEvent, PickMode } from '../shared/overlay';
 import type { AppConfig } from '../shared/types';
 import { api, errorText } from './lib/api';
@@ -37,6 +37,8 @@ interface Store {
   runner: RunnerState;
   logs: LogEntry[];
   clearLogs(): void;
+  /** 运行数据（随浏览器存在，主进程推送） */
+  runtimeData: DataEntryView[];
   log(level: LogEntry['level'], message: string): void;
   statuses: ComponentStatuses;
 
@@ -72,6 +74,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [browser, setBrowser] = useState<BrowserState>({ open: false });
   const [runner, setRunner] = useState<RunnerState>({ status: 'idle', iteration: 0, totalIterations: null, stepStatuses: {} });
   const [logs, setLogs] = useState<LogEntry[]>([]);
+  const [runtimeData, setRuntimeData] = useState<DataEntryView[]>([]);
   const [statuses, setStatuses] = useState<ComponentStatuses>({});
   const [pick, setPick] = useState<PickTarget | null>(null);
   const [editingRegionId, setEditingRegionId] = useState<string | null>(null);
@@ -221,9 +224,11 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     });
     void s.getBrowserState().then(setBrowser);
     void s.getRunnerState().then(setRunner);
+    void s.getRuntimeData().then(setRuntimeData);
     const offs = [
       s.onLog((e) => setLogs((l) => [...l.slice(-(MAX_LOGS - 1)), e])),
       s.onRunnerState(setRunner),
+      s.onRuntimeData(setRuntimeData),
       s.onBrowserState((b) => {
         setBrowser(b);
         if (!b.open) {
@@ -303,12 +308,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         editingRegionId,
         setEditingRegion,
         focusId,
+        runtimeData,
         scriptDialog,
         openScripts,
         closeScripts,
         run,
       },
-    [config, dataDir, update, flush, saveError, browser, runner, logs, log, statuses, pick, startPick, cancelPick, editingRegionId, setEditingRegion, focusId, scriptDialog, openScripts, closeScripts, run],
+    [config, dataDir, update, flush, saveError, browser, runner, logs, log, statuses, pick, startPick, cancelPick, editingRegionId, setEditingRegion, focusId, runtimeData, scriptDialog, openScripts, closeScripts, run],
   );
 
   if (!value) return <div className="grid h-full place-items-center text-slate-500">正在加载配置…</div>;

@@ -9,7 +9,7 @@ import type { Flow, Step, StepType } from '../../shared/types';
 import { api } from '../lib/api';
 import { newCondition, newFlow, newScript, newStep, uid } from '../lib/factory';
 import { useStore } from '../store';
-import { ConditionEditor, DomSelect, TargetSelect } from './editors';
+import { ConditionEditor, DataMatchFields, DomSelect, TargetSelect } from './editors';
 import { Badge, Button, Check, cx, Field, IconButton, Input, NumberInput, Select, Toggle } from './ui';
 
 const STEP_BADGE: Record<StepStatus, { tone: 'green' | 'amber' | 'red' | 'gray'; text: string }> = {
@@ -31,7 +31,7 @@ function StepEditor({ step, onChange }: { step: Step; onChange(s: Step): void })
       </Field>
 
       {step.type === 'navigate' && (
-        <Field label="网址" hint="支持 {{变量}}">
+        <Field label="网址" hint="支持 {{变量}}、{{data.数据名.字段}}">
           <Input className="font-mono text-[12px]" value={step.url} onChange={(e) => onChange({ ...step, url: e.target.value })} />
         </Field>
       )}
@@ -45,7 +45,7 @@ function StepEditor({ step, onChange }: { step: Step; onChange(s: Step): void })
           <Field label="输入框">
             <DomSelect value={step.componentId} onChange={(componentId) => onChange({ ...step, componentId })} />
           </Field>
-          <Field label="内容" hint="支持 {{变量}}，如 {{测试账号}}">
+          <Field label="内容" hint="支持 {{变量}}（如 {{测试账号}}）与 {{data.数据名.字段}}">
             <Input value={step.value} onChange={(e) => onChange({ ...step, value: e.target.value })} />
           </Field>
           <Check checked={step.clear} onChange={(clear) => onChange({ ...step, clear })} label="先清空再输入" />
@@ -67,6 +67,19 @@ function StepEditor({ step, onChange }: { step: Step; onChange(s: Step): void })
         </Field>
       )}
       {step.type === 'injectScript' && <ScriptStepFields step={step} onChange={onChange} />}
+      {step.type === 'waitData' && (
+        <>
+          <Field label="等待这条数据在本步骤开始后更新" hint="可再加比较：只有满足的更新才算，例如 status 等于 open">
+            <DataMatchFields value={step} onChange={(v) => onChange(v)} />
+          </Field>
+          <Check checked={step.consume} onChange={(consume) => onChange({ ...step, consume })} label="取用后删除（同一份数据只处理一次）" />
+        </>
+      )}
+      {step.type === 'clearData' && (
+        <Field label="数据名" hint="留空清空全部运行数据">
+          <Input className="font-mono" value={step.key} placeholder="（全部）" onChange={(e) => onChange({ ...step, key: e.target.value.trim() })} />
+        </Field>
+      )}
       {step.type === 'pressKey' && (
         <Field label="按键" hint="如 Enter、Escape、Control+A">
           <Input value={step.key} onChange={(e) => onChange({ ...step, key: e.target.value })} />
@@ -158,6 +171,15 @@ function ScriptStepFields({ step, onChange }: { step: Extract<Step, { type: 'inj
           </Button>
         )}
       </div>
+      {script?.timing === 'now' && (
+        <Input
+          className="mt-1.5 font-mono"
+          aria-label="返回值存为运行数据"
+          placeholder="返回值存为运行数据（数据名，可空）"
+          value={step.saveAs}
+          onChange={(e) => onChange({ ...step, saveAs: e.target.value.replace(/[\s.{}]/g, '') })}
+        />
+      )}
     </Field>
   );
 }
@@ -393,8 +415,49 @@ function FlowSection() {
 
 const time = (t: number) => new Date(t).toLocaleTimeString('zh-CN', { hour12: false });
 
+function remaining(expiresAt: number | null, now: number): string {
+  if (expiresAt === null) return '不失效';
+  const s = Math.max(0, Math.ceil((expiresAt - now) / 1000));
+  return s >= 3600 ? `${Math.floor(s / 3600)} 时 ${Math.floor((s % 3600) / 60)} 分` : s >= 60 ? `${Math.floor(s / 60)} 分 ${s % 60} 秒` : `${s} 秒`;
+}
+
+function DataList() {
+  const { runtimeData, browser, run } = useStore();
+  const [now, setNow] = useState(Date.now());
+  const ticking = runtimeData.some((d) => d.expiresAt !== null);
+  useEffect(() => {
+    if (!ticking) return;
+    const t = setInterval(() => setNow(Date.now()), 500);
+    return () => clearInterval(t);
+  }, [ticking]);
+  if (!browser.open) return <p className="px-4 text-[12px] text-slate-600">运行数据随浏览器存在，打开浏览器后脚本可用 snoopy.set 写入。</p>;
+  if (!runtimeData.length) return <p className="px-4 text-[12px] text-slate-600">暂无数据。在脚本中用 snoopy.set('round', 值, {'{'} ttl: 毫秒 {'}'}) 写入。</p>;
+  return (
+    <div className="space-y-1 px-3 pb-3">
+      {runtimeData.map((d) => (
+        <div key={d.key} className="group rounded-md border border-line/60 bg-black/15 px-2.5 py-1.5">
+          <div className="flex items-center gap-2 text-[12px]">
+            <span className="truncate font-mono font-medium text-slate-100">{d.key}</span>
+            <span className="text-slate-500">{time(d.updatedAt)}</span>
+            <span className={cx('ml-auto shrink-0', d.expiresAt === null ? 'text-slate-500' : d.expiresAt - now < 3000 ? 'text-amber-300' : 'text-emerald-300')}>
+              {remaining(d.expiresAt, now)}
+            </span>
+            <IconButton title="删除" className="size-6 opacity-0 group-hover:opacity-100" onClick={() => void run(() => api().deleteRuntimeData(d.key))}>
+              <Trash2 size={12} />
+            </IconButton>
+          </div>
+          <div className="mt-0.5 font-mono text-[11.5px] break-all text-slate-300 select-text" title={d.preview}>
+            {d.preview}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function LogSection() {
-  const { logs, clearLogs } = useStore();
+  const { logs, clearLogs, runtimeData, run } = useStore();
+  const [tab, setTab] = useState<'logs' | 'data'>('logs');
   const box = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   useEffect(() => {
@@ -404,11 +467,38 @@ function LogSection() {
   return (
     <section className="flex h-[34%] min-h-[180px] shrink-0 flex-col">
       <div className="flex items-center justify-between px-4 pt-3 pb-2">
-        <h2 className="text-[14px] font-semibold text-slate-100">执行日志</h2>
-        <Button className="h-6 px-2 text-[12px]" tone="ghost" onClick={clearLogs}>
+        <div className="flex gap-3" role="tablist">
+          {(
+            [
+              ['logs', '执行日志'],
+              ['data', `运行数据${runtimeData.length ? `（${runtimeData.length}）` : ''}`],
+            ] as const
+          ).map(([k, label]) => (
+            <button
+              key={k}
+              type="button"
+              role="tab"
+              aria-selected={tab === k}
+              onClick={() => setTab(k)}
+              className={cx('text-[14px] font-semibold', tab === k ? 'text-slate-100' : 'text-slate-500 hover:text-slate-300')}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <Button
+          className="h-6 px-2 text-[12px]"
+          tone="ghost"
+          onClick={() => (tab === 'logs' ? clearLogs() : void run(() => api().clearRuntimeData()))}
+        >
           清空
         </Button>
       </div>
+      {tab === 'data' ? (
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <DataList />
+        </div>
+      ) : (
       <div
         ref={box}
         onScroll={(e) => {
@@ -429,6 +519,7 @@ function LogSection() {
           </div>
         ))}
       </div>
+      )}
     </section>
   );
 }

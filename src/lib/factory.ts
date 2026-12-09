@@ -81,6 +81,8 @@ export function newStep(type: StepType, cfg: AppConfig): Step {
       return StepSchema.parse({ ...base, key: 'Enter' });
     case 'injectScript':
       return StepSchema.parse({ ...base, scriptId: cfg.scripts[0]?.id ?? '' });
+    case 'waitData':
+      return StepSchema.parse({ ...base, timeoutMs: 60_000 });
     default:
       return StepSchema.parse(base);
   }

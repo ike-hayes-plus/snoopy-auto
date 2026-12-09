@@ -17,6 +17,7 @@ import type { AppConfig, Flow, Step } from '../../shared/types';
 import type { DialogGuard } from '../browser/dialogs';
 import type { ScriptHost } from '../browser/scripts';
 import type { BrowserSession } from '../browser/sessions';
+import type { RuntimeData } from '../runtime-data';
 import { sleep, StopError, type RunContext } from './context';
 import { PopupGuard } from './popup-guard';
 import { describeCondition, describeStep } from '../../shared/describe';
@@ -27,6 +28,7 @@ export interface FlowRunnerDeps {
   getSession(): BrowserSession | null;
   getScriptHost?(): ScriptHost | null;
   getDialogs?(): DialogGuard | null;
+  getData?(): RuntimeData | null;
   /** 页面崩溃或卡死后换上新页面；未提供时直接中止 */
   recoverPage?(reason: string): Promise<void>;
   getConfig(): AppConfig;
@@ -102,6 +104,9 @@ export class FlowRunner {
       pointerScale: () => (deps.getSession() ?? session).pointerScale,
       get scripts() {
         return deps.getScriptHost?.() ?? null;
+      },
+      get data() {
+        return deps.getData?.() ?? null;
       },
       config,
       screenshotDir: this.deps.screenshotDir,

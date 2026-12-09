@@ -3,6 +3,7 @@
  */
 import { Link, Pipette } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { DATA_OP_LABEL, DATA_OPS, type DataOp } from '../../shared/data-match';
 import { CONDITION_KIND_LABEL } from '../../shared/describe';
 import { validateBinding } from '../../shared/url-matcher';
 import { interpolate } from '../../shared/variables';
@@ -136,6 +137,51 @@ export function DomSelect({ value, onChange }: { value: string; onChange(id: str
   );
 }
 
+export interface DataMatchValue {
+  key: string;
+  path: string;
+  op: DataOp;
+  value: string;
+}
+
+/** 运行数据比较：数据名、字段路径、比较方式、比较值 */
+export function DataMatchFields<T extends DataMatchValue>({ value, onChange, keyLabel = '数据名' }: { value: T; onChange(v: T): void; keyLabel?: string }) {
+  const { runtimeData } = useStore();
+  const listId = 'snoopy-data-keys';
+  return (
+    <div className="space-y-1.5">
+      <div className="flex gap-1.5">
+        <Input
+          className="font-mono"
+          list={listId}
+          aria-label={keyLabel}
+          placeholder={`${keyLabel}，如 round`}
+          value={value.key}
+          onChange={(e) => onChange({ ...value, key: e.target.value.replace(/[\s.{}]/g, '') })}
+        />
+        <datalist id={listId}>
+          {runtimeData.map((d) => (
+            <option key={d.key} value={d.key} />
+          ))}
+        </datalist>
+        <Input className="font-mono" aria-label="字段路径" placeholder="字段，如 status（可空）" value={value.path} onChange={(e) => onChange({ ...value, path: e.target.value.trim() })} />
+      </div>
+      <div className="flex gap-1.5">
+        <Select className="w-28 shrink-0" aria-label="比较方式" value={value.op} onChange={(e) => onChange({ ...value, op: e.target.value as DataOp })}>
+          {DATA_OPS.map((op) => (
+            <option key={op} value={op}>
+              {DATA_OP_LABEL[op]}
+            </option>
+          ))}
+        </Select>
+        {value.op !== 'exists' && (
+          <Input aria-label="比较值" placeholder="比较值，支持 {{变量}}" value={value.value} onChange={(e) => onChange({ ...value, value: e.target.value })} />
+        )}
+      </div>
+    </div>
+  );
+}
+
 function RegionSelect({ value, onChange }: { value: string; onChange(id: string): void }) {
   const { config } = useStore();
   return (
@@ -239,11 +285,17 @@ export function ConditionEditor({ value, onChange }: { value: Condition; onChang
       {value.kind === 'urlMatch' && <BindingEditor label="网址规则" value={value.binding} onChange={(binding) => onChange({ ...value, binding })} />}
       {value.kind === 'canvasReady' && <RegionSelect value={value.regionId} onChange={(regionId) => onChange({ ...value, regionId })} />}
       {value.kind === 'regionColor' && <RegionColorFields value={value} onChange={onChange} />}
+      {value.kind === 'data' && (
+        <>
+          <DataMatchFields value={value} onChange={(v) => onChange(v)} />
+          <p className="text-[11.5px] leading-snug text-slate-500">数据由脚本 snoopy.set 写入；不存在或已失效时不成立。</p>
+        </>
+      )}
       {value.kind === 'script' && (
         <>
           <TextArea
             value={value.expression}
-            placeholder="window.game?.state === 'ready'"
+            placeholder="window.game?.state === 'ready'（可用 data.xxx 读运行数据）"
             onChange={(e) => onChange({ ...value, expression: e.target.value })}
           />
           <FramePathEditor value={value.framePath} onChange={(framePath) => onChange({ ...value, framePath })} />

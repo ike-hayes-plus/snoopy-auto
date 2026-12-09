@@ -39,6 +39,7 @@ async function createWindow(): Promise<void> {
     browserState: (s) => send(IPC.evBrowserState, s),
     overlayEvent: (e) => send(IPC.evOverlay, e),
     componentStatus: (s) => send(IPC.evComponentStatus, s),
+    runtimeData: (entries) => send(IPC.evRuntimeData, entries),
   });
   registerIpc(win, ctl);
   await ctl.loadConfig();

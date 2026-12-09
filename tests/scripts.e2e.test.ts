@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from 'vitest';
 import type { LogEntry } from '../shared/ipc';
-import { AppConfigSchema, type AppConfig } from '../shared/types';
+import { AppConfigSchema, StepSchema, type AppConfig } from '../shared/types';
 import { ScriptHost } from '../electron/browser/scripts';
 import { launchChrome, type BrowserSession } from '../electron/browser/sessions';
 import { FlowRunner } from '../electron/runner/flow-runner';
@@ -91,7 +91,7 @@ it('重复执行流程不叠加拦截；修改脚本后替换旧版本', async (
 
 it('立即执行脚本出错时步骤失败', async () => {
   config = { ...config, scripts: [...config.scripts, { id: 'bad', name: '坏脚本', timing: 'now', scope: 'top', autoInject: false, code: 'throw new Error("boom")' }] };
-  config.flows[0]!.steps = [config.flows[0]!.steps[1]!, { ...config.flows[0]!.steps[3]!, id: 'x', type: 'injectScript', scriptId: 'bad' }];
+  config.flows[0]!.steps = [config.flows[0]!.steps[1]!, StepSchema.parse({ id: 'x', type: 'injectScript', scriptId: 'bad' })];
   await expect(runner.start('f')).rejects.toThrow(/boom/);
 });
 

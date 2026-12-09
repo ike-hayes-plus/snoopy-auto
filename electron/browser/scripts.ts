@@ -6,14 +6,25 @@
  *   同一脚本按内容版本去重：版本未变不重复安装；修改后替换旧的 init script。
  *   同一文档内用 window 标记防重复执行（修改后的新版本会在当前文档再执行一次，刷新页面后只保留新版本）。
  * - now：在当前文档立即执行，返回值交给调用方。
+ * - 运行数据：snoopy.set(key, value, { ttl }) / snoopy.get(key) / snoopy.del(key)，均返回 Promise；
+ *   写入出错（数据名不合法、过大等）时 Promise 失败，并在执行日志中提示（同一错误 5 秒内只提示一次）。
  */
 import { createHash } from 'node:crypto';
 import type { Disposable, Frame, Page } from 'playwright-core';
 import { z } from 'zod';
 import type { LogLevel } from '../../shared/ipc';
 import type { UserScript } from '../../shared/types';
+import type { RuntimeData } from '../runtime-data';
 
 const LOG_BINDING = '__snoopyScriptLog';
+const DATA_BINDING = '__snoopyData';
+const WARN_DEDUPE_MS = 5000;
+
+const DataCallSchema = z.discriminatedUnion('op', [
+  z.object({ op: z.literal('set'), script: z.string().max(200), key: z.string().max(200), value: z.unknown(), ttl: z.number().optional() }),
+  z.object({ op: z.literal('get'), script: z.string().max(200), key: z.string().max(200) }),
+  z.object({ op: z.literal('del'), script: z.string().max(200), key: z.string().max(200) }),
+]);
 const MAX_LOG = 4000;
 
 const LogSchema = z.object({
@@ -31,7 +42,13 @@ function prelude(name: string): string {
   return `const snoopy = (() => {
   const fmt = (a) => { if (typeof a === 'string') return a; try { return JSON.stringify(a); } catch { return String(a); } };
   const send = (level, args) => { try { window.${LOG_BINDING}?.({ script: ${JSON.stringify(name)}, level, text: args.map(fmt).join(' ').slice(0, ${MAX_LOG}) }); } catch {} };
-  return { log: (...a) => send('info', a), warn: (...a) => send('warn', a), error: (...a) => send('error', a) };
+  const data = (op, key, rest) => window.${DATA_BINDING} ? window.${DATA_BINDING}({ op, script: ${JSON.stringify(name)}, key: String(key), ...rest }) : Promise.reject(new Error('运行数据不可用'));
+  return {
+    log: (...a) => send('info', a), warn: (...a) => send('warn', a), error: (...a) => send('error', a),
+    set: (key, value, opts) => data('set', key, { value, ttl: opts && opts.ttl }),
+    get: (key) => data('get', key, {}),
+    del: (key) => data('del', key, {}),
+  };
 })();`;
 }
 
@@ -74,18 +91,49 @@ function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
 export class ScriptHost {
   private installed = new Map<string, { version: string; disposable: Disposable; auto: boolean }>();
 
+  private lastWarn = new Map<string, number>();
+
   private constructor(
     private readonly page: Page,
     private readonly onLog: (level: LogLevel, message: string) => void,
   ) {}
 
-  static async attach(page: Page, onLog: (level: LogLevel, message: string) => void): Promise<ScriptHost> {
+  /** @param data 运行数据（随浏览器存在）；为 null 时页面里的 snoopy.set/get/del 会失败 */
+  static async attach(page: Page, onLog: (level: LogLevel, message: string) => void, data: RuntimeData | null = null): Promise<ScriptHost> {
     const host = new ScriptHost(page, onLog);
     await page.exposeBinding(LOG_BINDING, (_source, payload: unknown) => {
       const p = LogSchema.safeParse(payload);
       if (p.success) onLog(p.data.level, `[脚本「${p.data.script || '未命名'}」] ${p.data.text.slice(0, MAX_LOG)}`);
     });
+    await page.exposeBinding(DATA_BINDING, (_source, payload: unknown) => host.dataCall(data, payload));
     return host;
+  }
+
+  private dataCall(data: RuntimeData | null, payload: unknown): unknown {
+    const p = DataCallSchema.safeParse(payload);
+    if (!p.success) throw new Error('运行数据调用参数不正确');
+    const call = p.data;
+    if (!data) throw new Error('运行数据不可用');
+    try {
+      switch (call.op) {
+        case 'set':
+          data.set(call.key, call.value, call.ttl);
+          return undefined;
+        case 'get':
+          return data.get(call.key)?.value;
+        case 'del':
+          data.delete(call.key);
+          return undefined;
+      }
+    } catch (e) {
+      const message = `[脚本「${call.script || '未命名'}」] ${(e as Error).message}`;
+      const now = Date.now();
+      if ((this.lastWarn.get(message) ?? 0) + WARN_DEDUPE_MS < now) {
+        this.lastWarn.set(message, now);
+        this.onLog('warn', message);
+      }
+      throw e;
+    }
   }
 
   /**
