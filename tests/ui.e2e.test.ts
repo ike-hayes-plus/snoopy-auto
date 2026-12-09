@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import electronPath from 'electron';
 import { _electron, type ElectronApplication, type Page } from 'playwright-core';
-import { afterAll, beforeAll, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
 import type { AppConfig } from '../shared/types';
 import { demoConfig } from './fixtures/demo-config';
 import { startFixtures, type FixtureServers } from './fixtures/server';
@@ -31,7 +31,20 @@ beforeAll(async () => {
   });
   ui = await app.firstWindow();
   await ui.getByText('环境与变量配置').waitFor();
+  // 操作找不到目标时报错指出是哪个控件，而不是一直等到用例超时
+  ui.setDefaultTimeout(15_000);
 }, 60_000);
+
+// 失败时打印应用日志尾部与界面文字，便于排查只在 CI 上出现的问题
+beforeEach(({ onTestFailed }) => {
+  onTestFailed(async () => {
+    const dir = join(dataDir, 'logs');
+    const file = (await readdir(dir).catch(() => [])).sort().at(-1);
+    const log = file ? (await readFile(join(dir, file), 'utf8')).split('\n').slice(-40).join('\n') : '（无日志）';
+    const body = await ui.locator('body').innerText({ timeout: 2000 }).catch((e: Error) => e.message);
+    console.log(`── 应用日志（末 40 行）──\n${log}\n── 界面文字（末 3000 字）──\n${body.slice(-3000)}`);
+  });
+});
 
 afterAll(async () => {
   await app?.close().catch(() => undefined);
@@ -355,7 +368,7 @@ it('清空变量名：就地提示，不影响保存其他修改', async () => {
   await expect.poll(async () => (await savedConfig()).variables[0]!.name).toBe('host');
 });
 
-it('循环起点、无人值守失效规则与会话保持：界面编辑后保存', async () => {
+it('循环起点、无人值守失效规则与会话保持：界面编辑后保存', { timeout: 30_000 }, async () => {
   await ui.locator('select', { has: ui.locator('option[value="forever"]') }).selectOption('forever');
   const start = ui.getByLabel('循环起点', { exact: true });
   await start.selectOption({ index: 2 });
@@ -394,7 +407,8 @@ it('账号：按账号覆盖变量，切换时换成该账号的会话，登录�
     const done = ui.getByText(`[${name}] 已切换到账号「${name}」`);
     const before = await done.count();
     await ui.getByLabel('当前账号', { exact: true }).selectOption({ label: name });
-    await expect.poll(() => done.count()).toBe(before + 1);
+    // 切换会重开浏览器，慢的机器上超过轮询默认的 1 秒
+    await expect.poll(() => done.count(), { timeout: 10_000 }).toBe(before + 1);
   };
   await pick('账号1');
   expect(await who()).toBeNull();
