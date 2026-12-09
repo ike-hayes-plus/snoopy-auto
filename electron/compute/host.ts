@@ -11,6 +11,18 @@ import { RUNTIME_JS, type ComputeJob, type ComputeOutcome } from './runtime';
 const PARTITION = 'snoopy-compute';
 const CHANNEL = 'compute:call';
 
+/** 所有宿主共用一个 IPC 处理：按发送方找到对应的宿主 */
+const hosts = new Set<ComputeHost>();
+let handling = false;
+function listen(): void {
+  if (handling) return;
+  handling = true;
+  ipcMain.handle(CHANNEL, (e, jobId: unknown, op: unknown, args: unknown) => {
+    for (const h of hosts) if (h.owns(e.sender)) return h.call(jobId, op, args);
+    throw new Error('拒绝');
+  });
+}
+
 export class ComputeHost {
   private win: BrowserWindow | null = null;
   private ready: Promise<BrowserWindow> | null = null;
@@ -18,13 +30,20 @@ export class ComputeHost {
   private jobs = new Map<string, string>();
   private seq = 0;
 
+  /** 同一时间可有多个宿主（流程用一个、手动试运行用一个），各自一个进程，互不拖累 */
   constructor(private readonly deps: HostCallDeps) {
-    ipcMain.handle(CHANNEL, (e, jobId: unknown, op: unknown, args: unknown) => {
-      if (!this.win || e.sender !== this.win.webContents) throw new Error('拒绝');
-      const script = typeof jobId === 'string' ? this.jobs.get(jobId) : undefined;
-      if (script === undefined) throw new Error('计算任务已结束');
-      return handleHostCall(this.deps, script, op, args);
-    });
+    hosts.add(this);
+    listen();
+  }
+
+  owns(sender: Electron.WebContents): boolean {
+    return !!this.win && sender === this.win.webContents;
+  }
+
+  call(jobId: unknown, op: unknown, args: unknown): unknown {
+    const script = typeof jobId === 'string' ? this.jobs.get(jobId) : undefined;
+    if (script === undefined) throw new Error('计算任务已结束');
+    return handleHostCall(this.deps, script, op, args);
   }
 
   /** 执行计算脚本；timeoutMs = 0 不限时；signal 中止时结束进程 */
@@ -58,7 +77,7 @@ export class ComputeHost {
 
   dispose(): void {
     this.kill();
-    ipcMain.removeHandler(CHANNEL);
+    hosts.delete(this);
   }
 
   private kill(): void {

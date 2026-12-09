@@ -17,7 +17,7 @@ window.WebSocket = class extends NativeWebSocket {
       }
       if (msg.type === 'tableInfo') {
         // 进桌：历史结果（本靴，旧在前）、已发出的牌、余额
-        Object.assign(table, { history: msg.history || [], cards: msg.cards || [], balance: msg.balance });
+        Object.assign(table, { shoe: msg.shoeId, history: msg.history || [], cards: msg.cards || [], balance: msg.balance });
       } else if (msg.type === 'newRound') {
         Object.assign(table, { roundId: msg.roundId, status: 'betting', endsAt: Date.now() + msg.countdown * 1000, bets: {}, result: null });
       } else if (msg.type === 'bets') {
@@ -27,11 +27,12 @@ window.WebSocket = class extends NativeWebSocket {
       } else if (msg.type === 'settle') {
         Object.assign(table, { status: 'result', result: msg.result, bankerPair: msg.bankerPair, playerPair: msg.playerPair, bankerPoint: msg.bankerPoint });
         table.history = [...table.history, msg.result];
-        table.cards = [...table.cards, ...(msg.cards || [])];
+        table.roundCards = msg.cards || []; // 本局开出的牌
+        table.cards = [...table.cards, ...table.roundCards];
       } else if (msg.type === 'balance') {
         table.balance = msg.balance;
       } else if (msg.type === 'shuffle') {
-        Object.assign(table, { history: [], cards: [] }); // 换靴
+        Object.assign(table, { shoe: msg.shoeId ?? (table.shoe ?? 0) + 1, history: [], cards: [] }); // 换靴
       } else return;
       save();
     });

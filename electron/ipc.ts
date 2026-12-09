@@ -5,7 +5,8 @@ import { ipcMain, type BrowserWindow, type IpcMainEvent, type IpcMainInvokeEvent
 import { z } from 'zod';
 import { IPC } from '../shared/ipc';
 import type { AppController } from './app-controller';
-import { MAX_LIST } from './datasets';
+import { datasetStats, StatsQuerySchema } from '../shared/dataset-stats';
+import { MAX_DATASET_ROWS, MAX_LIST } from './datasets';
 
 const FlowId = z.string().min(1);
 const PickMode = z.enum(['idle', 'pickDom', 'pickCanvas', 'drawRegion']);
@@ -48,7 +49,8 @@ export function registerIpc(win: BrowserWindow, ctl: AppController, isAppUrl: (u
   handle(IPC.closeBrowser, () => ctl.closeBrowser());
   handle(IPC.navigate, (url: unknown) => ctl.navigate(Url.parse(url)));
   handle(IPC.getBrowserState, () => ctl.browserState());
-  handle(IPC.runScript, (id: unknown) => ctl.runScript(z.string().min(1).parse(id)));
+  handle(IPC.runScript, (id: unknown, timeoutMs: unknown) => ctl.runScript(z.string().min(1).parse(id), z.number().int().min(1000).max(3_600_000).optional().parse(timeoutMs)));
+  handle(IPC.stopScript, () => ctl.stopScript());
   handle(IPC.sampleRegionColor, (id: unknown) => ctl.sampleRegionColor(z.string().min(1).parse(id)));
   handle(IPC.getRuntimeData, () => ctl.runtimeData?.view() ?? []);
   handle(IPC.deleteRuntimeData, (key: unknown) => void ctl.runtimeData?.delete(z.string().parse(key)));
@@ -56,6 +58,9 @@ export function registerIpc(win: BrowserWindow, ctl: AppController, isAppUrl: (u
   handle(IPC.switchAccount, (id: unknown) => ctl.switchAccount(z.string().parse(id)));
   handle(IPC.listDatasets, () => ctl.datasets.list());
   handle(IPC.datasetRows, (name: unknown, limit: unknown) => ctl.datasets.rows(z.string().parse(name), z.number().int().min(1).max(MAX_LIST).parse(limit)));
+  handle(IPC.datasetStats, (name: unknown, query: unknown) =>
+    datasetStats(ctl.datasets.rows(z.string().parse(name), MAX_DATASET_ROWS).map((r) => r.row), StatsQuerySchema.parse(query)),
+  );
   handle(IPC.exportDataset, (name: unknown) => ctl.exportDataset(z.string().parse(name)));
   handle(IPC.clearDataset, (name: unknown) => ctl.datasets.clear(z.string().parse(name)));
   handle(IPC.showFile, (path: unknown) => ctl.showFile(z.string().min(1).parse(path)));

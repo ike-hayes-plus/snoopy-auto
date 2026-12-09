@@ -4,7 +4,7 @@
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { join, relative, isAbsolute } from 'node:path';
 import { app, dialog, Notification, powerSaveBlocker, shell, WebContentsView, type BrowserWindow } from 'electron';
-import type { BrowserState, DataEntryView, DatasetInfo, LoadConfigResult, LogEntry, RunnerState, ViewArea, WorkspaceState } from '../shared/ipc';
+import type { BrowserState, DataEntryView, DatasetInfo, LoadConfigResult, LogEntry, LogLevel, RunnerState, ViewArea, WorkspaceState } from '../shared/ipc';
 import type { ComponentStatuses, OverlayEvent, PickMode } from '../shared/overlay';
 import { createDefaultConfig, type Account, type AppConfig, type UserScript } from '../shared/types';
 import { interpolate, resolveAccount, variablesFor } from '../shared/variables';
@@ -69,12 +69,11 @@ export class AppController {
   private effective: { base: AppConfig; account: Account | null; cfg: AppConfig } | null = null;
   private datasetStore: DatasetStore | null = null;
   private datasetPush: ReturnType<typeof setTimeout> | null = null;
-  /** 计算脚本宿主（隐藏的沙箱进程，首次使用时创建） */
-  private readonly computeHost = new ComputeHost({
-    getData: () => this.runtimeData,
-    getDatasets: () => this.datasets,
-    log: (level, message) => this.log(level, message),
-  });
+  /** 试运行中的计算脚本 */
+  private tryAbort: AbortController | null = null;
+  /** 计算脚本宿主（隐藏的沙箱进程，首次使用时创建）：流程与手动试运行各用一个，试运行时间长或被停止不影响流程 */
+  private readonly computeHost = new ComputeHost(this.computeDeps());
+  private readonly tryHost = new ComputeHost(this.computeDeps());
   private loadIssue: string | undefined;
 
   private get screenshotRoot(): string {
@@ -537,29 +536,54 @@ export class AppController {
   }
 
   /** 在当前页面执行一次脚本（脚本编辑器中的“试运行”） */
-  async runScript(id: string): Promise<void> {
+  /** 手动执行脚本，返回脚本的返回值；计算脚本按 timeoutMs 限时，可用 stopScript() 中止 */
+  async runScript(id: string, timeoutMs = 10_000): Promise<unknown> {
     const script = this.config.scripts.find((s) => s.id === id);
     if (!script) throw new Error('脚本不存在，请先保存');
-    if (script.timing === 'compute' || script.timing === 'library') return this.tryCompute(script);
+    if (script.timing === 'compute' || script.timing === 'library') {
+      this.tryAbort?.abort();
+      const abort = (this.tryAbort = new AbortController());
+      try {
+        return await this.tryCompute(script, timeoutMs, abort.signal);
+      } finally {
+        if (this.tryAbort === abort) this.tryAbort = null;
+      }
+    }
     if (!this.scripts) throw new Error('请先打开浏览器');
     const result = await this.scripts.apply(script, 10_000);
     this.log('info', script.timing === 'beforeLoad' ? `已注入脚本「${script.name}」（当前页已执行，刷新或打开新页面也会生效）` : `脚本「${script.name}」执行完成${result === undefined ? '' : `，返回：${JSON.stringify(result)?.slice(0, 500)}`}`);
+    return result;
+  }
+
+  private computeDeps() {
+    return {
+      getData: () => this.runtimeData,
+      getDatasets: () => this.datasets,
+      log: (level: LogLevel, message: string) => this.log(level, message),
+    };
+  }
+
+  /** 中止正在试运行的计算脚本 */
+  stopScript(): void {
+    this.tryAbort?.abort();
   }
 
   /** 试运行计算脚本（用当前运行数据，浏览器未打开时为空）；库脚本只加载并列出导出项 */
-  private async tryCompute(script: UserScript): Promise<void> {
+  private async tryCompute(script: UserScript, timeoutMs: number, signal: AbortSignal): Promise<unknown> {
     const cfg = this.effectiveConfig();
     const name = script.name.trim();
     if (script.timing === 'library' && !name) throw new Error('库脚本需要名称，其他脚本用 lib(名称) 引用');
     const code = script.timing === 'library' ? `const m = lib(${JSON.stringify(name)}); return m && typeof m === 'object' ? Object.keys(m) : typeof m;` : script.code;
-    const value = await this.computeHost.run({ ...computeJob({ config: cfg, data: this.runtimeData }, { name: script.name, code }), account: this.account?.name ?? '' }, 10_000);
+    const value = await this.tryHost.run({ ...computeJob({ config: cfg, data: this.runtimeData }, { name: script.name, code }), account: this.account?.name ?? '' }, timeoutMs, signal);
     if (script.timing === 'library') this.log('info', `库「${name}」可用，导出：${Array.isArray(value) ? value.join('、') || '（无）' : String(value)}`);
     else this.log('info', `计算脚本「${script.name}」${describeResult(value)}`);
+    return value;
   }
 
   /** 应用退出：结束计算进程与浏览器 */
   async shutdown(): Promise<void> {
     this.computeHost.dispose();
+    this.tryHost.dispose();
     await this.closeBrowser();
   }
 

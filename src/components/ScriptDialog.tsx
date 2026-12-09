@@ -1,7 +1,7 @@
 /**
  * 脚本编辑弹窗：管理脚本库，编辑代码，插入模板，在当前页试运行。
  */
-import { FileCode2, Play, Plus, Trash2, X } from 'lucide-react';
+import { FileCode2, Play, Plus, Square, Trash2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { UserScript } from '../../shared/types';
 import { api } from '../lib/api';
@@ -15,6 +15,12 @@ const TIMING_BADGE: Record<UserScript['timing'], { tone: 'blue' | 'gray' | 'gree
   now: { tone: 'gray', text: '立即' },
   library: { tone: 'green', text: '库' },
   compute: { tone: 'amber', text: '计算' },
+};
+
+const MAX_RESULT_TEXT = 50_000;
+const resultText = (v: unknown) => {
+  const s = JSON.stringify(v, null, 2) ?? String(v);
+  return s.length > MAX_RESULT_TEXT ? `${s.slice(0, MAX_RESULT_TEXT)}\n…（共 ${s.length} 字符，已截断）` : s;
 };
 
 /** 模板选择：按分组列出 */
@@ -110,10 +116,21 @@ export function ScriptDialog() {
     setSelected(config.scripts[index + 1]?.id ?? config.scripts[index - 1]?.id);
   };
 
+  // 试运行：计算脚本可选超时，返回值显示在编辑器下方
+  const [tryTimeout, setTryTimeout] = useState(10_000);
+  const [running, setRunning] = useState(false);
+  const [result, setResult] = useState<{ id: string; text: string } | null>(null);
   const tryRun = async () => {
     if (!script) return;
     await flush();
-    await run(() => api().runScript(script.id));
+    setRunning(true);
+    setResult(null);
+    try {
+      const value = await run(() => api().runScript(script.id, script.timing === 'compute' ? tryTimeout : undefined));
+      if (script.timing === 'compute' && value !== undefined) setResult({ id: script.id, text: resultText(value) });
+    } finally {
+      setRunning(false);
+    }
   };
 
   return (
@@ -211,6 +228,19 @@ export function ScriptDialog() {
                 )}
               </p>
               <CodeEditor value={script.code} onChange={(code) => set((s) => void (s.code = code))} />
+              {result?.id === script.id && (
+                <div className="relative max-h-56 shrink-0 overflow-auto rounded-md border border-line bg-[#0a0f18]">
+                  <div className="sticky top-0 flex items-center bg-[#0a0f18] px-3 pt-2 text-[11px] text-slate-500">
+                    返回值
+                    <button className="ml-auto text-slate-500 hover:text-slate-300" onClick={() => setResult(null)}>
+                      关闭
+                    </button>
+                  </div>
+                  <pre aria-label="返回值" className="px-3 pb-2 font-mono text-[12px] whitespace-pre-wrap text-slate-300 select-text">
+                    {result.text}
+                  </pre>
+                </div>
+              )}
               <div className="flex items-center gap-2">
                 <TemplateSelect
                   className="w-44"
@@ -228,16 +258,32 @@ export function ScriptDialog() {
                   <Trash2 size={14} />
                   删除脚本
                 </Button>
+                {script.timing === 'compute' && (
+                  <Select aria-label="试运行超时" className="ml-auto w-28" value={tryTimeout} onChange={(e) => setTryTimeout(Number(e.target.value))}>
+                    {[10, 60, 300, 1800].map((s) => (
+                      <option key={s} value={s * 1000}>
+                        限时 {s < 60 ? `${s} 秒` : `${s / 60} 分钟`}
+                      </option>
+                    ))}
+                  </Select>
+                )}
+                {running && script.timing === 'compute' ? (
+                  <Button tone="danger" onClick={() => void api().stopScript()}>
+                    <Square size={14} />
+                    停止
+                  </Button>
+                ) : (
                 <Button
-                  className="ml-auto"
+                  className={script.timing === 'compute' ? '' : 'ml-auto'}
                   tone="primary"
-                  disabled={(inPage && !browser.open) || !script.code.trim()}
+                  disabled={running || (inPage && !browser.open) || !script.code.trim()}
                   title={inPage && !browser.open ? '请先打开浏览器' : script.timing === 'compute' ? '用当前运行数据试运行（浏览器未打开时为空）' : ''}
                   onClick={() => void tryRun()}
                 >
                   <Play size={14} />
                   {inPage ? '在当前页执行' : script.timing === 'library' ? '加载检查' : '试运行'}
                 </Button>
+                )}
                 <Button onClick={closeScripts}>完成</Button>
               </div>
             </div>

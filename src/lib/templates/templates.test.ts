@@ -222,10 +222,77 @@ describe('下注决策与开奖结算（适配 → 选边 → 凯利 → 筹码 
   });
 });
 
+describe('统计与回测', () => {
+  it('汇总：胜率不含退回、投注额、回报率、最大回撤、最长连赢连输；未结算的跳过', async () => {
+    const records = [
+      { amount: 100, net: 95 },
+      { amount: 100, net: -100 },
+      { amount: 100, net: -100 },
+      { amount: 100, net: 0 },
+      { amount: 100 },
+      { amount: 200, net: 190 },
+      { amount: 100, net: 95 },
+    ];
+    expect(await call(`lib('统计').summary(${JSON.stringify(records)})`)).toEqual({
+      count: 6,
+      wins: 3,
+      losses: 2,
+      pushes: 1,
+      winRate: 60,
+      turnover: 700,
+      net: 180,
+      roi: 25.71,
+      peak: 180,
+      maxDrawdown: 200,
+      longestWin: 2,
+      longestLoss: 2,
+    });
+    expect(await call("lib('统计').summary([])")).toMatchObject({ count: 0, winRate: null, roi: null });
+  });
+
+  it('按牌靴发牌：可复现，发到切牌位置；每局牌数与补牌规则一致；大量局数的频率接近精确值', async () => {
+    const shoe = await call<{ result: string; cards: string[]; bankerPoint: number }[]>("lib('胜率').dealShoe(8, 3)");
+    expect(await call("lib('胜率').dealShoe(8, 3)")).toEqual(shoe);
+    const used = shoe.reduce((n, r) => n + r.cards.length, 0);
+    // 剩余不少于 14 张时才开新的一局，最后一局最多发 6 张
+    expect(416 - used).toBeGreaterThanOrEqual(14 - 6);
+    expect(416 - used).toBeLessThan(14);
+    expect(shoe.every((r) => r.cards.length >= 4 && r.cards.length <= 6)).toBe(true);
+    const freq = await call<Record<string, number>>(
+      "(() => { const c = { B: 0, P: 0, T: 0 }; let n = 0; for (let s = 1; s <= 60; s++) for (const r of lib('胜率').dealShoe(8, s)) { c[r.result]++; n++; } return { B: c.B / n, T: c.T / n }; })()",
+    );
+    expect(Math.abs(freq.B! - 0.4586)).toBeLessThan(0.02);
+    expect(Math.abs(freq.T! - 0.0952)).toBeLessThan(0.015);
+  });
+
+  it('回测：模拟发牌逐局重放策略并结算，写入数据集「回测」；结果可复现', async () => {
+    const e = await env({ 回测靴数: '3', 回测种子: '5', 固定注码: '100' });
+    const a = (await e.exec(code('回测'))) as Record<'count' | 'net' | 'end' | 'run', number>;
+    expect(a).toMatchObject({ source: '模拟', start: 10000 });
+    expect(a.count).toBeGreaterThan(10);
+    expect(a.end).toBe(10000 + a.net);
+    const rows = e.datasets.rows('回测', 5000).map((r) => r.row);
+    expect(rows).toHaveLength(a.count);
+    expect(rows.every((r) => r.amount === 100 && r.run === a.run)).toBe(true);
+    expect(rows.at(-1)!.bankroll).toBe(a.end);
+    const b = (await e.exec(code('回测'))) as Record<'run', number>;
+    expect({ ...b, run: '' }).toEqual({ ...a, run: '' });
+  }, 60_000);
+
+  it('回测：用数据集中的开奖记录；没有记录时不执行', async () => {
+    const e = await env({ 回测数据: '开奖', 固定注码: '50' });
+    expect(await e.exec(code('回测'))).toEqual({ act: false, reason: '数据集「开奖」没有记录' });
+    ['B', 'B', 'B', 'B', 'P', 'T', 'P'].forEach((result, i) => e.datasets.add('开奖', { id: `r${i}`, shoe: 1, result, bankerPoint: 7 }));
+    // 长龙 4 局后跟庄：第 5 局开闲 -50；之后不再有信号
+    expect(await e.exec(code('回测'))).toMatchObject({ rounds: 7, count: 1, net: -50, end: 9950 });
+  });
+});
+
 describe('模板依赖', () => {
   it('列出代码逐层引用、脚本库中还没有的库', () => {
     const names = (code: string, have: string[] = []) => missingLibraries(code, have.map((name) => ({ name, timing: 'library' }))).map((t) => t.name);
-    expect(names(code('下注决策')).sort()).toEqual(['凯利', '台桌适配', '形态', '派彩规则', '筹码', '胜率'].sort());
+    expect(names(code('下注决策')).sort()).toEqual(['凯利', '台桌适配', '形态', '派彩规则', '筹码', '胜率', '策略'].sort());
+    expect(names(code('回测'))).toContain('统计');
     expect(names(code('下注决策'), ['凯利', '胜率', '台桌适配'])).not.toContain('凯利');
     expect(names("lib('不存在')")).toEqual([]);
   });

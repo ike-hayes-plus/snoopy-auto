@@ -211,16 +211,31 @@ it('数据集页签与表格；观察模式开关与步骤执行控制选项保�
   await ui.getByRole('button', { name: /^脚本/ }).click();
   await ui.getByRole('button', { name: '新建脚本' }).click();
   await ui.getByRole('button', { name: '立即执行一次', exact: true }).click();
-  await ui.getByLabel('脚本代码').fill("await snoopy.dataset('bets').add({ id: 'r1', side: 'B', amount: 20 });");
+  await ui.getByLabel('脚本代码').fill(
+    "const d = snoopy.dataset('bets'); await d.add({ id: 'r1', side: 'B', amount: 20, net: 19 }); await d.add({ id: 'r2', side: 'P', amount: 30, net: -30 }); await d.add({ id: 'r3', side: 'B', amount: 10, net: 9.5 });",
+  );
   await ui.getByRole('button', { name: '在当前页执行' }).click();
   await ui.getByText(/脚本「脚本 \d+」执行完成/).last().waitFor({ timeout: 5000 });
   await ui.getByRole('button', { name: '完成' }).click();
 
   await ui.getByRole('tab', { name: /数据集（1）/ }).click();
-  await ui.getByRole('button', { name: /bets\s*1 条/ }).click();
+  await ui.getByRole('button', { name: /bets\s*3 条/ }).click();
   await ui.getByRole('heading', { name: '数据集「bets」' }).waitFor();
   await ui.getByRole('cell', { name: 'r1', exact: true }).waitFor();
   await ui.getByRole('cell', { name: '20', exact: true }).waitFor();
+
+  // 统计：按 side 分组、net 合计与累计曲线；筛选后只统计匹配的记录
+  await ui.getByRole('button', { name: '统计', exact: true }).click();
+  await ui.getByLabel('数值字段').selectOption('net');
+  await ui.getByLabel('分组字段').selectOption('side');
+  await ui.getByText('net 合计').locator('..').getByText('-1.5', { exact: true }).waitFor();
+  await ui.getByText('最大回撤').locator('..').getByText('30', { exact: true }).waitFor();
+  await ui.getByRole('img', { name: '累计曲线' }).waitFor();
+  await expect.poll(() => ui.getByRole('row').filter({ hasText: /^B/ }).innerText()).toMatch(/^B\s+2\s+66\.7%\s+28\.5/);
+  await ui.getByLabel('筛选字段').selectOption('side');
+  await ui.getByLabel('筛选值').selectOption('P');
+  await ui.getByText('net 合计').locator('..').getByText('-30', { exact: true }).waitFor();
+  await ui.getByText('1 / 3', { exact: true }).waitFor();
   await ui.keyboard.press('Escape');
   await ui.getByRole('tab', { name: '执行日志' }).click();
 
@@ -264,6 +279,15 @@ it('库与计算脚本：在隔离进程中试运行；死循环超时后结束�
   await dlg.getByLabel('脚本代码').fill('return 1 + 1;');
   await dlg.getByRole('button', { name: '试运行' }).click();
   await ui.getByText(/计算脚本「脚本 \d+」返回：2/).waitFor({ timeout: 10_000 });
+  await expect.poll(() => dlg.getByLabel('返回值').innerText()).toBe('2');
+
+  // 限时可调；试运行中可停止
+  await dlg.getByLabel('试运行超时').selectOption({ label: '限时 1 分钟' });
+  await dlg.getByLabel('脚本代码').fill('while (true) {}');
+  await dlg.getByRole('button', { name: '试运行' }).click();
+  await dlg.getByRole('button', { name: '停止' }).click();
+  await ui.getByText('已停止').last().waitFor({ timeout: 10_000 });
+  await dlg.getByRole('button', { name: '试运行' }).waitFor();
 
   // 场景示例：从模板新建计算脚本，用到的库自动加入（已有的不重复）
   await dlg.getByLabel('从模板新建…').selectOption({ label: '计算：下注决策' });

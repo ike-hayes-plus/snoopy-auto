@@ -3,9 +3,9 @@
 const t = lib('台桌适配').read(data);
 if (!t || !t.outcome) return skip('还没有开奖结果');
 
-// 开奖记录（统计、回测用），同一局只记一次
+// 开奖记录（统计、回测用；靴号与开出的牌供回测按牌靴计算），同一局只记一次
 const draws = dataset('开奖');
-if (!(await draws.get(t.round))) await draws.add({ id: t.round, ...t.outcome });
+if (!(await draws.get(t.round))) await draws.add({ id: t.round, shoe: t.shoe, ...t.outcome, totals: t.totals });
 
 const bets = dataset('投注');
 const id = `${account || '默认'}:${t.round}`;

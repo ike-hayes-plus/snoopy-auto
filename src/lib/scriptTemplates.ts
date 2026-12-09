@@ -4,6 +4,7 @@
  */
 import type { UserScript } from '../../shared/types';
 import adapter from './templates/adapter.js?raw';
+import backtest from './templates/backtest.js?raw';
 import chips from './templates/chips.js?raw';
 import kelly from './templates/kelly.js?raw';
 import payout from './templates/payout.js?raw';
@@ -11,6 +12,8 @@ import probability from './templates/probability.js?raw';
 import roads from './templates/roads.js?raw';
 import settle from './templates/settle.js?raw';
 import signals from './templates/signals.js?raw';
+import stats from './templates/stats.js?raw';
+import strategyLib from './templates/strategy-lib.js?raw';
 import strategy from './templates/strategy.js?raw';
 import tableWs from './templates/table-ws.js?raw';
 
@@ -153,8 +156,11 @@ export const SCRIPT_TEMPLATES: ScriptTemplate[] = [
       { label: '库：筹码（金额取整、拆分）', timing: 'library', name: '筹码', code: chips },
       { label: '库：路单（大路、下三路、问路）', timing: 'library', name: '路单', code: roads },
       { label: '库：形态（跟龙、单跳、跟庄跟闲）', timing: 'library', name: '形态', code: signals },
+      { label: '库：策略（选边与注码，实盘与回测共用）', timing: 'library', name: '策略', code: strategyLib },
+      { label: '库：统计（胜率、回撤、连赢连输）', timing: 'library', name: '统计', code: stats },
       { label: '计算：下注决策', timing: 'compute', name: '下注决策', code: strategy },
       { label: '计算：开奖结算', timing: 'compute', name: '开奖结算', code: settle },
+      { label: '计算：回测（模拟发牌或开奖记录）', timing: 'compute', name: '回测', code: backtest },
     ] satisfies Omit<ScriptTemplate, 'group'>[]
   ).map((t) => ({ ...t, group: BACCARAT })),
 ];

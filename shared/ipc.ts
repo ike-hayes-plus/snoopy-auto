@@ -1,6 +1,7 @@
 /**
  * 主进程 ↔ 渲染进程契约。preload 按此暴露 window.snoopy。
  */
+import type { DatasetStats, StatsQuery } from './dataset-stats';
 import type { ComponentStatuses, OverlayEvent, PickMode } from './overlay';
 import type { AppConfig, BrowserSettings } from './types';
 
@@ -122,7 +123,9 @@ export interface SnoopyApi {
   /** 进入采集模式；采集完成/取消（Esc）后自动回到 idle，并通过 onOverlayEvent 通知 */
   setPickMode(mode: PickMode): Promise<void>;
   /** 在当前页面执行一次脚本（需已保存） */
-  runScript(id: string): Promise<void>;
+  /** 手动执行脚本，返回脚本的返回值；timeoutMs 只对计算脚本有效（默认 10 秒） */
+  runScript(id: string, timeoutMs?: number): Promise<unknown>;
+  stopScript(): Promise<void>;
   /** 对 Canvas 区域截图取主色（#rrggbb），用于颜色条件 */
   sampleRegionColor(regionId: string): Promise<string>;
   /** 在系统文件夹中显示截图（仅限截图目录内） */
@@ -152,6 +155,8 @@ export interface SnoopyApi {
   /** 持久数据集（按方案保存）：列表、最近记录、导出 CSV、清空、变化推送 */
   listDatasets(): Promise<DatasetInfo[]>;
   datasetRows(name: string, limit: number): Promise<DatasetRow[]>;
+  /** 对数据集全部记录做统计 */
+  datasetStats(name: string, query: StatsQuery): Promise<DatasetStats>;
   /** 选择保存位置后导出；取消时返回 null */
   exportDataset(name: string): Promise<string | null>;
   clearDataset(name: string): Promise<void>;
@@ -182,6 +187,7 @@ export const IPC = {
   setPickMode: 'overlay:pick-mode',
   setEditingRegion: 'overlay:editing-region',
   runScript: 'script:run',
+  stopScript: 'script:stop',
   sampleRegionColor: 'region:sample-color',
   showFile: 'file:show',
   setViewHidden: 'browser:set-view-hidden',
@@ -201,6 +207,7 @@ export const IPC = {
   switchAccount: 'account:switch',
   listDatasets: 'dataset:list',
   datasetRows: 'dataset:rows',
+  datasetStats: 'dataset:stats',
   exportDataset: 'dataset:export',
   clearDataset: 'dataset:clear',
   closeReady: 'app:close-ready',

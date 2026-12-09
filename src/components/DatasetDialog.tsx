@@ -1,12 +1,13 @@
 /**
- * 数据集查看：最近的记录表格（新的在上），导出 CSV、清空。
+ * 数据集查看：最近的记录表格（新的在上）、统计，导出 CSV、清空。
  */
 import { Database, Download, Trash2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { DatasetRow } from '../../shared/ipc';
 import { api } from '../lib/api';
 import { useStore } from '../store';
-import { Button, IconButton } from './ui';
+import { DatasetStatsView } from './DatasetStatsView';
+import { Button, IconButton, Segmented } from './ui';
 
 const SHOW_ROWS = 500;
 const MAX_COLUMNS = 30;
@@ -18,6 +19,7 @@ export function DatasetDialog({ name }: { name: string }) {
   const { datasets, setDatasetDialog, run } = useStore();
   const info = datasets.find((d) => d.name === name);
   const [rows, setRows] = useState<DatasetRow[]>([]);
+  const [tab, setTab] = useState<'rows' | 'stats'>('rows');
   const close = () => setDatasetDialog(null);
 
   // 数据集有更新时重新读取
@@ -46,6 +48,16 @@ export function DatasetDialog({ name }: { name: string }) {
           <span className="text-[12px] text-slate-500">
             共 {info?.rows ?? 0} 条{(info?.rows ?? 0) > SHOW_ROWS && `，显示最近 ${SHOW_ROWS} 条`}
           </span>
+          <div className="ml-3">
+            <Segmented
+              value={tab}
+              onChange={(v: 'rows' | 'stats') => setTab(v)}
+              options={[
+                { value: 'rows', label: '记录' },
+                { value: 'stats', label: '统计' },
+              ]}
+            />
+          </div>
           <Button className="ml-auto h-7 px-2.5" disabled={!info?.rows} onClick={() => void run(() => api().exportDataset(name))}>
             <Download size={14} />
             导出 CSV
@@ -63,6 +75,9 @@ export function DatasetDialog({ name }: { name: string }) {
             <X size={16} />
           </IconButton>
         </div>
+        {tab === 'stats' ? (
+          <DatasetStatsView name={name} version={`${info?.updatedAt}-${info?.rows}`} />
+        ) : (
         <div className="min-h-0 flex-1 overflow-auto">
           {rows.length === 0 ? (
             <p className="p-4 text-[12px] text-slate-500">暂无记录。</p>
@@ -98,6 +113,7 @@ export function DatasetDialog({ name }: { name: string }) {
             </table>
           )}
         </div>
+        )}
       </div>
     </div>
   );

@@ -109,6 +109,48 @@ exports.rng = (seed = 1) => {
 };
 
 /**
+ * 按牌靴发牌（回测用）：洗一靴 decks 副牌，发到剩余不足 cut 张为止。
+ * 每局 { result, cards（按发牌顺序的牌面）, bankerPoint, playerPair, bankerPair }；同一个 seed 结果相同
+ */
+exports.dealShoe = (decks = 8, seed = 1, cut = 14) => {
+  const random = exports.rng(seed);
+  const cards = [];
+  RANKS.forEach((r) => {
+    for (let i = 0; i < 4 * decks; i++) cards.push(r);
+  });
+  for (let i = cards.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [cards[i], cards[j]] = [cards[j], cards[i]];
+  }
+  const value = (c) => Math.min(10, RANKS.indexOf(c) + 1) % 10;
+  const rounds = [];
+  let at = 0;
+  while (cards.length - at >= Math.max(cut, 6)) {
+    const p = [cards[at++]], b = [cards[at++]];
+    p.push(cards[at++]);
+    b.push(cards[at++]);
+    const dealt = [p[0], b[0], p[1], b[1]];
+    let pt = (value(p[0]) + value(p[1])) % 10, bt = (value(b[0]) + value(b[1])) % 10;
+    if (pt < 8 && bt < 8) {
+      let x = null;
+      if (pt <= 5) {
+        const c = cards[at++];
+        dealt.push(c);
+        x = value(c);
+        pt = (pt + x) % 10;
+      }
+      if (x === null ? bt <= 5 : bankerDraws(bt, x)) {
+        const c = cards[at++];
+        dealt.push(c);
+        bt = (bt + value(c)) % 10;
+      }
+    }
+    rounds.push({ result: pt > bt ? 'P' : bt > pt ? 'B' : 'T', cards: dealt, bankerPoint: bt, playerPair: p[0] === p[1], bankerPair: b[0] === b[1] });
+  }
+  return rounds;
+};
+
+/**
  * 蒙特卡洛模拟：从同一牌靴发 rounds 局，统计频率 { B, P, T }。
  * 只用于核对或演示；20000 局的误差约 ±0.7%，判断是否下注请用 exact()
  */
