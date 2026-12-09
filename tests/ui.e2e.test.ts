@@ -248,6 +248,20 @@ it('方案：新建空白方案并切换，切回后配置还在；重命名、�
 }, 60_000);
 
 // 放在最后：会关闭应用
+it('清空变量名：就地提示，不影响保存其他修改', async () => {
+  const name = ui.getByLabel('变量名', { exact: true }).first();
+  await name.fill('');
+  await ui.getByText('变量名为空，无法引用').waitFor();
+  await ui.locator('input[value="test_user_01"]').fill('user_while_name_empty');
+  await expect.poll(async () => (await savedConfig()).variables.map((v) => [v.name, v.value])).toContainEqual(['测试账号', 'user_while_name_empty']);
+  expect((await savedConfig()).variables[0]!.name).toBe('');
+  expect(await ui.getByText(/配置未保存/).count()).toBe(0);
+  await name.fill('host');
+  await ui.getByText('变量名为空，无法引用').waitFor({ state: 'detached' });
+  await ui.locator('input[value="user_while_name_empty"]').fill('test_user_01');
+  await expect.poll(async () => (await savedConfig()).variables[0]!.name).toBe('host');
+});
+
 it('改完立即关闭窗口，防抖中的修改也会保存', async () => {
   await ui.locator('input[value="test_user_01"]').fill('changed_user');
   const exited = new Promise((r) => app.process().once('exit', r));

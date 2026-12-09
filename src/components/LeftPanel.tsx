@@ -7,6 +7,7 @@ import type { CloseAction } from '../../shared/types';
 import { newDom, newPopupRule, newRegion, newVariable } from '../lib/factory';
 import { useStore } from '../store';
 import { BindingEditor, ConditionEditor, FramePathEditor, TargetSelect } from './editors';
+import { variableNameIssue } from '../../shared/variables';
 import { Badge, Button, Card, cx, Field, IconButton, Input, NumberInput, Section, Select, StatusBadge, Toggle } from './ui';
 
 /** 展开状态：新采集/新建的条目自动展开 */
@@ -41,39 +42,51 @@ function VariablesSection() {
     >
       <div className="space-y-1.5">
         {config.variables.length === 0 && <p className="text-[12px] text-slate-500">在网址、绑定网址、输入内容中用 {'{{变量名}}'} 引用。</p>}
-        {config.variables.map((v, i) => (
-          <div key={v.id} className="flex items-center gap-1.5">
-            <Input
-              className="w-[76px] shrink-0 border-transparent bg-transparent px-1 text-slate-400 hover:border-line focus:bg-field"
-              value={v.name}
-              title="变量名，引用方式 {{变量名}}"
-              onChange={(e) => update((d) => void (d.variables[i]!.name = e.target.value))}
-            />
-            <Input
-              type={v.kind === 'secret' && !shown[v.id] ? 'password' : 'text'}
-              value={v.value}
-              onChange={(e) => update((d) => void (d.variables[i]!.value = e.target.value))}
-            />
-            <Select
-              className="w-[58px] shrink-0 px-1 text-[12px]"
-              value={v.kind}
-              title="变量类型"
-              onChange={(e) => update((d) => void (d.variables[i]!.kind = e.target.value as typeof v.kind))}
-            >
-              <option value="text">文本</option>
-              <option value="url">网址</option>
-              <option value="secret">密码</option>
-            </Select>
-            {v.kind === 'secret' ? (
-              <IconButton title={shown[v.id] ? '隐藏' : '显示'} onClick={() => setShown((s) => ({ ...s, [v.id]: !s[v.id] }))}>
-                {shown[v.id] ? <EyeOff size={14} /> : <Eye size={14} />}
-              </IconButton>
-            ) : null}
-            <IconButton title="删除变量" onClick={() => update((d) => void d.variables.splice(i, 1))}>
-              <Trash2 size={14} />
-            </IconButton>
-          </div>
-        ))}
+        {config.variables.map((v, i) => {
+          const issue = variableNameIssue(config.variables, i);
+          return (
+            <div key={v.id}>
+              <div className="flex items-center gap-1.5">
+                <Input
+                  className={cx(
+                    'w-[76px] shrink-0 px-1 text-slate-400 focus:bg-field',
+                    issue ? 'border-red-500/70 bg-field' : 'border-transparent bg-transparent hover:border-line',
+                  )}
+                  value={v.name}
+                  placeholder="变量名"
+                  aria-label="变量名"
+                  aria-invalid={!!issue}
+                  title={issue ?? '变量名，引用方式 {{变量名}}'}
+                  onChange={(e) => update((d) => void (d.variables[i]!.name = e.target.value))}
+                />
+                <Input
+                  type={v.kind === 'secret' && !shown[v.id] ? 'password' : 'text'}
+                  value={v.value}
+                  onChange={(e) => update((d) => void (d.variables[i]!.value = e.target.value))}
+                />
+                <Select
+                  className="w-[58px] shrink-0 px-1 text-[12px]"
+                  value={v.kind}
+                  title="变量类型"
+                  onChange={(e) => update((d) => void (d.variables[i]!.kind = e.target.value as typeof v.kind))}
+                >
+                  <option value="text">文本</option>
+                  <option value="url">网址</option>
+                  <option value="secret">密码</option>
+                </Select>
+                {v.kind === 'secret' ? (
+                  <IconButton title={shown[v.id] ? '隐藏' : '显示'} onClick={() => setShown((s) => ({ ...s, [v.id]: !s[v.id] }))}>
+                    {shown[v.id] ? <EyeOff size={14} /> : <Eye size={14} />}
+                  </IconButton>
+                ) : null}
+                <IconButton title="删除变量" onClick={() => update((d) => void d.variables.splice(i, 1))}>
+                  <Trash2 size={14} />
+                </IconButton>
+              </div>
+              {issue && <p className="mt-0.5 px-1 text-[11px] text-red-400">{issue}</p>}
+            </div>
+          );
+        })}
       </div>
     </Section>
   );

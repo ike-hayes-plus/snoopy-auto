@@ -37,7 +37,8 @@ describe('config-store', () => {
     const dir = await tempDir();
     await saveConfig(dir, {});
     const before = await readFile(join(dir, CONFIG_FILE), 'utf8');
-    await expect(saveConfig(dir, { browser: { viewport: { width: -1, height: 1 } } })).rejects.toThrow();
+    // 报错是可读的中文说明，带出错位置（界面顶部显示第一行）
+    await expect(saveConfig(dir, { browser: { viewport: { width: -1, height: 1 } } })).rejects.toThrow(/^配置格式不符：\n.*\n.*browser\.viewport\.width/);
     expect(await readFile(join(dir, CONFIG_FILE), 'utf8')).toBe(before);
   });
 

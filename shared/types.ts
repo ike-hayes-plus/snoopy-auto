@@ -8,6 +8,9 @@
 import { z } from 'zod';
 import { DATA_OPS } from './data-match';
 
+// 校验错误信息用中文（主进程与界面都会加载本模块）
+z.config(z.locales.zhCN());
+
 export const CONFIG_VERSION = 1;
 
 const id = z.string().min(1);
@@ -56,8 +59,11 @@ export type Size = z.infer<typeof SizeSchema>;
 
 export const VariableSchema = z.object({
   id,
-  /** 引用名：{{name}}，不能含花括号 */
-  name: z.string().trim().min(1).regex(/^[^{}]+$/, '变量名不能包含 { 或 }'),
+  /**
+   * 引用名：{{name}}。编辑中允许为空或不合规（不阻塞自动保存），
+   * 这样的变量只是无法引用，由界面提示（见 variableNameIssue）。
+   */
+  name: z.string().trim().default(''),
   value: z.string().default(''),
   /** url 类变量会出现在“从配置网址选择”下拉中；secret 仅界面掩码，仍明文存储 */
   kind: z.enum(['text', 'url', 'secret']).default('text'),

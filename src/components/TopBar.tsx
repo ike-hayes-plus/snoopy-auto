@@ -112,9 +112,9 @@ export function TopBar() {
           </div>
           {custom && (
             <>
-              <NumberInput className="w-16" min={200} value={settings.viewport.width} onValue={(width) => update((d) => void (d.browser.viewport.width = Math.round(width)))} />
+              <NumberInput className="w-16" min={200} value={settings.viewport.width} onValue={(width) => width >= 1 && update((d) => void (d.browser.viewport.width = Math.round(width)))} />
               <span className="text-slate-500">×</span>
-              <NumberInput className="w-16" min={200} value={settings.viewport.height} onValue={(height) => update((d) => void (d.browser.viewport.height = Math.round(height)))} />
+              <NumberInput className="w-16" min={200} value={settings.viewport.height} onValue={(height) => height >= 1 && update((d) => void (d.browser.viewport.height = Math.round(height)))} />
             </>
           )}
         </div>

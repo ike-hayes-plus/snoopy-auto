@@ -2,6 +2,15 @@ import type { Variable } from './types';
 
 const PLACEHOLDER = /\{\{\s*([^{}]+?)\s*\}\}/g;
 
+/** 变量名的问题（无法引用或会被忽略）；没问题返回 undefined */
+export function variableNameIssue(variables: readonly Variable[], index: number): string | undefined {
+  const name = variables[index]?.name.trim() ?? '';
+  if (!name) return '变量名为空，无法引用';
+  if (/[{}]/.test(name)) return '变量名不能包含 { 或 }，否则无法引用';
+  if (variables.findIndex((v) => v.name.trim() === name) < index) return `与前面的变量重名，引用 {{${name}}} 时取前面那个`;
+  return undefined;
+}
+
 export interface InterpolateResult {
   text: string;
   /** 未定义的变量名（原样保留在 text 中） */

@@ -27,10 +27,14 @@ describe('AppConfigSchema', () => {
     expect(c.canvasRegions[0]!.binding.matchMode).toBe('exact');
   });
 
-  it('拒绝越界区域与非法变量名', () => {
+  it('拒绝越界区域', () => {
     expect(
       AppConfigSchema.safeParse({ canvasRegions: [{ id: 'r', rect: { x: 0.9, y: 0, w: 0.2, h: 0.1 } }] }).success,
     ).toBe(false);
-    expect(AppConfigSchema.safeParse({ variables: [{ id: 'v', name: 'a{b' }] }).success).toBe(false);
+  });
+
+  it('编辑中的变量名（空、含花括号）不阻塞保存，缺名补为空', () => {
+    const r = AppConfigSchema.parse({ variables: [{ id: 'a', name: '' }, { id: 'b', name: 'a{b' }, { id: 'c' }] });
+    expect(r.variables.map((v) => v.name)).toEqual(['', 'a{b', '']);
   });
 });
