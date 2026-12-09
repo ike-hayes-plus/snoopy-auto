@@ -14,7 +14,11 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
 | `src/` | 界面（React 三栏工作台） |
 | `build/` | 把 `inject-script/` 打包成 IIFE 字符串的 Vite 插件 |
 
-主进程 `AppController` 是状态中枢；IPC 层只接受主界面的调用，并用 zod 校验参数后转发。执行器只依赖 Playwright `Page`，两种浏览器共用同一套执行逻辑。
+主进程 `AppController` 是状态中枢；IPC 层只接受主界面的调用，并用 zod 校验参数后转发。
+
+- **主界面来源校验**：调用必须来自主窗口的顶层页面，而且页面地址是应用自己的界面。
+- **禁止主窗口跳转**：Electron 默认会打开拖进窗口的文件或链接，预加载脚本会对新页面同样生效，所以必须禁止主窗口跳到别处。
+- **日志**：主进程合并后每 100ms 批量推送界面，同时同步写入 `logs/YYYY-MM-DD.log`。只保留 14 天；单日超过 100MB 后当天不再写入文件；写入失败只提示一次，不影响运行。执行器只依赖 Playwright `Page`，两种浏览器共用同一套执行逻辑。
 
 ## 2. 浏览器
 
@@ -109,6 +113,7 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
   app.json              方案列表与当前方案
   schemes/<id>.json     每个方案一份完整配置
   screenshots/<id>/     失败截图
+  logs/YYYY-MM-DD.log   执行日志（所有方案共用，保留 14 天）
   ```
 
 - **写入安全**：原子写（临时文件 + rename）。文件损坏或格式不符时先备份为 `<文件名>.invalid-<时间>.json` 再用默认配置，不直接覆盖；`app.json` 损坏时备份后按 `schemes/` 目录重建。

@@ -1,7 +1,7 @@
 /**
  * 主进程状态中枢：配置、浏览器会话、内嵌视图布局与流程执行器。IPC 层只做参数校验后转发到这里。
  */
-import { readFile, stat } from 'node:fs/promises';
+import { mkdir, readFile, stat } from 'node:fs/promises';
 import { join, relative, isAbsolute } from 'node:path';
 import { app, dialog, powerSaveBlocker, shell, WebContentsView, type BrowserWindow } from 'electron';
 import type { BrowserState, DataEntryView, LoadConfigResult, LogEntry, RunnerState, ViewArea, WorkspaceState } from '../shared/ipc';
@@ -410,6 +410,13 @@ export class AppController {
     const shot = await regionShot(env, findRegion(env, regionId));
     if (!shot.ok) throw new Error(shot.reason);
     return dominantColor(shot.value);
+  }
+
+  async openLogDir(): Promise<void> {
+    const dir = join(this.dataDir, 'logs');
+    await mkdir(dir, { recursive: true });
+    const err = await shell.openPath(dir);
+    if (err) throw new Error(err);
   }
 
   async showFile(path: string): Promise<void> {

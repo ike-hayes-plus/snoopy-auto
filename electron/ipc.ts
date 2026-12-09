@@ -1,7 +1,7 @@
 /**
  * IPC 注册：校验渲染进程传入的参数后转发给 AppController。
  */
-import { ipcMain, type BrowserWindow, type IpcMainInvokeEvent } from 'electron';
+import { ipcMain, type BrowserWindow, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron';
 import { z } from 'zod';
 import { IPC } from '../shared/ipc';
 import type { AppController } from './app-controller';
@@ -19,9 +19,14 @@ const Area = z.object({
 const SchemeId = z.string().regex(/^[a-z0-9]{6,32}$/, '方案 id 不合法');
 const SchemeName = z.string().max(100);
 
-export function registerIpc(win: BrowserWindow, ctl: AppController): void {
-  /** 只接受主界面的调用 */
-  const fromUi = (e: { sender: Electron.WebContents }) => e.sender === win.webContents;
+/** 只接受主界面（主窗口顶层、且是应用自己的页面）的调用 */
+export function isFromUi(win: BrowserWindow, isAppUrl: (url: string) => boolean, e: IpcMainEvent | IpcMainInvokeEvent): boolean {
+  const frame = e.senderFrame;
+  return e.sender === win.webContents && !!frame && frame === win.webContents.mainFrame && isAppUrl(frame.url);
+}
+
+export function registerIpc(win: BrowserWindow, ctl: AppController, isAppUrl: (url: string) => boolean): void {
+  const fromUi = (e: IpcMainEvent | IpcMainInvokeEvent) => isFromUi(win, isAppUrl, e);
   const handle = <A extends unknown[], R>(channel: string, fn: (...args: A) => R | Promise<R>) =>
     ipcMain.handle(channel, (e: IpcMainInvokeEvent, ...args: unknown[]) => {
       if (!fromUi(e)) throw new Error('拒绝来自非主界面的调用');
@@ -29,6 +34,7 @@ export function registerIpc(win: BrowserWindow, ctl: AppController): void {
     });
 
   handle(IPC.loadConfig, () => ctl.loadConfig());
+  handle(IPC.openLogDir, () => ctl.openLogDir());
   handle(IPC.saveConfig, (config: unknown, schemeId: unknown) => ctl.saveConfig(config, SchemeId.optional().parse(schemeId)));
   handle(IPC.switchScheme, (id: unknown) => ctl.switchScheme(SchemeId.parse(id)));
   handle(IPC.createScheme, (name: unknown, copyFrom: unknown) => ctl.createScheme(SchemeName.parse(name), SchemeId.optional().parse(copyFrom)));

@@ -9,6 +9,14 @@ import { api, errorText } from './lib/api';
 import { newDom, newRegion, pathOf } from './lib/factory';
 
 const SAVE_DEBOUNCE_MS = 300;
+
+/** 界面中的日志条目：id 作为列表 key，保留旧条目时不必重渲染 */
+export type UiLog = LogEntry & { id: number };
+let logSeq = 0;
+const appendLogs = (list: UiLog[], entries: LogEntry[]): UiLog[] => {
+  const next = list.concat(entries.map((e) => ({ ...e, id: ++logSeq })));
+  return next.length > MAX_LOGS ? next.slice(-MAX_LOGS) : next;
+};
 const MAX_LOGS = 1000;
 
 /** 当前采集的用途：新建，或回填到已有组件 */
@@ -35,7 +43,7 @@ interface Store {
 
   browser: BrowserState;
   runner: RunnerState;
-  logs: LogEntry[];
+  logs: UiLog[];
   clearLogs(): void;
   /** 运行数据（随浏览器存在，主进程推送） */
   runtimeData: DataEntryView[];
@@ -81,7 +89,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [saveError, setSaveError] = useState<string | null>(null);
   const [browser, setBrowser] = useState<BrowserState>({ open: false });
   const [runner, setRunner] = useState<RunnerState>({ status: 'idle', iteration: 0, totalIterations: null, stepStatuses: {} });
-  const [logs, setLogs] = useState<LogEntry[]>([]);
+  const [logs, setLogs] = useState<UiLog[]>([]);
   const [runtimeData, setRuntimeData] = useState<DataEntryView[]>([]);
   const [statuses, setStatuses] = useState<ComponentStatuses>({});
   const [pick, setPick] = useState<PickTarget | null>(null);
@@ -101,7 +109,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   pickRef.current = pick;
 
   const log = useCallback((level: LogEntry['level'], message: string) => {
-    setLogs((l) => [...l.slice(-(MAX_LOGS - 1)), { time: Date.now(), level, message }]);
+    setLogs((l) => appendLogs(l, [{ time: Date.now(), level, message }]));
   }, []);
 
   const save = useCallback(() => {
@@ -239,7 +247,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     void s.getRunnerState().then(setRunner);
     void s.getRuntimeData().then(setRuntimeData);
     const offs = [
-      s.onLog((e) => setLogs((l) => [...l.slice(-(MAX_LOGS - 1)), e])),
+      s.onLogs((entries) => setLogs((l) => appendLogs(l, entries))),
       s.onRunnerState(setRunner),
       s.onRuntimeData(setRuntimeData),
       s.onBrowserState((b) => {

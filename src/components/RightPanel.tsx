@@ -2,13 +2,13 @@
  * 右侧栏：流程编排（多流程、循环设置、步骤增删改排）与执行日志。
  */
 import { Copy, GripVertical, Hourglass, Pencil, Plus, Repeat, Trash2 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { describeStep, STEP_TYPE_LABEL } from '../../shared/describe';
 import type { StepStatus } from '../../shared/ipc';
 import type { Flow, Step, StepType } from '../../shared/types';
 import { api } from '../lib/api';
 import { newCondition, newFlow, newScript, newStep, uid } from '../lib/factory';
-import { useStore } from '../store';
+import { useStore, type UiLog } from '../store';
 import { ConditionEditor, DataMatchFields, DomSelect, TargetSelect } from './editors';
 import { Badge, Button, Check, cx, Field, IconButton, Input, NumberInput, Select, Toggle } from './ui';
 
@@ -486,13 +486,20 @@ function LogSection() {
             </button>
           ))}
         </div>
-        <Button
-          className="h-6 px-2 text-[12px]"
-          tone="ghost"
-          onClick={() => (tab === 'logs' ? clearLogs() : void run(() => api().clearRuntimeData()))}
-        >
-          清空
-        </Button>
+        <div className="flex items-center">
+          {tab === 'logs' && (
+            <Button className="h-6 px-2 text-[12px]" tone="ghost" title="打开日志目录（按天保存，保留 14 天）" onClick={() => void run(() => api().openLogDir())}>
+              日志文件
+            </Button>
+          )}
+          <Button
+            className="h-6 px-2 text-[12px]"
+            tone="ghost"
+            onClick={() => (tab === 'logs' ? clearLogs() : void run(() => api().clearRuntimeData()))}
+          >
+            清空
+          </Button>
+        </div>
       </div>
       {tab === 'data' ? (
         <div className="min-h-0 flex-1 overflow-y-auto">
@@ -508,21 +515,28 @@ function LogSection() {
         className="min-h-0 flex-1 overflow-y-auto px-4 pb-3 font-mono text-[12px] leading-[1.7] select-text"
       >
         {logs.length === 0 && <p className="text-slate-600">暂无日志</p>}
-        {logs.map((l, i) => (
-          <div key={i} className={cx('break-all whitespace-pre-wrap', { info: 'text-slate-300', warn: 'text-amber-300', error: 'text-red-400' }[l.level])}>
-            <span className="text-slate-500">[{time(l.time)}]</span> {l.message}
-            {l.file && (
-              <button type="button" className="ml-1.5 text-blue-400 hover:underline" onClick={() => void api().showFile(l.file!).catch(() => undefined)}>
-                查看
-              </button>
-            )}
-          </div>
+        {logs.map((l) => (
+          <LogRow key={l.id} log={l} />
         ))}
       </div>
       )}
     </section>
   );
 }
+
+/** 单条日志；memo 后新日志到来时旧条目不重渲染 */
+const LogRow = memo(function LogRow({ log: l }: { log: UiLog }) {
+  return (
+    <div className={cx('break-all whitespace-pre-wrap', { info: 'text-slate-300', warn: 'text-amber-300', error: 'text-red-400' }[l.level])}>
+      <span className="text-slate-500">[{time(l.time)}]</span> {l.message}
+      {l.file && (
+        <button type="button" className="ml-1.5 text-blue-400 hover:underline" onClick={() => void api().showFile(l.file!).catch(() => undefined)}>
+          查看
+        </button>
+      )}
+    </div>
+  );
+});
 
 export function RightPanel() {
   return (

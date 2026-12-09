@@ -1,6 +1,10 @@
 # 打包配置：pnpm dist:mac / pnpm dist:win，产物在 release/
 appId: com.snoopyauto.app
 productName: snoopy-auto
+# 发布：推送 v* 标签后由 GitHub Actions 打包并上传到草稿 Release（见 .github/workflows/release.yml）
+publish:
+  provider: github
+  releaseType: draft
 directories:
   output: release/${version}
   # build/ 放的是构建插件，打包资源（图标等）另放 resources/
@@ -9,6 +13,18 @@ files:
   - out/**
   - package.json
 asar: true
+
+# 收紧打包后的运行时能力：不能被当作 Node 运行、不接受调试 / NODE_OPTIONS 注入，只从校验过的 asar 加载代码
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  onlyLoadAppFromAsar: true
+  enableEmbeddedAsarIntegrityValidation: true
+  # 界面从 file:// 加载，保留 file 协议的默认权限
+  grantFileProtocolExtraPrivileges: true
+  # 暂不加密 Cookie：ad-hoc 签名每次打包都不同，开启后每个新版本都会弹钥匙串授权并丢失登录状态
+  enableCookieEncryption: false
 
 mac:
   target:

@@ -25,7 +25,8 @@ pnpm dev
 | `pnpm dist:mac` | `snoopy-auto-<版本>-mac-arm64.dmg`（Apple 芯片）、`snoopy-auto-<版本>-mac-x64.dmg`（Intel） |
 
 - dmg 只能在 Mac 上打；exe 在 Mac 或 Windows 上都能打（不需要 Wine）。
-- 版本号取自 `package.json` 的 `version`，发新版前先改它。配置见 [`electron-builder.yml`](electron-builder.yml)。
+- 版本号取自 `package.json` 的 `version`。配置见 [`electron-builder.yml`](electron-builder.yml)。
+- 正式发版用 GitHub Actions 打包，不在本机打。步骤见 [开发说明 · 发布新版本](docs/development.md#发布新版本)。
 - 安装包未签名，首次打开有系统提示：
   - Windows：SmartScreen 提示“未知发布者”，点“更多信息 → 仍要运行”。
   - macOS：提示“无法验证开发者”，在 Finder 中右键应用 →“打开”。若提示“已损坏”，执行 `xattr -dr com.apple.quarantine /Applications/snoopy-auto.app`。
@@ -101,6 +102,7 @@ pnpm dev
 
 - 运行中修改配置不用停止，下一轮开始时生效。
 - 步骤最终失败时自动截图，日志中点“查看”打开。
+- 日志同时按天写入文件，点日志标题栏的“日志文件”打开目录。界面只保留最近 1000 条，无人值守运行后请查看日志文件。
 - 页面崩溃或卡死会自动恢复并重跑本轮。
 
 ## 处理弹窗
@@ -142,4 +144,4 @@ await snoopy.del('round');
 | 打包安装后 | `~/.snoopy-auto/`（Windows 为 `C:\Users\<用户名>\.snoopy-auto\`） |
 | 自定义 | 环境变量 `SNOOPY_DATA_DIR` |
 
-配置（含明文密码）、失败截图都在这里，不要提交到仓库。目录结构见 [技术设计 · 配置存储与多方案](docs/design.md#10-配置存储与多方案)。
+配置（含明文密码）、失败截图、日志文件（`logs/`，保留 14 天）都在这里，不要提交到仓库。目录结构见 [技术设计 · 配置存储与多方案](docs/design.md#10-配置存储与多方案)。

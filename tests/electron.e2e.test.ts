@@ -26,9 +26,9 @@ beforeAll(async () => {
   ui = await app.firstWindow();
   await ui.waitForFunction(() => 'snoopy' in window);
   await ui.evaluate(() => {
-    const w = window as unknown as { logs: unknown[]; snoopy: { onLog(cb: (e: unknown) => void): void } };
+    const w = window as unknown as { logs: unknown[]; snoopy: { onLogs(cb: (e: unknown[]) => void): void } };
     w.logs = [];
-    w.snoopy.onLog((e) => w.logs.push(e));
+    w.snoopy.onLogs((e) => w.logs.push(...e));
   });
 }, 60_000);
 

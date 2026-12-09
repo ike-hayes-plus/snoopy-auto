@@ -1,0 +1,45 @@
+# 发布：推送 v* 标签（须与 package.json 的 version 一致）后，在 macOS 与 Windows 上打包，
+# 上传到同名的草稿 Release；检查无误后在 GitHub 上手动发布。
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    name: package (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: --mac
+          - os: windows-latest
+            target: --win
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: 标签与版本号一致
+        shell: bash
+        run: |
+          v=$(node -p "require('./package.json').version")
+          [ "${GITHUB_REF_NAME}" = "v$v" ] || { echo "标签 ${GITHUB_REF_NAME} 与 package.json 版本 v$v 不一致"; exit 1; }
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm exec electron-vite build
+      - run: pnpm exec electron-builder ${{ matrix.target }} --publish always
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

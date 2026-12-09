@@ -1,10 +1,30 @@
 import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { app, BrowserWindow, ipcMain } from 'electron';
 import { IPC } from '../shared/ipc';
 import { AppController } from './app-controller';
 import { resolveDataDir } from './config-store';
-import { registerIpc } from './ipc';
+import { isFromUi, registerIpc } from './ipc';
+import { LogSink } from './log-sink';
+
+/** 界面页面地址：开发时为 Vite 开发服务器，打包后为本地 index.html */
+const RENDERER_URL = process.env.ELECTRON_RENDERER_URL || new URL('../renderer/index.html', import.meta.url).href;
+
+/** 是否是应用自己的界面页面（主窗口只允许停留在这里） */
+function isAppUrl(url: string): boolean {
+  try {
+    if (process.env.ELECTRON_RENDERER_URL) return new URL(url).origin === new URL(RENDERER_URL).origin;
+    // 本地文件按规范化后的路径比较（Windows 盘符大小写、编码差异）
+    const norm = (u: string) => {
+      const p = resolve(fileURLToPath(new URL(u.split('#')[0]!)));
+      return process.platform === 'win32' ? p.toLowerCase() : p;
+    };
+    return url.startsWith('file:') && norm(url) === norm(RENDERER_URL);
+  } catch {
+    return false;
+  }
+}
 
 // 内置浏览器由 Playwright 经本进程调试端口驱动；端口 0 = 随机，只监听本机
 app.commandLine.appendSwitch('remote-debugging-port', '0');
@@ -26,6 +46,11 @@ async function createWindow(): Promise<void> {
     },
   });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  // 禁止主窗口跳走：Electron 默认会打开拖进窗口的文件或链接，整个界面会被替换，
+  // 而且预加载脚本会对新页面生效（IPC 另有来源校验兜底）
+  win.webContents.on('will-navigate', (e) => {
+    if (!isAppUrl(e.url)) e.preventDefault();
+  });
 
   // SNOOPY_DATA_DIR 可指定数据目录（测试或多套配置）
   const dataDir =
@@ -33,15 +58,17 @@ async function createWindow(): Promise<void> {
   const send = (channel: string, payload: unknown) => {
     if (!win.isDestroyed()) win.webContents.send(channel, payload);
   };
+  const logs = new LogSink(join(dataDir, 'logs'), (entries) => send(IPC.evLogs, entries));
+  app.on('will-quit', () => logs.flush());
   const ctl = new AppController(win, dataDir, {
-    log: (e) => send(IPC.evLog, e),
+    log: (e) => logs.write(e),
     runnerState: (s) => send(IPC.evRunnerState, s),
     browserState: (s) => send(IPC.evBrowserState, s),
     overlayEvent: (e) => send(IPC.evOverlay, e),
     componentStatus: (s) => send(IPC.evComponentStatus, s),
     runtimeData: (entries) => send(IPC.evRuntimeData, entries),
   });
-  registerIpc(win, ctl);
+  registerIpc(win, ctl, isAppUrl);
   await ctl.loadConfig();
   win.on('closed', () => void ctl.closeBrowser());
 
@@ -59,11 +86,10 @@ async function createWindow(): Promise<void> {
     setTimeout(allowClose, 2000);
   });
   ipcMain.on(IPC.closeReady, (e) => {
-    if (e.sender === win.webContents) allowClose();
+    if (isFromUi(win, isAppUrl, e)) allowClose();
   });
 
-  if (process.env.ELECTRON_RENDERER_URL) await win.loadURL(process.env.ELECTRON_RENDERER_URL);
-  else await win.loadFile(fileURLToPath(new URL('../renderer/index.html', import.meta.url)));
+  await win.loadURL(RENDERER_URL);
 }
 
 app.on('second-instance', () => BrowserWindow.getAllWindows()[0]?.focus());

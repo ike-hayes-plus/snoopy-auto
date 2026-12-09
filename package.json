@@ -4,15 +4,16 @@
   "private": true,
   "type": "module",
   "description": "跨平台 H5 / Web 自动化测试与流程操作桌面工具",
+  "repository": "github:ike-hayes-plus/snoopy-auto",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "vitest run --exclude 'tests/**'",
+    "test": "vitest run --exclude \"tests/**\"",
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "start": "electron-vite preview",
     "test:e2e": "electron-vite build && vitest run tests --no-file-parallelism",
-    "dist:mac": "electron-vite build && electron-builder --mac",
-    "dist:win": "electron-vite build && electron-builder --win"
+    "dist:mac": "electron-vite build && electron-builder --mac --publish never",
+    "dist:win": "electron-vite build && electron-builder --win --publish never"
   },
   "dependencies": {
     "lucide-react": "^1.89.0",

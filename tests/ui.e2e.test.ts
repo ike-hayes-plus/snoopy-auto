@@ -1,7 +1,7 @@
 /**
  * 界面端到端：预置配置启动应用，经界面打开内置浏览器、运行流程、采集回填。需先 pnpm build。
  */
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import electronPath from 'electron';
@@ -260,6 +260,34 @@ it('清空变量名：就地提示，不影响保存其他修改', async () => {
   await ui.getByText('变量名为空，无法引用').waitFor({ state: 'detached' });
   await ui.locator('input[value="user_while_name_empty"]').fill('test_user_01');
   await expect.poll(async () => (await savedConfig()).variables[0]!.name).toBe('host');
+});
+
+it('执行日志按天写入数据目录 logs/', async () => {
+  const dir = join(dataDir, 'logs');
+  const files = (await readdir(dir)).filter((f) => /^\d{4}-\d{2}-\d{2}\.log$/.test(f));
+  expect(files.length).toBeGreaterThan(0);
+  const text = await readFile(join(dir, files.at(-1)!), 'utf8');
+  expect(text).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3} INFO  /);
+  expect(text).toContain('执行完成');
+});
+
+it('主窗口不会被拖入的文件或链接替换，界面调用仍可用', async () => {
+  // 从主进程检查：被取消的跳转会让 Playwright 的定位器一直以为页面在跳转（测试工具的限制，界面本身正常）
+  const state = await app.evaluate(async ({ BrowserWindow }) => {
+    const wc = BrowserWindow.getAllWindows()[0]!.webContents;
+    const before = wc.getURL();
+    for (const u of ['https://example.com/', 'file:///etc/hosts']) {
+      await wc.executeJavaScript(`location.href = ${JSON.stringify(u)}`);
+      await new Promise((r) => setTimeout(r, 300));
+    }
+    const ipcOk = await wc.executeJavaScript('window.snoopy.loadConfig().then((r) => !!r.config)');
+    const ui = await wc.executeJavaScript('document.body.innerText.includes("环境与变量配置")');
+    const unchanged = wc.getURL() === before && !wc.isLoading();
+    wc.reload();
+    return { unchanged, ipcOk, ui };
+  });
+  expect(state).toEqual({ unchanged: true, ipcOk: true, ui: true });
+  await ui.getByText('环境与变量配置').waitFor();
 });
 
 it('改完立即关闭窗口，防抖中的修改也会保存', async () => {

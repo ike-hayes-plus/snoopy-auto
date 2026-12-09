@@ -21,6 +21,28 @@
 - 应用图标：源文件 `resources/icon.svg`，导出为 `resources/icon.png`（1024×1024，透明背景）。electron-builder 据此生成 macOS 的 icns 与 Windows 的 ico。修改 SVG 后需重新导出 PNG。
 - macOS 未购买开发者证书，只做 ad-hoc 签名（Apple 芯片要求至少有签名才能运行），并关闭 hardened runtime（ad-hoc 签名下开启可能无法启动）。正式分发需要 Apple Developer 证书并配置签名与公证。
 - Windows 未签名；有代码签名证书后通过环境变量 `CSC_LINK` / `CSC_KEY_PASSWORD` 提供即可。证书文件已在 `.gitignore` 中排除。
+- Electron fuses：
+  - 已关闭：作为 Node 运行（`ELECTRON_RUN_AS_NODE`）、`NODE_OPTIONS` 环境变量、`--inspect` 调试参数。
+  - 已开启：只从 asar 加载代码、asar 完整性校验。
+  - Cookie 加密暂未开启：ad-hoc 签名每次打包都不同，开启后每个新版本都会弹钥匙串授权，并丢失登录状态。有正式证书后再开启。
+  - 因为禁用了 `--inspect`，Playwright 的 `_electron.launch` 无法驱动安装包；要测试安装包，需要直接启动程序，再用 `chromium.connectOverCDP` 连接它输出的 `DevTools listening on ws://…` 地址。
+
+## CI 与发布
+
+- **CI**（`.github/workflows/ci.yml`）：推送 main 或提 PR 时，在 macOS 与 Windows 上运行类型检查、单元测试和端到端测试。
+- **发布**（`.github/workflows/release.yml`）：推送 `v*` 标签后，在 macOS 与 Windows 上打包，上传到同名的草稿 Release。
+
+### 发布新版本
+
+1. 修改 `package.json` 的 `version`，如 `0.2.0`，然后提交。
+2. 打标签并推送（标签必须与版本号一致，否则工作流会失败）：
+
+   ```bash
+   git tag v0.2.0
+   git push origin main v0.2.0
+   ```
+
+3. 等 Release 工作流完成后，到 GitHub 的 Releases 页面检查草稿里的 dmg 和 exe，确认无误后点击发布。
 
 ## 端到端测试
 

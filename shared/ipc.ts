@@ -115,7 +115,10 @@ export interface SnoopyApi {
   /** 指定可在页面上拖动/缩放的 Canvas 区域；null 取消 */
   setEditingRegion(id: string | null): Promise<void>;
 
-  onLog(cb: (entry: LogEntry) => void): () => void;
+  /** 执行日志：主进程合并后批量推送（同时写入数据目录 logs/ 下的日志文件） */
+  onLogs(cb: (entries: LogEntry[]) => void): () => void;
+  /** 在文件管理器中打开日志目录 */
+  openLogDir(): Promise<void>;
   onRunnerState(cb: (state: RunnerState) => void): () => void;
   onBrowserState(cb: (state: BrowserState) => void): () => void;
   onOverlayEvent(cb: (e: OverlayEvent) => void): () => void;
@@ -157,7 +160,8 @@ export const IPC = {
   showFile: 'file:show',
   setViewHidden: 'browser:set-view-hidden',
   // 主进程 → 渲染进程事件
-  evLog: 'event:log',
+  evLogs: 'event:logs',
+  openLogDir: 'log:open-dir',
   evRunnerState: 'event:runner-state',
   evBrowserState: 'event:browser-state',
   evOverlay: 'event:overlay',
