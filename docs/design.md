@@ -116,6 +116,22 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
 - **作用范围**：仅顶层页面，或包括所有 iframe。
 - 编辑弹窗期间隐藏内嵌页面视图，因为原生视图总在界面之上，会挡住弹窗。
 
+## 7.1 计算脚本
+
+- **宿主**（`electron/compute/host.ts`）：一个隐藏的 BrowserWindow，首次使用时创建。
+  - 配置：sandbox、contextIsolation、无 Node、独立的非持久分区 `snoopy-compute`。
+  - 限制：只放行 `about:` 请求，拒绝一切权限、跳转和新窗口。
+  - 预加载（`compute-preload.ts` → `out/preload/compute.cjs`）只暴露 `__snoopyHost(jobId, op, args)`。主进程校验发送方必须是该窗口，任务 id 必须在进行中。
+- **运行时**（`electron/compute/runtime.ts`）：`installRuntime` 的源码作为字符串注入，安装 `__snoopyRun(job)`。
+  - 库用 `new Function(module, exports, lib, log, warn)` 同步求值，同一次运行内缓存，并检测循环引用。
+  - 计算脚本用 AsyncFunction 执行。返回值做 JSON 转换后以 `{ ok, value | error }` 交回，因为 Electron 的 `executeJavaScript` 会丢掉异常详情。
+  - 测试在 Node vm 中安装同一段代码（`tests/helpers/compute-vm.ts`）。
+- **宿主调用**（`host-calls.ts`）：`log / set / list / get / add / update`。参数用 zod 校验，复用运行数据与数据集的限制；出错时记警告并把原因交回脚本。
+- **超时与停止**：`forcefullyCrashRenderer` 后销毁窗口，下次使用时重建。步骤超时为 0 时不限时。
+- **任务内容**（`computeJob`）：脚本代码、全部库脚本（名称 → 代码）、运行数据快照（`RuntimeData.values()`）、按当前账号取值的变量、观察模式。账号名由控制器补上。
+- **点击计划**（`readPlan`）：先整体校验（名称唯一匹配 DOM 组件或 Canvas 区域，次数 1–50，合计 ≤ 200），再逐项定位、点击。看门狗按进展看守，等待切成 1 秒一段并报告进展。观察模式跳过时，日志写出本应点击的内容。
+- 应用退出时（主窗口关闭）结束计算进程，否则隐藏窗口会阻止 `window-all-closed`。
+
 ## 8. 原生对话框
 
 在页面加载前替换各 frame 的 `alert / confirm / prompt`，按策略同步返回结果，经 binding 回报内容。

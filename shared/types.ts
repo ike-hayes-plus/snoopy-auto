@@ -231,6 +231,16 @@ export const StepSchema = z.discriminatedUnion('type', [
   z.object({ ...stepBase, type: z.literal('waitData'), ...dataMatch, consume: z.boolean().default(false) }),
   /** key 为空时清空全部运行数据 */
   z.object({ ...stepBase, type: z.literal('clearData'), key: z.string().default('') }),
+  /**
+   * 运行计算脚本（隔离环境，不在被测页面里）：可读运行数据、数据集，用 lib() 引用库脚本；
+   * 返回值存入运行数据 saveAs。约定返回 decide({ plan, reason }) / skip(reason) 时可交给“执行点击计划”
+   */
+  z.object({ ...stepBase, type: z.literal('compute'), scriptId: ref, saveAs: z.string().default('') }),
+  /**
+   * 执行点击计划：读取运行数据 key（path 为其中的字段，默认 plan），依次点击 [{ click: 组件名, times?, delayMs? }]；
+   * 数据为 { act: false } 或计划为空时不点击。先校验整份计划再开始点击，避免点到一半才发现名称写错
+   */
+  z.object({ ...stepBase, type: z.literal('clickPlan'), key: z.string().default('decision'), path: z.string().default('plan'), intervalMs: ms(300) }),
 ]);
 export type Step = z.infer<typeof StepSchema>;
 export type StepType = Step['type'];
@@ -331,7 +341,11 @@ export const UserScriptSchema = z.object({
   id,
   name: z.string().default(''),
   code: z.string().default(''),
-  timing: z.enum(['beforeLoad', 'now']).default('beforeLoad'),
+  /**
+   * beforeLoad / now：注入被测页面；library：库，供其他计算脚本用 lib(名称) 引用；
+   * compute：计算脚本，由“运行计算脚本”步骤在隔离环境中执行
+   */
+  timing: z.enum(['beforeLoad', 'now', 'library', 'compute']).default('beforeLoad'),
   /** top：仅顶层页面；all：包括所有 iframe */
   scope: z.enum(['top', 'all']).default('top'),
   /** 打开浏览器时自动注入（仅 beforeLoad） */

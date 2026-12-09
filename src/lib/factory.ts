@@ -86,9 +86,13 @@ export function newStep(type: StepType, cfg: AppConfig): Step {
     case 'pressKey':
       return StepSchema.parse({ ...base, key: 'Enter' });
     case 'injectScript':
-      return StepSchema.parse({ ...base, scriptId: cfg.scripts[0]?.id ?? '' });
+      return StepSchema.parse({ ...base, scriptId: cfg.scripts.find((s) => s.timing === 'beforeLoad' || s.timing === 'now')?.id ?? '' });
     case 'waitData':
       return StepSchema.parse({ ...base, timeoutMs: 60_000 });
+    case 'compute':
+      return StepSchema.parse({ ...base, scriptId: cfg.scripts.find((s) => s.timing === 'compute')?.id ?? '', saveAs: 'decision' });
+    case 'clickPlan':
+      return StepSchema.parse({ ...base, observed: true });
     default:
       return StepSchema.parse(base);
   }

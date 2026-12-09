@@ -1,0 +1,110 @@
+/**
+ * 计算脚本运行时：一段自包含的 JS（installRuntime 的源码），在隐藏的沙箱渲染进程中安装为 __snoopyRun。
+ * 测试中可在 Node 的 vm 里安装同一段代码，行为一致。
+ *
+ * 计算脚本可用：
+ * - data：本步骤开始时运行数据的快照；vars：按当前账号取值的变量；account：当前账号名；observing：是否观察模式
+ * - lib(名称)：引用库脚本（同步求值，同一次运行内缓存；检测循环引用）。库脚本用 exports.x = … 或 return { … } 导出
+ * - log / warn(...)：写执行日志
+ * - set(数据名, 值, { ttl })：写运行数据
+ * - dataset(名称).list({ limit }) / get(id) / add(row) / update(id, patch)：读写持久数据集（返回 Promise）
+ * - decide({ plan, reason, ... }) → { act: true, ... }；skip(reason) → { act: false, reason }
+ * 返回值经 JSON 转换后交回主进程；出错时返回错误信息（Electron 的 executeJavaScript 会丢掉异常详情）。
+ */
+
+export interface ComputeJob {
+  id: string;
+  /** 计算脚本名（日志用） */
+  script: string;
+  code: string;
+  /** 库脚本：名称 → 代码 */
+  libs: Record<string, string>;
+  data: Record<string, unknown>;
+  vars: Record<string, string>;
+  account: string;
+  observing: boolean;
+}
+
+export type ComputeOutcome = { ok: true; value: unknown } | { ok: false; error: string };
+
+/** 宿主调用：运行时经 globalThis.__snoopyHost(jobId, op, args) 回到主进程 */
+export type HostOp = 'log' | 'set' | 'list' | 'get' | 'add' | 'update';
+
+/* 注意：此函数会被转成源码字符串在另一个环境执行，不能引用外部变量 */
+function installRuntime(): void {
+  const g = globalThis as unknown as {
+    __snoopyHost: (jobId: string, op: string, args: unknown) => Promise<unknown>;
+    __snoopyRun: (job: ComputeJob) => Promise<ComputeOutcome>;
+  };
+  const fmt = (a: unknown) => {
+    if (typeof a === 'string') return a;
+    try {
+      return JSON.stringify(a);
+    } catch {
+      return String(a);
+    }
+  };
+  // 宿主抛回的错误来自另一个环境，不能用 instanceof Error 判断
+  const message = (e: unknown) => (e && typeof e === 'object' && 'message' in e ? String((e as { message: unknown }).message) : String(e));
+  g.__snoopyRun = async (job) => {
+    // Electron 的 invoke 会给错误加上 "Error invoking remote method …" 前缀，去掉
+    const host = (op: string, args: unknown) =>
+      g.__snoopyHost(job.id, op, args).catch((e: unknown) => {
+        throw new Error(message(e).replace(/^Error invoking remote method '[^']*': (Error: )?/, ''));
+      });
+    const send = (level: string) => (...a: unknown[]) => {
+      host('log', { level, text: a.map(fmt).join(' ').slice(0, 4000) }).catch(() => undefined);
+    };
+    const log = send('info');
+    const warn = send('warn');
+    const cache = new Map<string, unknown>();
+    const loading: string[] = [];
+    const lib = (name: string): unknown => {
+      const key = String(name).trim();
+      if (cache.has(key)) return cache.get(key);
+      const code = Object.prototype.hasOwnProperty.call(job.libs, key) ? job.libs[key] : undefined;
+      if (code === undefined) throw new Error(`库「${key}」不存在（在脚本库中新建类型为“库”的脚本，名称与此一致）`);
+      if (loading.includes(key)) throw new Error(`库循环引用：${[...loading, key].join(' → ')}`);
+      loading.push(key);
+      try {
+        const module = { exports: {} as unknown };
+        const ret = new Function('module', 'exports', 'lib', 'log', 'warn', code)(module, module.exports, lib, log, warn);
+        const value = ret !== undefined ? ret : module.exports;
+        cache.set(key, value);
+        return value;
+      } catch (e) {
+        throw new Error(message(e).startsWith('库') ? message(e) : `库「${key}」出错：${message(e)}`);
+      } finally {
+        loading.pop();
+      }
+    };
+    const dataset = (name: string) => ({
+      list: (opts?: { limit?: number }) => host('list', { name, limit: opts?.limit }),
+      get: (id: unknown) => host('get', { name, id }),
+      add: (row: unknown) => host('add', { name, row }),
+      update: (id: unknown, patch: unknown) => host('update', { name, id, patch }),
+    });
+    const api: Record<string, unknown> = {
+      data: job.data,
+      vars: job.vars,
+      account: job.account,
+      observing: job.observing,
+      lib,
+      log,
+      warn,
+      dataset,
+      set: (key: string, value: unknown, opts?: { ttl?: number }) => host('set', { key, value, ttl: opts?.ttl }),
+      decide: (o: Record<string, unknown> = {}) => ({ ...o, act: true }),
+      skip: (reason = '') => ({ act: false, reason }),
+    };
+    try {
+      const AsyncFunction = Object.getPrototypeOf(async () => undefined).constructor as new (...args: string[]) => (...a: unknown[]) => Promise<unknown>;
+      const value = await new AsyncFunction(...Object.keys(api), job.code)(...Object.values(api));
+      return { ok: true, value: value === undefined ? undefined : JSON.parse(JSON.stringify(value)) };
+    } catch (e) {
+      return { ok: false, error: message(e) };
+    }
+  };
+}
+
+export const RUNTIME_JS = `(${installRuntime.toString()})();`;

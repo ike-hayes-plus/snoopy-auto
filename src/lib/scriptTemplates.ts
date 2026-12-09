@@ -91,4 +91,32 @@ window.fetch = async (input, init) => {
 return { url: location.href, title: document.title };
 `,
   },
+  {
+    label: '库：示例（取整、限幅）',
+    timing: 'library',
+    code: `// 库脚本：名称就是引用名，计算脚本中用 lib('名称') 引用
+// 用 exports.x = … 导出（也可以 return { … }）；可以再用 lib() 引用别的库
+exports.clamp = (x, min, max) => Math.min(max, Math.max(min, x));
+exports.floorTo = (x, step) => Math.floor(x / step) * step;
+`,
+  },
+  {
+    label: '计算：示例（返回点击计划）',
+    timing: 'compute',
+    code: `// 计算脚本：在隔离环境中运行，不在被测页面里，不会拖慢页面
+// 可用：data（运行数据快照）、vars（变量）、account（当前账号名）、observing（是否观察模式）
+//      lib(名称)、log / warn、set(数据名, 值)、await dataset(名称).list / get / add / update
+// 返回 decide({ plan, reason }) 或 skip(reason)，存为运行数据后交给“执行点击计划”步骤
+const round = data.round;
+if (!round) return skip('还没有开局数据');
+
+// const { clamp, floorTo } = lib('示例库');
+const plan = [
+  { click: '筹码', times: 2 },   // 组件名：DOM 组件或 Canvas 区域的名称
+  { click: '下注按钮' },
+];
+await dataset('记录').add({ round: round.id, account, plan: plan.map((p) => p.click).join('>'), observing });
+return decide({ plan, reason: \`第 \${round.id} 局\` });
+`,
+  },
 ];

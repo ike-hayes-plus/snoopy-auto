@@ -6,12 +6,13 @@ import { join, relative, isAbsolute } from 'node:path';
 import { app, dialog, Notification, powerSaveBlocker, shell, WebContentsView, type BrowserWindow } from 'electron';
 import type { BrowserState, DataEntryView, DatasetInfo, LoadConfigResult, LogEntry, RunnerState, ViewArea, WorkspaceState } from '../shared/ipc';
 import type { ComponentStatuses, OverlayEvent, PickMode } from '../shared/overlay';
-import { createDefaultConfig, type Account, type AppConfig } from '../shared/types';
+import { createDefaultConfig, type Account, type AppConfig, type UserScript } from '../shared/types';
 import { interpolate, resolveAccount, variablesFor } from '../shared/variables';
 import { DialogGuard } from './browser/dialogs';
 import { OverlayController } from './browser/overlay';
 import { ScriptHost } from './browser/scripts';
 import { EmbeddedSession, launchChrome, type BrowserSession } from './browser/sessions';
+import { ComputeHost } from './compute/host';
 import { DatasetStore, toCsv } from './datasets';
 import { KeepAliveTimer } from './keep-alive';
 import { FlowRunner } from './runner/flow-runner';
@@ -19,6 +20,7 @@ import { RuntimeData } from './runtime-data';
 import { Workspace } from './workspace';
 import { dominantColor } from './runner/region-color';
 import { findRegion, regionShot } from './runner/targets';
+import { computeJob, describeResult } from './runner/steps';
 
 export interface ControllerEvents {
   log(entry: LogEntry): void;
@@ -67,6 +69,12 @@ export class AppController {
   private effective: { base: AppConfig; account: Account | null; cfg: AppConfig } | null = null;
   private datasetStore: DatasetStore | null = null;
   private datasetPush: ReturnType<typeof setTimeout> | null = null;
+  /** 计算脚本宿主（隐藏的沙箱进程，首次使用时创建） */
+  private readonly computeHost = new ComputeHost({
+    getData: () => this.runtimeData,
+    getDatasets: () => this.datasets,
+    log: (level, message) => this.log(level, message),
+  });
   private loadIssue: string | undefined;
 
   private get screenshotRoot(): string {
@@ -98,6 +106,7 @@ export class AppController {
       getConfig: () => this.effectiveConfig(),
       getAccountId: () => this.account?.id ?? null,
       switchAccount: (id) => this.replaceSession(id),
+      compute: (job, timeoutMs, signal) => this.computeHost.run({ ...job, account: this.account?.name ?? '' }, timeoutMs, signal),
       get screenshotDir() {
         return ctl.screenshotDir;
       },
@@ -531,9 +540,27 @@ export class AppController {
   async runScript(id: string): Promise<void> {
     const script = this.config.scripts.find((s) => s.id === id);
     if (!script) throw new Error('脚本不存在，请先保存');
+    if (script.timing === 'compute' || script.timing === 'library') return this.tryCompute(script);
     if (!this.scripts) throw new Error('请先打开浏览器');
     const result = await this.scripts.apply(script, 10_000);
     this.log('info', script.timing === 'beforeLoad' ? `已注入脚本「${script.name}」（当前页已执行，刷新或打开新页面也会生效）` : `脚本「${script.name}」执行完成${result === undefined ? '' : `，返回：${JSON.stringify(result)?.slice(0, 500)}`}`);
+  }
+
+  /** 试运行计算脚本（用当前运行数据，浏览器未打开时为空）；库脚本只加载并列出导出项 */
+  private async tryCompute(script: UserScript): Promise<void> {
+    const cfg = this.effectiveConfig();
+    const name = script.name.trim();
+    if (script.timing === 'library' && !name) throw new Error('库脚本需要名称，其他脚本用 lib(名称) 引用');
+    const code = script.timing === 'library' ? `const m = lib(${JSON.stringify(name)}); return m && typeof m === 'object' ? Object.keys(m) : typeof m;` : script.code;
+    const value = await this.computeHost.run({ ...computeJob({ config: cfg, data: this.runtimeData }, { name: script.name, code }), account: this.account?.name ?? '' }, 10_000);
+    if (script.timing === 'library') this.log('info', `库「${name}」可用，导出：${Array.isArray(value) ? value.join('、') || '（无）' : String(value)}`);
+    else this.log('info', `计算脚本「${script.name}」${describeResult(value)}`);
+  }
+
+  /** 应用退出：结束计算进程与浏览器 */
+  async shutdown(): Promise<void> {
+    this.computeHost.dispose();
+    await this.closeBrowser();
   }
 
   async sampleRegionColor(regionId: string): Promise<string> {

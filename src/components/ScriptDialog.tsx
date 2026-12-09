@@ -10,6 +10,13 @@ import { SCRIPT_TEMPLATES } from '../lib/scriptTemplates';
 import { useStore } from '../store';
 import { Badge, Button, Check, cx, Field, IconButton, Input, Segmented, Select } from './ui';
 
+const TIMING_BADGE: Record<UserScript['timing'], { tone: 'blue' | 'gray' | 'green' | 'amber'; text: string }> = {
+  beforeLoad: { tone: 'blue', text: '加载前' },
+  now: { tone: 'gray', text: '立即' },
+  library: { tone: 'green', text: '库' },
+  compute: { tone: 'amber', text: '计算' },
+};
+
 function CodeEditor({ value, onChange }: { value: string; onChange(v: string): void }) {
   return (
     <textarea
@@ -45,8 +52,9 @@ export function ScriptDialog() {
   }, [closeScripts]);
 
   const set = (mut: (s: UserScript) => void) => update((d) => mut(d.scripts[index]!));
+  const inPage = script?.timing === 'beforeLoad' || script?.timing === 'now';
   const usedBy = (id: string) =>
-    config.flows.flatMap((f) => f.steps.filter((s) => s.type === 'injectScript' && s.scriptId === id).map(() => f.name));
+    config.flows.flatMap((f) => f.steps.filter((s) => (s.type === 'injectScript' || s.type === 'compute') && s.scriptId === id).map(() => f.name));
 
   const add = (init: Partial<UserScript> = {}) =>
     update((d) => {
@@ -93,7 +101,7 @@ export function ScriptDialog() {
                 >
                   <div className="truncate text-[13px]">{s.name || '未命名脚本'}</div>
                   <div className="mt-0.5 flex gap-1">
-                    <Badge tone={s.timing === 'beforeLoad' ? 'blue' : 'gray'}>{s.timing === 'beforeLoad' ? '加载前' : '立即'}</Badge>
+                    <Badge tone={TIMING_BADGE[s.timing].tone}>{TIMING_BADGE[s.timing].text}</Badge>
                     {s.autoInject && s.timing === 'beforeLoad' && <Badge tone="green">自动</Badge>}
                     {usedBy(s.id).length > 0 && <Badge>{usedBy(s.id).length} 个步骤</Badge>}
                   </div>
@@ -129,22 +137,26 @@ export function ScriptDialog() {
                 <Field label="名称">
                   <Input className="w-56" value={script.name} onChange={(e) => set((s) => void (s.name = e.target.value))} />
                 </Field>
-                <Field label="注入时机">
+                <Field label="类型">
                   <Segmented
                     value={script.timing}
                     onChange={(timing) => set((s) => void (s.timing = timing))}
                     options={[
                       { value: 'beforeLoad', label: '页面加载前' },
                       { value: 'now', label: '立即执行一次' },
+                      { value: 'library', label: '库' },
+                      { value: 'compute', label: '计算' },
                     ]}
                   />
                 </Field>
+                {inPage && (
                 <Field label="作用范围">
                   <Select className="w-36" value={script.scope} onChange={(e) => set((s) => void (s.scope = e.target.value as UserScript['scope']))}>
                     <option value="top">仅顶层页面</option>
                     <option value="all">含所有 iframe</option>
                   </Select>
                 </Field>
+                )}
                 {script.timing === 'beforeLoad' && (
                   <div className="pb-2">
                     <Check checked={script.autoInject} onChange={(v) => set((s) => void (s.autoInject = v))} label="打开浏览器时自动注入" />
@@ -152,10 +164,25 @@ export function ScriptDialog() {
                 )}
               </div>
               <p className="text-[12px] text-slate-500">
-                {script.timing === 'beforeLoad'
-                  ? '页面加载前：之后每次打开或刷新页面，都会先于页面自身代码执行（可拦截 WebSocket、fetch）；注入时当前页面也会执行一次。'
-                  : '立即执行一次：在当前页面执行，可使用 await，return 的值写入执行日志；出错时步骤失败。'}
-                {' '}可用 <code className="text-slate-300">snoopy.log / warn / error</code> 写执行日志，<code className="text-slate-300">snoopy.set / get / del</code> 读写运行数据（随浏览器存在，可设 ttl 自动失效）。
+                {script.timing === 'beforeLoad' && '页面加载前：之后每次打开或刷新页面，都会先于页面自身代码执行（可拦截 WebSocket、fetch）；注入时当前页面也会执行一次。'}
+                {script.timing === 'now' && '立即执行一次：在当前页面执行，可使用 await，return 的值写入执行日志；出错时步骤失败。'}
+                {inPage && (
+                  <>
+                    {' '}可用 <code className="text-slate-300">snoopy.log / warn / error</code> 写执行日志，<code className="text-slate-300">snoopy.set / get / del</code> 读写运行数据（随浏览器存在，可设 ttl 自动失效），
+                    <code className="text-slate-300">snoopy.dataset(名称)</code> 读写持久数据集。
+                  </>
+                )}
+                {script.timing === 'library' && (
+                  <>
+                    库：供计算脚本用 <code className="text-slate-300">lib('{script.name || '名称'}')</code> 引用，名称即引用名，不能重复。用 <code className="text-slate-300">exports.x = …</code> 或 <code className="text-slate-300">return {'{ … }'}</code> 导出；同步执行，可再引用别的库。
+                  </>
+                )}
+                {script.timing === 'compute' && (
+                  <>
+                    计算：由流程中的“运行计算脚本”步骤执行，在隔离的后台进程中运行（不在被测页面里，不能访问页面和网络）。可用 <code className="text-slate-300">data / vars / account / observing / lib / log / warn / set / dataset</code>；返回{' '}
+                    <code className="text-slate-300">decide({'{ plan, reason }'})</code> 或 <code className="text-slate-300">skip(reason)</code> 交给“执行点击计划”。超时后强制结束。
+                  </>
+                )}
               </p>
               <CodeEditor value={script.code} onChange={(code) => set((s) => void (s.code = code))} />
               <div className="flex items-center gap-2">
@@ -178,9 +205,15 @@ export function ScriptDialog() {
                   <Trash2 size={14} />
                   删除脚本
                 </Button>
-                <Button className="ml-auto" tone="primary" disabled={!browser.open || !script.code.trim()} title={browser.open ? '' : '请先打开浏览器'} onClick={() => void tryRun()}>
+                <Button
+                  className="ml-auto"
+                  tone="primary"
+                  disabled={(inPage && !browser.open) || !script.code.trim()}
+                  title={inPage && !browser.open ? '请先打开浏览器' : script.timing === 'compute' ? '用当前运行数据试运行（浏览器未打开时为空）' : ''}
+                  onClick={() => void tryRun()}
+                >
                   <Play size={14} />
-                  在当前页执行
+                  {inPage ? '在当前页执行' : script.timing === 'library' ? '加载检查' : '试运行'}
                 </Button>
                 <Button onClick={closeScripts}>完成</Button>
               </div>

@@ -97,6 +97,25 @@ function StepEditor({ step, onChange }: { step: Step; onChange(s: Step): void })
         </>
       )}
       {step.type === 'injectScript' && <ScriptStepFields step={step} onChange={onChange} />}
+      {step.type === 'compute' && <ComputeStepFields step={step} onChange={onChange} />}
+      {step.type === 'clickPlan' && (
+        <>
+          <div className="grid grid-cols-2 gap-2">
+            <Field label="运行数据名">
+              <Input aria-label="点击计划数据名" className="font-mono" value={step.key} onChange={(e) => onChange({ ...step, key: e.target.value.replace(/[\s.{}]/g, '') })} />
+            </Field>
+            <Field label="字段（可空）">
+              <Input aria-label="点击计划字段" className="font-mono" value={step.path} placeholder="plan" onChange={(e) => onChange({ ...step, path: e.target.value.trim() })} />
+            </Field>
+          </div>
+          <p className="text-[11.5px] leading-snug text-slate-500">
+            计划格式：<code className="text-slate-400">[{'{'} click: '组件名', times: 2, delayMs: 0 {'}'}, …]</code>，组件名为 DOM 组件或 Canvas 区域的名称；数据为 <code className="text-slate-400">{'{'} act: false {'}'}</code>（skip 的结果）或计划为空时不点击。整份计划先校验再点击。
+          </p>
+          <Field label="两次点击间隔（毫秒）">
+            <NumberInput min={0} value={step.intervalMs} onValue={(v) => onChange({ ...step, intervalMs: Math.max(0, Math.round(v)) })} />
+          </Field>
+        </>
+      )}
       {step.type === 'waitData' && (
         <>
           <Field label="等待这条数据在本步骤开始后更新" hint="可再加比较：只有满足的更新才算，例如 status 等于 open">
@@ -169,6 +188,48 @@ function StepEditor({ step, onChange }: { step: Step; onChange(s: Step): void })
   );
 }
 
+function ComputeStepFields({ step, onChange }: { step: Extract<Step, { type: 'compute' }>; onChange(s: Step): void }) {
+  const { config, update, openScripts } = useStore();
+  const scripts = config.scripts.filter((s) => s.timing === 'compute');
+  const script = scripts.find((s) => s.id === step.scriptId);
+  return (
+    <>
+      <Field label="计算脚本" hint="在隔离的后台进程中运行，可读运行数据和数据集、用 lib() 引用库；在顶部“脚本”中编写">
+        <div className="flex gap-1.5">
+          <Select aria-label="计算脚本" value={script ? step.scriptId : ''} onChange={(e) => onChange({ ...step, scriptId: e.target.value })}>
+            <option value="">（请选择计算脚本）</option>
+            {scripts.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name || '未命名脚本'}
+              </option>
+            ))}
+          </Select>
+          {script ? (
+            <Button className="px-2" onClick={() => openScripts(script.id)}>
+              编辑
+            </Button>
+          ) : (
+            <Button
+              className="px-2"
+              onClick={() => {
+                const id = uid();
+                update((d) => void d.scripts.push(newScript(d, { id, name: `计算 ${d.scripts.length + 1}`, timing: 'compute' })));
+                onChange({ ...step, scriptId: id });
+                openScripts(id);
+              }}
+            >
+              新建
+            </Button>
+          )}
+        </div>
+      </Field>
+      <Field label="返回值存为运行数据（可空）" hint="交给“执行点击计划”或条件使用，如 decision">
+        <Input aria-label="计算结果数据名" className="font-mono" value={step.saveAs} onChange={(e) => onChange({ ...step, saveAs: e.target.value.replace(/[\s.{}]/g, '') })} />
+      </Field>
+    </>
+  );
+}
+
 function ScriptStepFields({ step, onChange }: { step: Extract<Step, { type: 'injectScript' }>; onChange(s: Step): void }) {
   const { config, update, openScripts } = useStore();
   const script = config.scripts.find((s) => s.id === step.scriptId);
@@ -186,11 +247,13 @@ function ScriptStepFields({ step, onChange }: { step: Extract<Step, { type: 'inj
       <div className="flex gap-1.5">
         <Select value={step.scriptId} onChange={(e) => onChange({ ...step, scriptId: e.target.value })}>
           <option value="">（请选择脚本）</option>
-          {config.scripts.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.name || '未命名脚本'}（{s.timing === 'beforeLoad' ? '加载前' : '立即'}）
-            </option>
-          ))}
+          {config.scripts
+            .filter((s) => s.timing === 'beforeLoad' || s.timing === 'now')
+            .map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name || '未命名脚本'}（{s.timing === 'beforeLoad' ? '加载前' : '立即'}）
+              </option>
+            ))}
         </Select>
         {script ? (
           <Button className="px-2" onClick={() => openScripts(script.id)}>

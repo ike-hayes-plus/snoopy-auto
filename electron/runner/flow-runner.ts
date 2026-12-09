@@ -26,10 +26,10 @@ import type { DialogGuard } from '../browser/dialogs';
 import type { ScriptHost } from '../browser/scripts';
 import type { BrowserSession } from '../browser/sessions';
 import type { RuntimeData } from '../runtime-data';
-import { sleep, StopError, type RunContext } from './context';
+import { sleep, StopError, type RunContext, type StepComputeJob } from './context';
 import { PopupGuard } from './popup-guard';
 import { describeCondition, describeStep } from '../../shared/describe';
-import { executeStep } from './steps';
+import { executeStep, readPlan } from './steps';
 import { checkCondition, ConfigError, resolveText } from './targets';
 
 export interface FlowRunnerDeps {
@@ -47,6 +47,8 @@ export interface FlowRunnerDeps {
   screenshotDir: string;
   onLog(entry: LogEntry): void;
   onState(state: RunnerState): void;
+  /** 在隔离环境中执行计算脚本 */
+  compute?(job: StepComputeJob, timeoutMs: number, signal: AbortSignal): Promise<unknown>;
   /** 系统通知（运行中止、失效恢复、空闲告警） */
   notify?(title: string, body: string): void;
 }
@@ -169,6 +171,7 @@ export class FlowRunner {
       log: (level, message) => this.log(level, message),
       waitIfPaused: () => this.waitIfPaused(),
       progress: () => void this.progressTick++,
+      compute: deps.compute?.bind(deps),
     };
     this.running = this.run(ctx, flow).finally(() => {
       this.running = null;
@@ -393,7 +396,7 @@ export class FlowRunner {
     const dialogs = this.deps.getDialogs?.();
     dialogs?.takeFailure(); // 清掉步骤开始前的旧记录
     // 不限时的轮询步骤、滚动步骤：按“多久没有进展”判断卡死；其余按“超时 + 宽限”
-    const byProgress = step.type === 'scroll' || (step.timeoutMs === 0 && POLLING_STEPS.has(step.type));
+    const byProgress = step.type === 'scroll' || step.type === 'clickPlan' || (step.timeoutMs === 0 && POLLING_STEPS.has(step.type));
     const extra = step.type === 'sleep' ? Math.max(step.durationMs, step.maxDurationMs) : 0;
     const limit = byProgress || step.timeoutMs === 0 ? Infinity : step.timeoutMs + extra + HANG_GRACE_MS;
     const checkEvery = monitor?.unattended.checkIntervalMs ?? Infinity;
@@ -469,7 +472,15 @@ export class FlowRunner {
       const r = await checkCondition(ctx, step.runIf);
       if (!r.ok) return { skip: `执行条件不成立（${r.reason}）`, key: null };
     }
-    if (step.observed && this.deps.getConfig().observeMode) return { skip: '观察模式，满足执行要求但未执行', key };
+    if (step.observed && this.deps.getConfig().observeMode) {
+      // 点击计划：说明本来要点什么（计划有误时照常报错）
+      let what = '';
+      if (step.type === 'clickPlan') {
+        const plan = readPlan(ctx, step);
+        what = typeof plan === 'string' ? `（${plan}）` : `（本应点击：${plan.map((p) => `${p.name}${p.times > 1 ? ` ×${p.times}` : ''}`).join(' → ')}）`;
+      }
+      return { skip: `观察模式，满足执行要求但未执行${what}`, key };
+    }
     return { skip: null, key };
   }
 

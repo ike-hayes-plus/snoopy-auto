@@ -1,6 +1,7 @@
 import type { Page } from 'playwright-core';
 import type { LogLevel } from '../../shared/ipc';
 import type { AppConfig } from '../../shared/types';
+import type { ComputeJob } from '../compute/runtime';
 import type { ScriptHost } from '../browser/scripts';
 import type { RuntimeData } from '../runtime-data';
 
@@ -24,7 +25,11 @@ export interface RunContext {
   waitIfPaused(): Promise<number>;
   /** 长时间步骤（不限时等待、滚动）每推进一次调用，看门狗据此判断页面是否卡死 */
   progress?(): void;
+  /** 在隔离环境中执行计算脚本（账号由宿主补上）；未接入时为 undefined */
+  compute?(job: StepComputeJob, timeoutMs: number, signal: AbortSignal): Promise<unknown>;
 }
+
+export type StepComputeJob = Omit<ComputeJob, 'id' | 'account'>;
 
 export class StopError extends Error {
   constructor() {

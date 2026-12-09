@@ -4,9 +4,9 @@
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { getPath, preview } from '../../shared/data-match';
-import type { Step } from '../../shared/types';
+import type { Step, Target } from '../../shared/types';
 import type { DataEntry } from '../runtime-data';
-import { fail, ok, poll, sleep, type Probe, type RunContext } from './context';
+import { fail, ok, poll, sleep, type Probe, type RunContext, type StepComputeJob } from './context';
 import { PopupGuard, popupEnabled } from './popup-guard';
 import { checkCondition, checkDataValue, clickAt, domLocator, findDom, locateTarget, resolveText } from './targets';
 
@@ -14,7 +14,7 @@ const ACTION_POLL_MS = 200;
 /** 等待数据更新：匹配由写入事件触发，这里只决定发现匹配后的响应延迟 */
 const DATA_POLL_MS = 50;
 
-function requireData(ctx: RunContext) {
+function requireData(ctx: Pick<RunContext, 'data'>) {
   if (!ctx.data) throw new Error('运行数据不可用（请先打开浏览器）');
   return ctx.data;
 }
@@ -28,6 +28,71 @@ function must<T>(p: Probe<T>): T {
 export function sleepDuration(step: { durationMs: number; maxDurationMs: number }, random = Math.random): number {
   if (step.maxDurationMs <= step.durationMs) return step.durationMs;
   return step.durationMs + Math.floor(random() * (step.maxDurationMs - step.durationMs + 1));
+}
+
+/** 计算任务：脚本代码、全部库脚本、运行数据快照、当前变量 */
+export function computeJob(ctx: Pick<RunContext, 'config' | 'data'>, script: { name: string; code: string }): StepComputeJob {
+  return {
+    script: script.name,
+    code: script.code,
+    libs: Object.fromEntries(ctx.config.scripts.filter((s) => s.timing === 'library' && s.name.trim()).map((s) => [s.name.trim(), s.code])),
+    data: ctx.data?.values() ?? {},
+    vars: Object.fromEntries(ctx.config.variables.filter((v) => v.name.trim()).map((v) => [v.name.trim(), v.value])),
+    observing: ctx.config.observeMode,
+  };
+}
+
+/** 计算结果的日志描述：决策显示执行与否和理由，其他显示预览 */
+export function describeResult(value: unknown): string {
+  if (value && typeof value === 'object' && 'act' in value) {
+    const d = value as { act: unknown; reason?: unknown };
+    return `决定${d.act ? '执行' : '不执行'}${d.reason ? `：${String(d.reason)}` : ''}`;
+  }
+  return value === undefined ? '执行完成' : `返回：${preview(value, 300)}`;
+}
+
+export const MAX_PLAN_CLICKS = 200;
+
+interface PlanItem {
+  name: string;
+  target: Target;
+  times: number;
+  delayMs: number;
+}
+
+/**
+ * 读取并校验点击计划：返回点击项，或不点击时的说明（决定不执行、计划为空）。
+ * 组件名同时匹配 DOM 组件与 Canvas 区域、找不到、次数不合法时抛错。
+ */
+export function readPlan(ctx: Pick<RunContext, 'config' | 'data'>, step: { key: string; path: string }): PlanItem[] | string {
+  const key = step.key.trim();
+  if (!key) throw new Error('未填写数据名');
+  const entry = requireData(ctx).get(key);
+  if (!entry) throw new Error(`运行数据「${key}」不存在或已失效`);
+  const value = entry.value as { act?: unknown; reason?: unknown } | null;
+  if (value && typeof value === 'object' && value.act === false) return `决定不执行，不点击${value.reason ? `：${String(value.reason)}` : ''}`;
+  const raw = step.path.trim() ? getPath(entry.value, step.path.trim()) : entry.value;
+  if (raw === undefined || raw === null || (Array.isArray(raw) && raw.length === 0)) return '点击计划为空，不点击';
+  if (!Array.isArray(raw)) throw new Error(`「${key}${step.path ? `.${step.path}` : ''}」应为数组，如 [{ click: '组件名', times: 2 }]`);
+  let total = 0;
+  const items = raw.map((it, i): PlanItem => {
+    const where = `第 ${i + 1} 项`;
+    const o = (typeof it === 'string' ? { click: it } : it) as { click?: unknown; times?: unknown; delayMs?: unknown } | null;
+    if (!o || typeof o !== 'object' || typeof o.click !== 'string' || !o.click.trim()) throw new Error(`点击计划${where}缺少 click（组件名）`);
+    const name = o.click.trim();
+    const times = o.times === undefined ? 1 : Number(o.times);
+    if (!Number.isInteger(times) || times < 1 || times > 50) throw new Error(`点击计划${where}「${name}」的 times 应为 1–50 的整数`);
+    const delayMs = o.delayMs === undefined ? 0 : Number(o.delayMs);
+    if (!Number.isFinite(delayMs) || delayMs < 0 || delayMs > 60_000) throw new Error(`点击计划${where}「${name}」的 delayMs 应在 0–60000 之间`);
+    const doms = ctx.config.domComponents.filter((c) => c.name.trim() === name);
+    const regions = ctx.config.canvasRegions.filter((r) => r.name.trim() === name);
+    if (doms.length + regions.length === 0) throw new Error(`点击计划${where}：找不到名为「${name}」的 DOM 组件或 Canvas 区域`);
+    if (doms.length + regions.length > 1) throw new Error(`点击计划${where}：有多个组件名为「${name}」，请改成不重复的名称`);
+    total += times;
+    return { name, times, delayMs, target: doms[0] ? { kind: 'dom', componentId: doms[0].id } : { kind: 'canvas', regionId: regions[0]!.id } };
+  });
+  if (total > MAX_PLAN_CLICKS) throw new Error(`点击计划共 ${total} 次点击，超过上限 ${MAX_PLAN_CLICKS}`);
+  return items;
 }
 
 export async function executeStep(ctx: RunContext, step: Step, guard: PopupGuard): Promise<void> {
@@ -118,6 +183,7 @@ export async function executeStep(ctx: RunContext, step: Step, guard: PopupGuard
       if (!step.scriptId) throw new Error('未选择脚本');
       const script = ctx.config.scripts.find((s) => s.id === step.scriptId);
       if (!script) throw new Error(`脚本不存在（${step.scriptId}）`);
+      if (script.timing !== 'beforeLoad' && script.timing !== 'now') throw new Error(`脚本「${script.name}」是${script.timing === 'library' ? '库' : '计算脚本'}，不能注入页面`);
       if (!ctx.scripts) throw new Error('当前浏览器不支持脚本注入');
       await sweep();
       const result = await ctx.scripts.apply(script, step.timeoutMs);
@@ -129,6 +195,49 @@ export async function executeStep(ctx: RunContext, step: Step, guard: PopupGuard
       if (step.saveAs.trim()) {
         requireData(ctx).set(step.saveAs.trim(), result === undefined ? null : result);
         ctx.log('info', `已存入运行数据「${step.saveAs.trim()}」`);
+      }
+      return;
+    }
+
+    case 'compute': {
+      if (!step.scriptId) throw new Error('未选择计算脚本');
+      const script = ctx.config.scripts.find((s) => s.id === step.scriptId);
+      if (!script) throw new Error(`脚本不存在（${step.scriptId}）`);
+      if (script.timing !== 'compute') throw new Error(`脚本「${script.name}」不是计算脚本`);
+      if (!ctx.compute) throw new Error('计算脚本不可用');
+      const value = await ctx.compute(computeJob(ctx, script), step.timeoutMs, ctx.signal);
+      ctx.log('info', `计算脚本「${script.name}」${describeResult(value)}`);
+      if (step.saveAs.trim()) requireData(ctx).set(step.saveAs.trim(), value === undefined ? null : value);
+      return;
+    }
+
+    case 'clickPlan': {
+      const plan = readPlan(ctx, step);
+      if (typeof plan === 'string') {
+        ctx.log('info', plan);
+        return;
+      }
+      ctx.log('info', `点击计划：${plan.map((p) => `${p.name}${p.times > 1 ? ` ×${p.times}` : ''}`).join(' → ')}`);
+      // 看门狗按进展看守本步骤：等待切成小段并报告进展
+      const pause = async (ms: number) => {
+        for (let left = ms; left > 0; left -= 1000) {
+          await sleep(ctx, Math.min(left, 1000));
+          ctx.progress?.();
+        }
+      };
+      let first = true;
+      for (const item of plan) {
+        if (item.delayMs) await pause(item.delayMs);
+        for (let n = 0; n < item.times; n++) {
+          if (!first) await pause(step.intervalMs);
+          first = false;
+          const point = await poll(ctx, step.timeoutMs, ACTION_POLL_MS, async () => {
+            await sweep();
+            return locateTarget(ctx, item.target);
+          });
+          await clickAt(ctx, point);
+          ctx.progress?.();
+        }
       }
       return;
     }

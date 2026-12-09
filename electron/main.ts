@@ -71,7 +71,7 @@ async function createWindow(): Promise<void> {
   });
   registerIpc(win, ctl, isAppUrl);
   await ctl.loadConfig();
-  win.on('closed', () => void ctl.closeBrowser());
+  win.on('closed', () => void ctl.shutdown());
 
   // 关闭前让界面写完防抖中的修改；界面无响应时 2 秒后照常关闭
   let closeAllowed = false;

@@ -52,7 +52,7 @@ it('内置浏览器（H5 模拟 + 缩放显示）跑通 iframe canvas 流程', a
   const state = await waitIdle();
   const logs: LogEntry[] = await ui.evaluate(() => (window as any).logs);
   const pageInfo = await app.evaluate(async ({ BrowserWindow }) => {
-    const v = BrowserWindow.getAllWindows()[0]!.contentView.children[0] as Electron.WebContentsView;
+    const v = BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().startsWith('about:'))!.contentView.children[0] as Electron.WebContentsView;
     return v.webContents.executeJavaScript('JSON.stringify({ events: window.events, w: innerWidth, h: innerHeight, dpr: devicePixelRatio, btn: document.getElementById("submit").getBoundingClientRect() })');
   });
   const text = logs.map((l) => `${l.level} ${l.message}`).join('\n') + '\n' + pageInfo;
@@ -67,7 +67,7 @@ it('内置浏览器（H5 模拟 + 缩放显示）跑通 iframe canvas 流程', a
 
   // 视图尺寸 = 390×844 × (600/844)，居中放入中央区域
   const bounds = await app.evaluate(({ BrowserWindow }) => {
-    const v = BrowserWindow.getAllWindows()[0]!.contentView.children[0]!;
+    const v = BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().startsWith('about:'))!.contentView.children[0]!;
     return v.getBounds();
   });
   expect(bounds.height).toBe(600);
@@ -89,7 +89,7 @@ it('内置浏览器 Web 模式（鼠标点击 + 缩放显示）', async () => {
   const logs: LogEntry[] = await ui.evaluate(() => (window as any).logs);
   expect(state.error, logs.map((l) => l.message).join('\n')).toBeUndefined();
   expect(state.stepStatuses).toMatchObject({ s7: 'done', s8: 'done' });
-  const bounds = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.contentView.children[0]!.getBounds());
+  const bounds = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().startsWith('about:'))!.contentView.children[0]!.getBounds());
   expect(bounds.width).toBe(640);
   await saveWindowShot('snoopy-electron-web.png');
 }, 60_000);
@@ -132,7 +132,7 @@ it('内置浏览器：区域颜色条件、对话框自动确定、页面崩溃�
   expect(color).toMatch(/^#(f[0-9a-f])(9[0-9a-f]|8[0-9a-f]|a[0-9a-f])(0[0-9a-f]|1[0-9a-f])$/);
 
   // 空闲时页面崩溃：自动恢复（重新加载视图并重新连接），之后流程照常运行
-  await app.evaluate(({ BrowserWindow }) => (BrowserWindow.getAllWindows()[0]!.contentView.children[0] as Electron.WebContentsView).webContents.forcefullyCrashRenderer());
+  await app.evaluate(({ BrowserWindow }) => (BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().startsWith('about:'))!.contentView.children[0] as Electron.WebContentsView).webContents.forcefullyCrashRenderer());
   for (const end = Date.now() + 15_000; !text().includes('页面已恢复') && Date.now() < end; ) {
     await new Promise((r) => setTimeout(r, 200));
     logs = await ui.evaluate(() => (window as any).logs);
@@ -159,7 +159,7 @@ async function waitIdle(): Promise<RunnerState> {
 /** 截取内嵌视图实际显示的画面 */
 async function saveWindowShot(name: string): Promise<void> {
   const b64 = await app.evaluate(async ({ BrowserWindow }) =>
-    (await (BrowserWindow.getAllWindows()[0]!.contentView.children[0] as Electron.WebContentsView).webContents.capturePage())
+    (await (BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().startsWith('about:'))!.contentView.children[0] as Electron.WebContentsView).webContents.capturePage())
       .toPNG()
       .toString('base64'),
   );

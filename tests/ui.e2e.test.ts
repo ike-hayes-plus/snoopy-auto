@@ -57,7 +57,7 @@ const savedConfig = async (): Promise<AppConfig> => {
 /** 主界面与内嵌视图合成的整窗截图（原生视图不在主界面截图里） */
 async function captureWindow(name: string) {
   const shots = await app.evaluate(async ({ BrowserWindow }) => {
-    const win = BrowserWindow.getAllWindows()[0]!;
+    const win = BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().startsWith('about:'))!;
     const v = win.contentView.children[0] as Electron.WebContentsView | undefined;
     const [width, height] = win.getContentSize();
     return {
@@ -82,7 +82,7 @@ async function captureWindow(name: string) {
 
 async function captureView(name: string) {
   const b64 = await app.evaluate(async ({ BrowserWindow }) => {
-    const v = BrowserWindow.getAllWindows()[0]!.contentView.children[0] as Electron.WebContentsView | undefined;
+    const v = BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().startsWith('about:'))!.contentView.children[0] as Electron.WebContentsView | undefined;
     return v ? (await v.webContents.capturePage()).toPNG().toString('base64') : '';
   });
   if (b64) await writeFile(shot(name), Buffer.from(b64, 'base64'));
@@ -157,7 +157,7 @@ it('H5 内嵌视图中用真实鼠标取色（采集期间鼠标不被模拟成�
 
 it('脚本弹窗：打开时隐藏内嵌页面，从模板新建并在当前页执行', async () => {
   const viewVisible = () =>
-    app.evaluate(({ BrowserWindow }) => (BrowserWindow.getAllWindows()[0]!.contentView.children[0] as Electron.WebContentsView).getVisible());
+    app.evaluate(({ BrowserWindow }) => (BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().startsWith('about:'))!.contentView.children[0] as Electron.WebContentsView).getVisible());
   await ui.getByRole('button', { name: /^脚本/ }).click();
   await ui.getByRole('heading', { name: '脚本' }).waitFor();
   expect(await viewVisible()).toBe(false);
@@ -241,6 +241,31 @@ it('数据集页签与表格；观察模式开关与步骤执行控制选项保�
   await ui.locator('aside').last().getByRole('button', { name: '编辑' }).first().click();
   await expect.poll(async () => (await savedConfig()).observeMode).toBe(false);
 }, 30_000);
+
+it('库与计算脚本：在隔离进程中试运行；死循环超时后结束进程，下次自动重建', async () => {
+  await ui.getByRole('button', { name: /^脚本/ }).click();
+  const dlg = ui.locator('div.fixed.inset-0');
+  await dlg.getByRole('button', { name: '新建脚本' }).click();
+  await dlg.getByRole('button', { name: '库', exact: true }).click();
+  await dlg.getByLabel('名称', { exact: true }).fill('工具');
+  await dlg.getByLabel('脚本代码').fill('exports.double = (x) => x * 2; exports.tag = "t";');
+  await dlg.getByRole('button', { name: '加载检查' }).click();
+  await ui.getByText('库「工具」可用，导出：double、tag').waitFor({ timeout: 10_000 });
+
+  await dlg.getByRole('button', { name: '新建脚本' }).click();
+  await dlg.getByRole('button', { name: '计算', exact: true }).click();
+  await dlg.getByLabel('脚本代码').fill("let net = ''; try { await fetch('https://example.com'); net = '能联网'; } catch { net = '不能联网'; }\nreturn decide({ reason: lib('工具').double(21) + ' ' + net + ' ' + typeof require + ' ' + typeof process });");
+  await dlg.getByRole('button', { name: '试运行' }).click();
+  await ui.getByText(/计算脚本「脚本 \d+」决定执行：42 不能联网 undefined undefined/).waitFor({ timeout: 10_000 });
+
+  await dlg.getByLabel('脚本代码').fill('while (true) {}');
+  await dlg.getByRole('button', { name: '试运行' }).click();
+  await ui.getByText(/计算超时（10000ms），已结束计算进程/).waitFor({ timeout: 20_000 });
+  await dlg.getByLabel('脚本代码').fill('return 1 + 1;');
+  await dlg.getByRole('button', { name: '试运行' }).click();
+  await ui.getByText(/计算脚本「脚本 \d+」返回：2/).waitFor({ timeout: 10_000 });
+  await dlg.getByRole('button', { name: '完成' }).click();
+}, 60_000);
 
 it('方案：新建空白方案并切换，切回后配置还在；重命名、导出（不含密码）与导入', async () => {
   await ui.getByRole('button', { name: '管理' }).click();
@@ -372,7 +397,7 @@ it('执行日志按天写入数据目录 logs/', async () => {
 it('主窗口不会被拖入的文件或链接替换，界面调用仍可用', async () => {
   // 从主进程检查：被取消的跳转会让 Playwright 的定位器一直以为页面在跳转（测试工具的限制，界面本身正常）
   const state = await app.evaluate(async ({ BrowserWindow }) => {
-    const wc = BrowserWindow.getAllWindows()[0]!.webContents;
+    const wc = BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().startsWith('about:'))!.webContents;
     const before = wc.getURL();
     for (const u of ['https://example.com/', 'file:///etc/hosts']) {
       await wc.executeJavaScript(`location.href = ${JSON.stringify(u)}`);
@@ -391,7 +416,7 @@ it('主窗口不会被拖入的文件或链接替换，界面调用仍可用', a
 it('改完立即关闭窗口，防抖中的修改也会保存', async () => {
   await ui.locator('input[value="test_user_01"]').fill('changed_user');
   const exited = new Promise((r) => app.process().once('exit', r));
-  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.close());
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().startsWith('about:'))!.close());
   await exited;
   const cfg = await savedConfig();
   expect(cfg.variables.find((v) => v.name === '测试账号')?.value).toBe('changed_user');

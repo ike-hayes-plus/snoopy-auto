@@ -12,7 +12,7 @@ export default defineConfig({
     build: { lib: { entry: r('electron/main.ts') } },
   },
   preload: {
-    build: { lib: { entry: r('electron/preload.ts'), formats: ['cjs'] } },
+    build: { lib: { entry: { preload: r('electron/preload.ts'), compute: r('electron/compute-preload.ts') }, formats: ['cjs'] } },
   },
   renderer: {
     root: r('src'),

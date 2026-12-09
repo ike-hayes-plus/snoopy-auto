@@ -19,6 +19,8 @@ export const STEP_TYPE_LABEL: Record<StepType, string> = {
   waitData: '等待数据更新',
   clearData: '清空数据',
   scroll: '滚动',
+  compute: '运行计算脚本',
+  clickPlan: '执行点击计划',
 };
 
 /** 运行数据比较的描述：round.status 等于 open */
@@ -102,6 +104,13 @@ export function describeStep(cfg: Lookup, step: Step): string {
     }
     case 'clearData':
       return step.key ? `清空数据 ${step.key}` : '清空全部运行数据';
+    case 'compute': {
+      if (!step.scriptId) return '运行计算脚本（未选择）';
+      const name = cfg.scripts?.find((s) => s.id === step.scriptId)?.name || '已删除';
+      return `运行计算脚本「${name}」${step.saveAs ? ` → ${step.saveAs}` : ''}`;
+    }
+    case 'clickPlan':
+      return `执行点击计划 ${step.key || '（未填写）'}${step.path ? `.${step.path}` : ''}`;
     case 'injectScript': {
       if (!step.scriptId) return '注入脚本（未选择）';
       return `注入脚本「${cfg.scripts?.find((s) => s.id === step.scriptId)?.name || '已删除'}」`;

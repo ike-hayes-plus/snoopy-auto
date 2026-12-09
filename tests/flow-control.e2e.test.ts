@@ -13,6 +13,7 @@ import { DatasetStore } from '../electron/datasets';
 import { FlowRunner } from '../electron/runner/flow-runner';
 import { RuntimeData } from '../electron/runtime-data';
 import { startFixtures, type FixtureServers } from './fixtures/server';
+import { vmCompute } from './helpers/compute-vm';
 
 let fx: FixtureServers;
 beforeAll(async () => {
@@ -31,9 +32,11 @@ async function harness(input: unknown) {
   const data = new RuntimeData();
   const datasets = new DatasetStore(await mkdtemp(join(tmpdir(), 'snoopy-ds-')));
   const host = await ScriptHost.attach(session.page, (level, message) => logs.push({ time: Date.now(), level, message }), data, () => datasets);
+  const compute = vmCompute({ getData: () => data, getDatasets: () => datasets, log: (level, message) => logs.push({ time: Date.now(), level, message }) }, '甲');
   const runner = new FlowRunner({
     getSession: () => session,
     getScriptHost: () => host,
+    compute: (job) => compute(job),
     getData: () => data,
     getConfig: () => config,
     screenshotDir: await mkdtemp(join(tmpdir(), 'snoopy-shot-')),
@@ -149,6 +152,58 @@ return { one: await bets.get('r7'), list: (await bets.list({ limit: 1 })).map((r
     });
     expect(h.datasets.list()).toMatchObject([{ name: 'bets', rows: 2 }]);
     expect(h.text()).toContain('[脚本「记录」] 数据集「bets」中已有 id 为「r7」的记录');
+  } finally {
+    await h.close();
+  }
+}, 30_000);
+
+it('计算脚本（引用库、写数据集）返回点击计划，点击计划按组件名点击；观察模式只说明本应点击什么；skip 时不点击', async () => {
+  const h = await harness({
+    domComponents: [{ id: 'box', name: '账号框', selector: '#user' }],
+    scripts: [
+      { id: 'lib', name: '工具', timing: 'library', code: 'exports.times = (n) => Math.min(3, n);' },
+      {
+        id: 'calc',
+        name: '决策',
+        timing: 'compute',
+        code: `if (!data.round) return skip('没有开局');
+await dataset('记录').add({ round: data.round.id, account, observing });
+return decide({ plan: [{ click: '账号框', times: lib('工具').times(data.round.n) }], reason: '第 ' + data.round.id + ' 局' });`,
+      },
+    ],
+    flows: [
+      {
+        id: 'f',
+        steps: [
+          { id: 'c', type: 'compute', scriptId: 'calc', saveAs: 'decision' },
+          { id: 'p', type: 'clickPlan', name: '下单', observed: true, intervalMs: 50 },
+        ],
+      },
+    ],
+  });
+  try {
+    const clicks = () => h.session.page.evaluate("window.events.filter((e) => e.startsWith('click@')).length");
+    h.data.set('round', { id: 9, n: 5 });
+    await h.runner.start('f');
+    expect(await clicks()).toBe(3);
+    expect(h.text()).toContain('计算脚本「决策」决定执行：第 9 局');
+    expect(h.text()).toContain('点击计划：账号框 ×3');
+
+    h.setConfig((c) => void (c.observeMode = true));
+    await h.runner.start('f');
+    expect(await clicks()).toBe(3);
+    expect(h.text()).toContain('步骤 2「下单」 跳过：观察模式，满足执行要求但未执行（本应点击：账号框 ×3）');
+    expect(h.datasets.rows('记录').map((r) => r.row.observing)).toEqual([false, true]);
+
+    h.setConfig((c) => void (c.observeMode = false));
+    h.data.delete('round');
+    await h.runner.start('f');
+    expect(await clicks()).toBe(3);
+    expect(h.text()).toContain('决定不执行，不点击：没有开局');
+
+    // 引用计算脚本以外的脚本、计划里的组件名写错：步骤失败
+    h.setConfig((c) => void (c.flows[0]!.steps[0] = { ...c.flows[0]!.steps[0]!, scriptId: 'lib' } as never));
+    await expect(h.runner.start('f')).rejects.toThrow(/不是计算脚本/);
   } finally {
     await h.close();
   }
