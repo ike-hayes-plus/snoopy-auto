@@ -1,0 +1,233 @@
+/**
+ * 全局共享类型。
+ *
+ * 用 zod 定义：同一份定义既是 TS 类型，也是磁盘配置 / IPC 数据的运行时校验，
+ * 并负责补齐缺省字段（旧配置文件缺字段时 parse 即补全）。
+ * 嵌套对象的缺省用 `.prefault({})`，这样内部字段的 default 仍会生效。
+ */
+import { z } from 'zod';
+
+export const CONFIG_VERSION = 1;
+
+const id = z.string().min(1);
+/** 比例值，0~1 */
+const ratio = z.number().min(0).max(1);
+const ms = (def: number) => z.number().int().min(0).default(def);
+
+// ───────────────────────── 通用 ─────────────────────────
+
+export const MatchModeSchema = z.enum(['exact', 'prefix', 'contains', 'wildcard', 'regex']);
+export type MatchMode = z.infer<typeof MatchModeSchema>;
+
+/**
+ * 页面绑定。pattern 可含 {{变量}}；为空表示不限页面。
+ * 以 `/` 开头只匹配路径，以 `http(s)://` 开头匹配完整网址（详见 url-matcher）。
+ */
+export const UrlBindingSchema = z.object({
+  pattern: z.string().default(''),
+  matchMode: MatchModeSchema.default('exact'),
+  ignoreQuery: z.boolean().default(true),
+});
+export type UrlBinding = z.infer<typeof UrlBindingSchema>;
+
+/** 比例矩形：相对宿主 canvas CSS 显示框，x/y/w/h 都在 0~1 */
+export const RatioRectSchema = z
+  .object({ x: ratio, y: ratio, w: ratio.gt(0), h: ratio.gt(0) })
+  .refine((r) => r.x + r.w <= 1 + 1e-6 && r.y + r.h <= 1 + 1e-6, {
+    message: '区域超出画布范围',
+  });
+export type RatioRect = z.infer<typeof RatioRectSchema>;
+
+export const RatioPointSchema = z.object({ x: ratio, y: ratio });
+export type RatioPoint = z.infer<typeof RatioPointSchema>;
+
+export const SizeSchema = z.object({ width: z.number().positive(), height: z.number().positive() });
+export type Size = z.infer<typeof SizeSchema>;
+
+// ───────────────────────── 变量 ─────────────────────────
+
+export const VariableSchema = z.object({
+  id,
+  /** 引用名：{{name}}，不能含花括号 */
+  name: z.string().trim().min(1).regex(/^[^{}]+$/, '变量名不能包含 { 或 }'),
+  value: z.string().default(''),
+  /** url 类变量会出现在“从配置网址选择”下拉中；secret 仅界面掩码，仍明文存储 */
+  kind: z.enum(['text', 'url', 'secret']).default('text'),
+});
+export type Variable = z.infer<typeof VariableSchema>;
+
+// ───────────────────────── 组件 ─────────────────────────
+
+export const DomComponentSchema = z.object({
+  id,
+  name: z.string().default(''),
+  selector: z.string().default(''),
+  binding: UrlBindingSchema.prefault({}),
+});
+export type DomComponent = z.infer<typeof DomComponentSchema>;
+
+export const CanvasRegionSchema = z.object({
+  id,
+  name: z.string().default(''),
+  color: z.string().default('#22c55e'),
+  showMarker: z.boolean().default(true),
+  /** 宿主 canvas 选择器，可手填或页面点选回填 */
+  canvasSelector: z.string().default('canvas'),
+  binding: UrlBindingSchema.prefault({}),
+  rect: RatioRectSchema,
+  /** 区域内的点击点（相对区域），默认中心 */
+  clickPoint: RatioPointSchema.default({ x: 0.5, y: 0.5 }),
+  /** 采集时 canvas 的 CSS 显示尺寸，用于宽高比偏移告警 */
+  captureSize: SizeSchema.optional(),
+});
+export type CanvasRegion = z.infer<typeof CanvasRegionSchema>;
+
+/** 可被点击的目标：DOM 组件或 Canvas 区域 */
+export const TargetSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('dom'), componentId: id }),
+  z.object({ kind: z.literal('canvas'), regionId: id }),
+]);
+export type Target = z.infer<typeof TargetSchema>;
+
+// ───────────────────────── 条件 ─────────────────────────
+
+const negate = z.boolean().default(false);
+
+/** 用于条件等待、断言、循环停止条件、弹窗识别 */
+export const ConditionSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('domVisible'), componentId: id, negate }),
+  z.object({
+    kind: z.literal('domText'),
+    componentId: id,
+    /** 可含 {{变量}} */
+    pattern: z.string(),
+    matchMode: z.enum(['equals', 'contains', 'regex']).default('equals'),
+    negate,
+  }),
+  z.object({ kind: z.literal('urlMatch'), binding: UrlBindingSchema, negate }),
+  /** 区域所属 canvas 已挂载且尺寸非 0 */
+  z.object({ kind: z.literal('canvasReady'), regionId: id, negate }),
+  /** 页面内表达式为真，例如 window.game?.state === 'ready' */
+  z.object({ kind: z.literal('script'), expression: z.string().min(1), negate }),
+]);
+export type Condition = z.infer<typeof ConditionSchema>;
+
+// ───────────────────────── 步骤 ─────────────────────────
+
+export const FailurePolicySchema = z.object({
+  /** retry：重试 retries 次，仍失败则中止 */
+  policy: z.enum(['abort', 'skip', 'retry']).default('abort'),
+  retries: z.number().int().min(1).default(2),
+  retryIntervalMs: ms(1000),
+});
+export type FailurePolicy = z.infer<typeof FailurePolicySchema>;
+
+export const PopupOverrideSchema = z.enum(['inherit', 'on', 'off']);
+export type PopupOverride = z.infer<typeof PopupOverrideSchema>;
+
+const stepBase = {
+  id,
+  name: z.string().default(''),
+  enabled: z.boolean().default(true),
+  /** 步骤级覆盖全局“遮挡自动关弹窗”开关 */
+  autoClosePopup: PopupOverrideSchema.default('inherit'),
+  timeoutMs: ms(10_000),
+  onFailure: FailurePolicySchema.prefault({}),
+};
+
+export const StepSchema = z.discriminatedUnion('type', [
+  z.object({ ...stepBase, type: z.literal('navigate'), url: z.string() }),
+  z.object({ ...stepBase, type: z.literal('click'), target: TargetSchema }),
+  z.object({
+    ...stepBase,
+    type: z.literal('input'),
+    componentId: id,
+    value: z.string().default(''),
+    clear: z.boolean().default(true),
+  }),
+  z.object({ ...stepBase, type: z.literal('wait'), condition: ConditionSchema, pollIntervalMs: ms(300) }),
+  z.object({ ...stepBase, type: z.literal('assert'), condition: ConditionSchema }),
+  z.object({ ...stepBase, type: z.literal('sleep'), durationMs: ms(1000) }),
+  /** Playwright 键名，如 Enter / Escape / Control+A */
+  z.object({ ...stepBase, type: z.literal('pressKey'), key: z.string().min(1) }),
+  z.object({ ...stepBase, type: z.literal('screenshot') }),
+]);
+export type Step = z.infer<typeof StepSchema>;
+export type StepType = Step['type'];
+
+// ───────────────────────── 流程 ─────────────────────────
+
+export const RepeatPolicySchema = z.object({
+  mode: z.enum(['once', 'times', 'forever']).default('once'),
+  /** mode = times 时生效 */
+  times: z.number().int().min(1).default(1),
+  /** 两轮之间的间隔 */
+  intervalMs: ms(0),
+  /** 每轮开始前检查，满足即停止循环 */
+  stopWhen: ConditionSchema.optional(),
+});
+export type RepeatPolicy = z.infer<typeof RepeatPolicySchema>;
+
+export const FlowSchema = z.object({
+  id,
+  name: z.string().default(''),
+  steps: z.array(StepSchema).default([]),
+  repeat: RepeatPolicySchema.prefault({}),
+});
+export type Flow = z.infer<typeof FlowSchema>;
+
+// ───────────────────────── 弹窗关闭 ─────────────────────────
+
+export const CloseActionSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('click'), target: TargetSchema }),
+  z.object({ kind: z.literal('key'), key: z.string().min(1) }),
+]);
+export type CloseAction = z.infer<typeof CloseActionSchema>;
+
+/** 识别到 detect 即执行 close（总开关开启且步骤未覆盖为关时） */
+export const PopupRuleSchema = z.object({
+  id,
+  name: z.string().default(''),
+  enabled: z.boolean().default(true),
+  detect: ConditionSchema,
+  close: CloseActionSchema,
+});
+export type PopupRule = z.infer<typeof PopupRuleSchema>;
+
+// ───────────────────────── 总配置 ─────────────────────────
+
+export const BrowserSettingsSchema = z.object({
+  /** builtin：Playwright 自带 Chromium；chrome：本机已安装的 Chrome */
+  kind: z.enum(['builtin', 'chrome']).default('builtin'),
+  pageMode: z.enum(['h5', 'web']).default('h5'),
+  viewport: z
+    .object({ width: z.number().int().positive(), height: z.number().int().positive() })
+    .default({ width: 390, height: 844 }),
+  /** 可含 {{变量}} */
+  url: z.string().default(''),
+});
+export type BrowserSettings = z.infer<typeof BrowserSettingsSchema>;
+
+export const AppConfigSchema = z.object({
+  version: z.literal(CONFIG_VERSION).default(CONFIG_VERSION),
+  browser: BrowserSettingsSchema.prefault({}),
+  /** 标记框显示总开关（仍受门禁约束） */
+  showMarkers: z.boolean().default(true),
+  popup: z
+    .object({
+      /** 遮挡自动关弹窗总开关 */
+      autoClose: z.boolean().default(true),
+      rules: z.array(PopupRuleSchema).default([]),
+    })
+    .prefault({}),
+  variables: z.array(VariableSchema).default([]),
+  domComponents: z.array(DomComponentSchema).default([]),
+  canvasRegions: z.array(CanvasRegionSchema).default([]),
+  flows: z.array(FlowSchema).default([]),
+  activeFlowId: z.string().optional(),
+});
+export type AppConfig = z.infer<typeof AppConfigSchema>;
+
+export function createDefaultConfig(): AppConfig {
+  return AppConfigSchema.parse({});
+}
