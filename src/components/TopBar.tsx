@@ -1,7 +1,7 @@
 /**
  * 顶部栏：浏览器 / H5 / 分辨率 / 网址 / 开关 / 运行控制与状态。
  */
-import { FileCode2, Layers, Monitor, Pause, Play, Power, ShieldCheck, Square, StepForward } from 'lucide-react';
+import { FileCode2, FolderOpen, Layers, Monitor, Pause, Play, Power, ShieldCheck, Square, StepForward } from 'lucide-react';
 import { useState } from 'react';
 import type { BrowserSettings } from '../../shared/types';
 import { api } from '../lib/api';
@@ -159,6 +159,29 @@ export function TopBar() {
       </div>
 
       <div className="mt-2.5 flex items-center gap-5 text-[13px]">
+        <div className="flex items-center gap-1.5">
+          <FolderOpen size={14} className="text-slate-400" />
+          <Select
+            aria-label="当前方案"
+            className="h-7 w-[168px] py-0"
+            value={store.workspace.activeId}
+            disabled={!idle}
+            title={idle ? '切换方案' : '流程运行中，不能切换方案'}
+            onChange={(e) => {
+              const id = e.target.value;
+              void store.applyScheme(() => api().switchScheme(id));
+            }}
+          >
+            {store.workspace.schemes.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+              </option>
+            ))}
+          </Select>
+          <Button className="h-7 px-2" onClick={() => store.setSchemeDialog(true)}>
+            管理
+          </Button>
+        </div>
         <label className="flex items-center gap-2 text-slate-300">
           <Layers size={14} className="text-slate-400" />
           标记框显示

@@ -2,7 +2,11 @@ import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { CONFIG_FILE, loadConfig, resolveDataDir, saveConfig } from './config-store';
+import { loadConfigFile, resolveDataDir, saveConfigFile } from './config-store';
+
+const CONFIG_FILE = 'demo.json';
+const loadConfig = (dir: string) => loadConfigFile(join(dir, CONFIG_FILE));
+const saveConfig = (dir: string, input: unknown) => saveConfigFile(join(dir, CONFIG_FILE), input);
 
 const tempDir = () => mkdtemp(join(tmpdir(), 'snoopy-cfg-'));
 

@@ -3,16 +3,17 @@
  *
  * - 原子写：先写临时文件再 rename，避免写一半崩溃导致配置损坏。
  * - 读取失败（JSON 损坏 / 字段不合法）时，先把原文件备份为
- *   config.invalid-<时间>.json，再返回默认配置，绝不静默覆盖用户数据。
+ *   <文件名>.invalid-<时间>.json，再返回默认配置，绝不静默覆盖用户数据。
  * - 写入前同样用 schema 校验，渲染进程传来的数据不可信。
  */
 import { randomBytes } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import { AppConfigSchema, createDefaultConfig, type AppConfig } from '../shared/types';
 
-export const CONFIG_FILE = 'config.json';
+/** 旧版单一配置文件（多方案之前），启动时迁移为“默认方案” */
+export const LEGACY_CONFIG_FILE = 'config.json';
 
 /**
  * 数据目录：开发时为 <项目>/userData；打包后为 ~/.snoopy-auto。
@@ -30,8 +31,8 @@ export interface LoadResult {
   backupPath?: string;
 }
 
-export async function loadConfig(dataDir: string): Promise<LoadResult> {
-  const file = join(dataDir, CONFIG_FILE);
+/** 读取配置文件；不存在返回默认配置；损坏时备份为 <文件名>.invalid-<时间>.json 后返回默认配置 */
+export async function loadConfigFile(file: string): Promise<LoadResult> {
   let raw: string;
   try {
     raw = await readFile(file, 'utf8');
@@ -50,18 +51,22 @@ export async function loadConfig(dataDir: string): Promise<LoadResult> {
   }
 
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const backupPath = join(dataDir, `config.invalid-${stamp}.json`);
+  const backupPath = `${file.replace(/\.json$/, '')}.invalid-${stamp}.json`;
   await rename(file, backupPath);
   return { config: createDefaultConfig(), issue: `${issue}\n原文件已备份到 ${backupPath}`, backupPath };
 }
 
-/** 校验并保存；返回补齐缺省值后的配置。数据不合法时抛出 ZodError，原文件不受影响。 */
-export async function saveConfig(dataDir: string, input: unknown): Promise<AppConfig> {
-  const config = AppConfigSchema.parse(input);
-  await mkdir(dataDir, { recursive: true });
-  const file = join(dataDir, CONFIG_FILE);
+/** 原子写入 JSON 文件（先写临时文件再 rename） */
+export async function writeJsonAtomic(file: string, data: unknown): Promise<void> {
+  await mkdir(dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
-  await writeFile(tmp, `${JSON.stringify(config, null, 2)}\n`, 'utf8');
+  await writeFile(tmp, `${JSON.stringify(data, null, 2)}\n`, 'utf8');
   await rename(tmp, file);
+}
+
+/** 校验并保存；返回补齐缺省值后的配置。数据不合法时抛出 ZodError，原文件不受影响。 */
+export async function saveConfigFile(file: string, input: unknown): Promise<AppConfig> {
+  const config = AppConfigSchema.parse(input);
+  await writeJsonAtomic(file, config);
   return config;
 }

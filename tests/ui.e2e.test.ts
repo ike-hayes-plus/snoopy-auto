@@ -48,7 +48,11 @@ const viewPage = async () => {
   throw new Error('未找到内嵌页面');
 };
 
-const savedConfig = async (): Promise<AppConfig> => JSON.parse(await readFile(join(dataDir, 'config.json'), 'utf8'));
+/** 当前方案的配置文件（旧 config.json 启动时已迁移为默认方案） */
+const savedConfig = async (): Promise<AppConfig> => {
+  const index = JSON.parse(await readFile(join(dataDir, 'app.json'), 'utf8')) as { activeId: string };
+  return JSON.parse(await readFile(join(dataDir, 'schemes', `${index.activeId}.json`), 'utf8'));
+};
 
 /** 主界面与内嵌视图合成的整窗截图（原生视图不在主界面截图里） */
 async function captureWindow(name: string) {
@@ -202,6 +206,46 @@ it('运行数据页签：脚本写入后显示值与剩余有效期，可清空'
   await ui.getByText('暂无数据', { exact: false }).waitFor();
   await ui.getByRole('tab', { name: '执行日志' }).click();
 }, 30_000);
+
+it('方案：新建空白方案并切换，切回后配置还在；重命名、导出（不含密码）与导入', async () => {
+  await ui.getByRole('button', { name: '管理' }).click();
+  await ui.getByLabel('新方案名称').fill('项目 B');
+  await ui.getByRole('button', { name: '新建空白方案' }).click();
+  await ui.getByText('已切换到方案「项目 B」').waitFor();
+  expect(await ui.getByLabel('当前方案', { exact: true }).inputValue()).not.toBe('');
+  // 空白方案：没有变量与 DOM 组件；浏览器已按新方案重新打开
+  await ui.locator('input[value="test_user_01"]').waitFor({ state: 'detached' });
+  expect((await savedConfig()).variables).toEqual([]);
+  await ui.getByText('浏览器已启动').last().waitFor();
+
+  // 切回默认方案
+  await ui.getByLabel('当前方案', { exact: true }).selectOption({ label: '默认方案' });
+  await ui.getByText('已切换到方案「默认方案」').waitFor();
+  await ui.locator('input[value="test_user_01"]').waitFor();
+  expect((await savedConfig()).variables.length).toBeGreaterThan(0);
+
+  // 重命名、导出、导入（替换系统文件对话框）
+  await ui.getByRole('button', { name: '管理' }).click();
+  const nameInputs = ui.getByLabel('方案名称', { exact: true });
+  await nameInputs.first().fill('登录领奖');
+  await nameInputs.first().press('Enter');
+  await expect.poll(async () => ui.getByLabel('当前方案', { exact: true }).locator('option').allTextContents()).toContain('登录领奖');
+  const file = join(dataDir, '导出.snoopy.json');
+  await app.evaluate(({ dialog }, p) => {
+    dialog.showMessageBox = (async () => ({ response: 0, checkboxChecked: false })) as typeof dialog.showMessageBox;
+    dialog.showSaveDialog = (async () => ({ canceled: false, filePath: p })) as typeof dialog.showSaveDialog;
+    dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [p] })) as typeof dialog.showOpenDialog;
+  }, file);
+  await ui.getByTitle('导出').first().click();
+  await ui.getByText(`已导出方案「登录领奖」到 ${file}`).waitFor();
+  const exported = await readFile(file, 'utf8');
+  expect(exported).toContain('"format": "snoopy-scheme"');
+  expect(exported).not.toContain('"value": "secret"');
+  await ui.getByRole('button', { name: '导入', exact: true }).click();
+  await ui.getByText('已导入方案「登录领奖 (2)」').waitFor();
+  expect(await nameInputs.count()).toBe(3);
+  await ui.keyboard.press('Escape');
+}, 60_000);
 
 // 放在最后：会关闭应用
 it('改完立即关闭窗口，防抖中的修改也会保存', async () => {

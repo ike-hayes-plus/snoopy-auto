@@ -56,16 +56,36 @@ export interface ViewArea {
   height: number;
 }
 
+/** 方案：一个被测项目的一整套配置 */
+export interface SchemeMeta {
+  id: string;
+  name: string;
+}
+
+export interface WorkspaceState {
+  activeId: string;
+  schemes: SchemeMeta[];
+}
+
 export interface LoadConfigResult {
   config: AppConfig;
   dataDir: string;
   issue?: string;
+  workspace: WorkspaceState;
 }
 
 export interface SnoopyApi {
   loadConfig(): Promise<LoadConfigResult>;
-  /** 校验并保存，主进程随后以此为准执行 */
-  saveConfig(config: AppConfig): Promise<AppConfig>;
+  /** 校验并保存到当前方案，主进程随后以此为准执行；schemeId 与当前方案不符时拒绝 */
+  saveConfig(config: AppConfig, schemeId?: string): Promise<AppConfig>;
+
+  /** 方案：切换、新建（可复制）、重命名、删除（非当前）、导入（不切换）、导出 */
+  switchScheme(id: string): Promise<LoadConfigResult>;
+  createScheme(name: string, copyFrom?: string): Promise<LoadConfigResult>;
+  renameScheme(id: string, name: string): Promise<WorkspaceState>;
+  deleteScheme(id: string): Promise<WorkspaceState>;
+  importScheme(): Promise<WorkspaceState | null>;
+  exportScheme(id: string): Promise<string | null>;
 
   /** 按已保存配置的 browser 设置打开浏览器并进入目标网址 */
   openBrowser(): Promise<void>;
@@ -113,6 +133,12 @@ export interface SnoopyApi {
 export const IPC = {
   loadConfig: 'config:load',
   saveConfig: 'config:save',
+  switchScheme: 'scheme:switch',
+  createScheme: 'scheme:create',
+  renameScheme: 'scheme:rename',
+  deleteScheme: 'scheme:delete',
+  importScheme: 'scheme:import',
+  exportScheme: 'scheme:export',
   openBrowser: 'browser:open',
   closeBrowser: 'browser:close',
   navigate: 'browser:navigate',

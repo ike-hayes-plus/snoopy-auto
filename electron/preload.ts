@@ -9,7 +9,13 @@ const subscribe = <T>(channel: string, cb: (payload: T) => void) => {
 
 const api: SnoopyApi = {
   loadConfig: () => ipcRenderer.invoke(IPC.loadConfig),
-  saveConfig: (config) => ipcRenderer.invoke(IPC.saveConfig, config),
+  saveConfig: (config, schemeId) => ipcRenderer.invoke(IPC.saveConfig, config, schemeId),
+  switchScheme: (id) => ipcRenderer.invoke(IPC.switchScheme, id),
+  createScheme: (name, copyFrom) => ipcRenderer.invoke(IPC.createScheme, name, copyFrom),
+  renameScheme: (id, name) => ipcRenderer.invoke(IPC.renameScheme, id, name),
+  deleteScheme: (id) => ipcRenderer.invoke(IPC.deleteScheme, id),
+  importScheme: () => ipcRenderer.invoke(IPC.importScheme),
+  exportScheme: (id) => ipcRenderer.invoke(IPC.exportScheme, id),
   openBrowser: () => ipcRenderer.invoke(IPC.openBrowser),
   closeBrowser: () => ipcRenderer.invoke(IPC.closeBrowser),
   navigate: (url) => ipcRenderer.invoke(IPC.navigate, url),

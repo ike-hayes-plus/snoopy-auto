@@ -2,7 +2,7 @@
  * 界面状态：配置（界面为准，自动保存到主进程）、浏览器/执行器状态、日志、组件就绪状态、采集流程。
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { BrowserState, DataEntryView, LogEntry, RunnerState } from '../shared/ipc';
+import type { BrowserState, DataEntryView, LoadConfigResult, LogEntry, RunnerState, WorkspaceState } from '../shared/ipc';
 import type { ComponentStatuses, OverlayEvent, PickMode } from '../shared/overlay';
 import type { AppConfig } from '../shared/types';
 import { api, errorText } from './lib/api';
@@ -55,6 +55,14 @@ interface Store {
   openScripts(selectedId?: string): void;
   closeScripts(): void;
 
+  /** 方案列表与当前方案 */
+  workspace: WorkspaceState;
+  setWorkspace(ws: WorkspaceState): void;
+  /** 先保存当前修改，再执行切换 / 新建方案，成功后载入新方案配置 */
+  applyScheme(fn: () => Promise<LoadConfigResult>): Promise<void>;
+  schemeDialog: boolean;
+  setSchemeDialog(open: boolean): void;
+
   /** 执行主进程调用，失败写入日志 */
   run<T>(fn: () => Promise<T>): Promise<T | undefined>;
 }
@@ -80,6 +88,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [editingRegionId, setEditingRegionId] = useState<string | null>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
   const [scriptDialog, setScriptDialog] = useState<{ selectedId?: string } | null>(null);
+  const [workspace, setWorkspace] = useState<WorkspaceState | null>(null);
+  const [schemeDialog, setSchemeDialog] = useState(false);
+  const workspaceRef = useRef<WorkspaceState | null>(null);
+  workspaceRef.current = workspace;
 
   const configRef = useRef<AppConfig | null>(null);
   const pickRef = useRef<PickTarget | null>(null);
@@ -98,7 +110,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     if (!snapshot) return saving.current;
     saving.current = saving.current.then(() =>
       api()
-        .saveConfig(snapshot)
+        .saveConfig(snapshot, workspaceRef.current?.activeId)
         .then(() => setSaveError(null))
         .catch((e) => setSaveError(errorText(e))),
     );
@@ -219,6 +231,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const s = api();
     void s.loadConfig().then((r) => {
       setConfig(r.config);
+      setWorkspace(r.workspace);
       setDataDir(r.dataDir);
       if (r.issue) log('warn', r.issue);
     });
@@ -278,20 +291,39 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [run],
   );
 
-  const openScripts = useCallback((selectedId?: string) => {
-    setScriptDialog({ selectedId });
-    api().setViewHidden(true);
-  }, []);
+  const openScripts = useCallback((selectedId?: string) => setScriptDialog({ selectedId }), []);
+  const closeScripts = useCallback(() => setScriptDialog(null), []);
 
-  const closeScripts = useCallback(() => {
-    setScriptDialog(null);
-    api().setViewHidden(false);
-  }, []);
+  // 界面弹窗打开期间隐藏内嵌页面视图（原生视图总在界面之上，会挡住弹窗）
+  const anyDialog = !!scriptDialog || schemeDialog;
+  useEffect(() => api().setViewHidden(anyDialog), [anyDialog]);
+
+  const applyScheme = useCallback(
+    async (fn: () => Promise<LoadConfigResult>) => {
+      await flush();
+      const r = await run(fn);
+      if (!r) return;
+      configRef.current = r.config;
+      setConfig(r.config);
+      setWorkspace(r.workspace);
+      setPick(null);
+      setEditingRegionId(null);
+      setFocusId(null);
+      setStatuses({});
+    },
+    [flush, run],
+  );
 
   const value = useMemo<Store | null>(
     () =>
-      config && {
+      config &&
+      workspace && {
         config,
+        workspace,
+        setWorkspace,
+        applyScheme,
+        schemeDialog,
+        setSchemeDialog,
         dataDir,
         update,
         flush,
@@ -314,7 +346,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         closeScripts,
         run,
       },
-    [config, dataDir, update, flush, saveError, browser, runner, logs, log, statuses, pick, startPick, cancelPick, editingRegionId, setEditingRegion, focusId, runtimeData, scriptDialog, openScripts, closeScripts, run],
+    [config, dataDir, update, flush, saveError, browser, runner, logs, log, statuses, pick, startPick, cancelPick, editingRegionId, setEditingRegion, focusId, runtimeData, scriptDialog, openScripts, closeScripts, workspace, applyScheme, schemeDialog, run],
   );
 
   if (!value) return <div className="grid h-full place-items-center text-slate-500">正在加载配置…</div>;

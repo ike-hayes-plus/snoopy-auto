@@ -3,8 +3,8 @@
  */
 import { readFile, stat } from 'node:fs/promises';
 import { join, relative, isAbsolute } from 'node:path';
-import { app, powerSaveBlocker, shell, WebContentsView, type BrowserWindow } from 'electron';
-import type { BrowserState, DataEntryView, LoadConfigResult, LogEntry, RunnerState, ViewArea } from '../shared/ipc';
+import { app, dialog, powerSaveBlocker, shell, WebContentsView, type BrowserWindow } from 'electron';
+import type { BrowserState, DataEntryView, LoadConfigResult, LogEntry, RunnerState, ViewArea, WorkspaceState } from '../shared/ipc';
 import type { ComponentStatuses, OverlayEvent, PickMode } from '../shared/overlay';
 import { createDefaultConfig, type AppConfig } from '../shared/types';
 import { interpolate } from '../shared/variables';
@@ -12,9 +12,9 @@ import { DialogGuard } from './browser/dialogs';
 import { OverlayController } from './browser/overlay';
 import { ScriptHost } from './browser/scripts';
 import { EmbeddedSession, launchChrome, type BrowserSession } from './browser/sessions';
-import { loadConfig, saveConfig } from './config-store';
 import { FlowRunner } from './runner/flow-runner';
 import { RuntimeData } from './runtime-data';
+import { Workspace } from './workspace';
 import { dominantColor } from './runner/region-color';
 import { findRegion, regionShot } from './runner/targets';
 
@@ -29,7 +29,8 @@ export interface ControllerEvents {
 
 const DATA_PUSH_MS = 200;
 
-const TARGET_PARTITION = 'persist:snoopy-target';
+/** 内置浏览器的存储分区按方案隔离（登录状态、Cookie 互不影响） */
+const partitionFor = (schemeId: string) => `persist:snoopy-${schemeId}`;
 
 export class AppController {
   private config: AppConfig = createDefaultConfig();
@@ -46,8 +47,21 @@ export class AppController {
   private view: WebContentsView | null = null;
   private viewArea: ViewArea | null = null;
   readonly runner: FlowRunner;
-  private get screenshotDir(): string {
+  private workspace: Workspace | null = null;
+  private loadIssue: string | undefined;
+
+  private get screenshotRoot(): string {
     return join(this.dataDir, 'screenshots');
+  }
+
+  /** 失败截图按方案分目录 */
+  private get screenshotDir(): string {
+    return join(this.screenshotRoot, this.workspace?.activeId ?? 'default');
+  }
+
+  private get ws(): Workspace {
+    if (!this.workspace) throw new Error('配置尚未加载');
+    return this.workspace;
   }
 
   constructor(
@@ -55,6 +69,7 @@ export class AppController {
     readonly dataDir: string,
     private readonly events: ControllerEvents,
   ) {
+    const ctl = this;
     this.runner = new FlowRunner({
       getSession: () => this.session,
       getScriptHost: () => this.scripts,
@@ -62,7 +77,9 @@ export class AppController {
       getData: () => this.runtimeData,
       recoverPage: (reason) => this.recoverPage(reason),
       getConfig: () => this.config,
-      screenshotDir: this.screenshotDir,
+      get screenshotDir() {
+        return ctl.screenshotDir;
+      },
       onLog: (e) => events.log(e),
       onState: (s) => {
         events.runnerState(s);
@@ -96,16 +113,27 @@ export class AppController {
 
   // ───────────── 配置 ─────────────
 
+  /** 首次调用时打开数据目录（必要时迁移旧配置）并加载当前方案；之后返回当前状态 */
   async loadConfig(): Promise<LoadConfigResult> {
-    const r = await loadConfig(this.dataDir);
-    this.config = r.config;
-    if (r.issue) this.log('warn', r.issue);
-    return { config: r.config, dataDir: this.dataDir, issue: r.issue };
+    if (!this.workspace) {
+      const opened = await Workspace.open(this.dataDir);
+      this.workspace = opened.workspace;
+      const r = await opened.workspace.load(opened.workspace.activeId);
+      this.config = r.config;
+      this.loadIssue = [opened.issue, r.issue].filter(Boolean).join('\n') || undefined;
+      if (this.loadIssue) this.log('warn', this.loadIssue);
+    }
+    return { config: this.config, dataDir: this.dataDir, issue: this.loadIssue, workspace: this.ws.state() };
   }
 
-  async saveConfig(input: unknown): Promise<AppConfig> {
+  /**
+   * 保存到当前方案。schemeId 为界面发起保存时所在的方案：已切换到别的方案则拒绝，
+   * 避免切换前防抖中的旧保存写进新方案。
+   */
+  async saveConfig(input: unknown, schemeId?: string): Promise<AppConfig> {
+    if (schemeId !== undefined && schemeId !== this.ws.activeId) throw new Error('方案已切换，已忽略对原方案的保存');
     const prev = this.config.browser;
-    this.config = await saveConfig(this.dataDir, input);
+    this.config = await this.ws.save(this.ws.activeId, input);
     const next = this.config.browser;
     if (this.session && (prev.pageMode !== next.pageMode || prev.viewport.width !== next.viewport.width || prev.viewport.height !== next.viewport.height)) {
       await this.layout();
@@ -114,6 +142,86 @@ export class AppController {
     void this.scripts?.syncAuto(this.config.scripts);
     void this.dialogs?.sync();
     return this.config;
+  }
+
+  // ───────────── 方案 ─────────────
+
+  /** 切换方案：关闭浏览器（运行数据随之清空），原先开着则按新方案设置重新打开 */
+  async switchScheme(id: string): Promise<LoadConfigResult> {
+    if (this.runner.getState().status !== 'idle') throw new Error('流程运行中，不能切换方案');
+    const ws = this.ws;
+    const { config, issue } = await ws.load(id);
+    const wasOpen = !!this.session;
+    await this.closeBrowser();
+    await ws.setActive(id);
+    this.config = config;
+    this.loadIssue = issue;
+    this.log('info', `已切换到方案「${ws.meta(id).name}」`);
+    if (issue) this.log('warn', issue);
+    if (wasOpen) await this.openBrowser().catch((e) => this.log('error', `重新打开浏览器失败：${(e as Error).message}`));
+    return { config, dataDir: this.dataDir, issue, workspace: ws.state() };
+  }
+
+  /** 新建方案并切换过去；copyFrom 为要复制的方案 id */
+  async createScheme(name: string, copyFrom?: string): Promise<LoadConfigResult> {
+    if (this.runner.getState().status !== 'idle') throw new Error('流程运行中，不能切换方案');
+    const ws = this.ws;
+    const base = copyFrom ? (await ws.load(copyFrom)).config : undefined;
+    const meta = await ws.create(name, base);
+    return this.switchScheme(meta.id);
+  }
+
+  async renameScheme(id: string, name: string): Promise<WorkspaceState> {
+    await this.ws.rename(id, name);
+    return this.ws.state();
+  }
+
+  async deleteScheme(id: string): Promise<WorkspaceState> {
+    await this.ws.remove(id);
+    return this.ws.state();
+  }
+
+  /** 选择文件导入为新方案（不切换）；取消返回 null */
+  async importScheme(): Promise<WorkspaceState | null> {
+    const r = await dialog.showOpenDialog(this.win, {
+      title: '导入方案',
+      filters: [{ name: '方案文件', extensions: ['json'] }],
+      properties: ['openFile'],
+    });
+    const path = r.filePaths[0];
+    if (r.canceled || !path) return null;
+    const meta = await this.ws.importFrom(path);
+    this.log('info', `已导入方案「${meta.name}」`);
+    return this.ws.state();
+  }
+
+  /** 导出方案；方案中有已填写的密码类变量时询问是否包含。取消返回 null */
+  async exportScheme(id: string): Promise<string | null> {
+    const ws = this.ws;
+    const { name } = ws.meta(id);
+    const { config } = await ws.load(id);
+    let includeSecrets = false;
+    if (config.variables.some((v) => v.kind === 'secret' && v.value)) {
+      const answer = await dialog.showMessageBox(this.win, {
+        type: 'question',
+        message: '导出时是否包含密码类变量的值？',
+        detail: '不包含时，导入后需重新填写这些密码。方案文件是明文 JSON。',
+        buttons: ['不包含', '包含', '取消'],
+        defaultId: 0,
+        cancelId: 2,
+      });
+      if (answer.response === 2) return null;
+      includeSecrets = answer.response === 1;
+    }
+    const r = await dialog.showSaveDialog(this.win, {
+      title: '导出方案',
+      defaultPath: `${name.replace(/[\\/:*?"<>|]/g, '_')}.snoopy.json`,
+      filters: [{ name: '方案文件', extensions: ['json'] }],
+    });
+    if (r.canceled || !r.filePath) return null;
+    await ws.exportTo(id, r.filePath, includeSecrets);
+    this.log('info', `已导出方案「${name}」到 ${r.filePath}${includeSecrets ? '（含密码）' : ''}`);
+    return r.filePath;
   }
 
   // ───────────── 浏览器 ─────────────
@@ -194,7 +302,7 @@ export class AppController {
   private async openEmbedded(): Promise<EmbeddedSession> {
     const view = new WebContentsView({
       // 关闭后台节流：窗口被遮挡或最小化时页面定时器照常运行，长时间循环才不会变慢超时
-      webPreferences: { sandbox: true, contextIsolation: true, partition: TARGET_PARTITION, backgroundThrottling: false },
+      webPreferences: { sandbox: true, contextIsolation: true, partition: partitionFor(this.ws.activeId), backgroundThrottling: false },
     });
     view.setBackgroundColor('#ffffff');
     // 离开页面确认（beforeunload）总是放行，否则会弹原生框卡住跳转
@@ -305,7 +413,7 @@ export class AppController {
   }
 
   async showFile(path: string): Promise<void> {
-    const rel = relative(this.screenshotDir, path);
+    const rel = relative(this.screenshotRoot, path);
     if (!rel || rel.startsWith('..') || isAbsolute(rel)) throw new Error('只能打开截图目录内的文件');
     shell.showItemInFolder(path);
   }

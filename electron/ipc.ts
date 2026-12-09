@@ -16,6 +16,9 @@ const Area = z.object({
   height: z.number().finite().positive(),
 });
 
+const SchemeId = z.string().regex(/^[a-z0-9]{6,32}$/, '方案 id 不合法');
+const SchemeName = z.string().max(100);
+
 export function registerIpc(win: BrowserWindow, ctl: AppController): void {
   /** 只接受主界面的调用 */
   const fromUi = (e: { sender: Electron.WebContents }) => e.sender === win.webContents;
@@ -26,7 +29,13 @@ export function registerIpc(win: BrowserWindow, ctl: AppController): void {
     });
 
   handle(IPC.loadConfig, () => ctl.loadConfig());
-  handle(IPC.saveConfig, (config: unknown) => ctl.saveConfig(config));
+  handle(IPC.saveConfig, (config: unknown, schemeId: unknown) => ctl.saveConfig(config, SchemeId.optional().parse(schemeId)));
+  handle(IPC.switchScheme, (id: unknown) => ctl.switchScheme(SchemeId.parse(id)));
+  handle(IPC.createScheme, (name: unknown, copyFrom: unknown) => ctl.createScheme(SchemeName.parse(name), SchemeId.optional().parse(copyFrom)));
+  handle(IPC.renameScheme, (id: unknown, name: unknown) => ctl.renameScheme(SchemeId.parse(id), SchemeName.parse(name)));
+  handle(IPC.deleteScheme, (id: unknown) => ctl.deleteScheme(SchemeId.parse(id)));
+  handle(IPC.importScheme, () => ctl.importScheme());
+  handle(IPC.exportScheme, (id: unknown) => ctl.exportScheme(SchemeId.parse(id)));
 
   handle(IPC.openBrowser, () => ctl.openBrowser());
   handle(IPC.closeBrowser, () => ctl.closeBrowser());
