@@ -17,6 +17,20 @@ pnpm install
 pnpm dev
 ```
 
+## 打包安装包
+
+| 命令 | 产物（在 `release/<版本号>/`） |
+|---|---|
+| `pnpm dist:win` | `snoopy-auto-<版本>-win-setup.exe`（安装版）、`snoopy-auto-<版本>-win-portable.exe`（免安装） |
+| `pnpm dist:mac` | `snoopy-auto-<版本>-mac-arm64.dmg`（Apple 芯片）、`snoopy-auto-<版本>-mac-x64.dmg`（Intel） |
+
+- dmg 只能在 Mac 上打；exe 在 Mac 或 Windows 上都能打（不需要 Wine）。
+- 版本号取自 `package.json` 的 `version`，发新版前先改它。配置见 [`electron-builder.yml`](electron-builder.yml)。
+- 安装包未签名，首次打开有系统提示：
+  - Windows：SmartScreen 提示“未知发布者”，点“更多信息 → 仍要运行”。
+  - macOS：提示“无法验证开发者”，在 Finder 中右键应用 →“打开”。若提示“已损坏”，执行 `xattr -dr com.apple.quarantine /Applications/snoopy-auto.app`。
+- 使用“外部 Chrome”的电脑需安装 Chrome；内置浏览器无需额外安装。
+
 ## 使用流程
 
 界面分四块：顶部栏（浏览器与运行控制）、左栏（变量与组件）、中央（被测页面）、右栏（流程与日志）。
@@ -94,7 +108,7 @@ await snoopy.del('round');
 | 环境 | 位置 |
 |---|---|
 | 开发（`pnpm dev`） | `<项目>/userData/` |
-| 打包安装后 | `~/.snoopy-auto/` |
+| 打包安装后 | `~/.snoopy-auto/`（Windows 为 `C:\Users\<用户名>\.snoopy-auto\`） |
 | 自定义 | 环境变量 `SNOOPY_DATA_DIR` |
 
 配置（含明文密码）、失败截图都在这里，不要提交到仓库。目录结构见 [技术设计 · 配置存储与多方案](docs/design.md#10-配置存储与多方案)。
