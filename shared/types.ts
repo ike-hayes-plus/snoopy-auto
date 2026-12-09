@@ -168,6 +168,7 @@ const stepBase = {
   enabled: z.boolean().default(true),
   /** 步骤级覆盖全局“遮挡自动关弹窗”开关 */
   autoClosePopup: PopupOverrideSchema.default('inherit'),
+  /** 超时；0 = 不限时（与 Playwright 约定一致） */
   timeoutMs: ms(10_000),
   onFailure: FailurePolicySchema.prefault({}),
 };
@@ -184,7 +185,21 @@ export const StepSchema = z.discriminatedUnion('type', [
   }),
   z.object({ ...stepBase, type: z.literal('wait'), condition: ConditionSchema, pollIntervalMs: ms(300) }),
   z.object({ ...stepBase, type: z.literal('assert'), condition: ConditionSchema }),
-  z.object({ ...stepBase, type: z.literal('sleep'), durationMs: ms(1000) }),
+  /** 延时；maxDurationMs 大于 durationMs 时在两者之间随机 */
+  z.object({ ...stepBase, type: z.literal('sleep'), durationMs: ms(1000), maxDurationMs: ms(0) }),
+  /**
+   * 滚动页面（containerId 为空）或某个可滚动的 DOM 组件，每次 distance 像素（负数向上）。
+   * 设置 until 时滚动直到条件成立，最多 maxTimes 次；否则只滚动一次。
+   */
+  z.object({
+    ...stepBase,
+    type: z.literal('scroll'),
+    containerId: z.string().default(''),
+    distance: z.number().int().default(600),
+    until: ConditionSchema.optional(),
+    maxTimes: z.number().int().min(1).default(20),
+    intervalMs: ms(300),
+  }),
   /** Playwright 键名，如 Enter / Escape / Control+A */
   z.object({ ...stepBase, type: z.literal('pressKey'), key: z.string().default('') }),
   z.object({ ...stepBase, type: z.literal('screenshot') }),
@@ -209,14 +224,46 @@ export const RepeatPolicySchema = z.object({
   intervalMs: ms(0),
   /** 每轮开始前检查，满足即停止循环 */
   stopWhen: ConditionSchema.optional(),
+  /** 循环起点：第一轮执行全部步骤，之后各轮从这一步开始（前面的登录、进入页面等只执行一次）；空 = 每轮从头 */
+  fromStepId: z.string().default(''),
 });
 export type RepeatPolicy = z.infer<typeof RepeatPolicySchema>;
+
+/** 失效规则：条件成立视为失效，从 restartFromStepId（空 = 第一步）重新执行 */
+export const RecoveryRuleSchema = z.object({
+  id,
+  name: z.string().default(''),
+  enabled: z.boolean().default(true),
+  condition: ConditionSchema,
+  restartFromStepId: z.string().default(''),
+});
+export type RecoveryRule = z.infer<typeof RecoveryRuleSchema>;
+
+/**
+ * 无人值守：
+ * - 失效规则只在执行到循环起点及之后的步骤时检测（起点之前通常是登录，本身就处于“未登录”状态），
+ *   步骤执行期间在后台每 checkIntervalMs 检测一次，命中即中断当前步骤并恢复；
+ * - 第 n 次连续恢复前等待 retryDelayMs × 3^(n-1)（最长 30 分钟），超过 maxAttempts 次则中止运行；
+ *   完整跑完一轮即视为恢复成功，计数清零；
+ * - idleAlertMs > 0 时，一轮持续超过该时长仍未结束则告警一次（附带 idleAlertDataKey 的运行数据）。
+ */
+export const UnattendedSchema = z.object({
+  enabled: z.boolean().default(false),
+  rules: z.array(RecoveryRuleSchema).default([]),
+  checkIntervalMs: z.number().int().min(200).default(2000),
+  maxAttempts: z.number().int().min(1).default(3),
+  retryDelayMs: ms(10_000),
+  idleAlertMs: ms(0),
+  idleAlertDataKey: z.string().default(''),
+});
+export type Unattended = z.infer<typeof UnattendedSchema>;
 
 export const FlowSchema = z.object({
   id,
   name: z.string().default(''),
   steps: z.array(StepSchema).default([]),
   repeat: RepeatPolicySchema.prefault({}),
+  unattended: UnattendedSchema.prefault({}),
 });
 export type Flow = z.infer<typeof FlowSchema>;
 
@@ -281,6 +328,25 @@ export const BrowserSettingsSchema = z.object({
 });
 export type BrowserSettings = z.infer<typeof BrowserSettingsSchema>;
 
+/** 会话保持的结果写入此运行数据：{ ok, status?, url?, error?, at }，可在失效规则中引用 */
+export const KEEP_ALIVE_DATA_KEY = 'keepAlive';
+
+/**
+ * 会话保持：浏览器打开期间每 intervalMs 执行一次，与流程是否运行无关。
+ * - request：在当前页面中带 Cookie 请求 url（可含 {{变量}}，相对地址按当前页解析）；非 2xx 为失败，
+ *   failOnRedirect 时被重定向也算失败（常见于会话过期跳转登录页）；
+ * - script：执行脚本库中的脚本（按“立即执行”），抛错或返回 false 为失败。
+ */
+export const KeepAliveSchema = z.object({
+  enabled: z.boolean().default(false),
+  intervalMs: z.number().int().min(10_000).default(600_000),
+  action: z.enum(['request', 'script']).default('request'),
+  url: z.string().default(''),
+  scriptId: z.string().default(''),
+  failOnRedirect: z.boolean().default(true),
+});
+export type KeepAlive = z.infer<typeof KeepAliveSchema>;
+
 export const AppConfigSchema = z.object({
   version: z.literal(CONFIG_VERSION).default(CONFIG_VERSION),
   browser: BrowserSettingsSchema.prefault({}),
@@ -299,6 +365,9 @@ export const AppConfigSchema = z.object({
   dialogs: NativeDialogSchema.prefault({}),
   flows: z.array(FlowSchema).default([]),
   scripts: z.array(UserScriptSchema).default([]),
+  keepAlive: KeepAliveSchema.prefault({}),
+  /** 运行中止、失效恢复、空闲告警时发系统通知 */
+  notifications: z.boolean().default(true),
   activeFlowId: z.string().optional(),
 });
 export type AppConfig = z.infer<typeof AppConfigSchema>;

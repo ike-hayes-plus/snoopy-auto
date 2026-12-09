@@ -1,13 +1,13 @@
 /**
  * 右侧栏：流程编排（多流程、循环设置、步骤增删改排）与执行日志。
  */
-import { Copy, GripVertical, Hourglass, Pencil, Plus, Repeat, Trash2 } from 'lucide-react';
+import { Copy, GripVertical, Hourglass, Pencil, Plus, Repeat, ShieldCheck, Trash2 } from 'lucide-react';
 import { memo, useEffect, useRef, useState } from 'react';
 import { describeStep, STEP_TYPE_LABEL } from '../../shared/describe';
 import type { StepStatus } from '../../shared/ipc';
 import type { Flow, Step, StepType } from '../../shared/types';
 import { api } from '../lib/api';
-import { newCondition, newFlow, newScript, newStep, uid } from '../lib/factory';
+import { newCondition, newFlow, newRecoveryRule, newScript, newStep, uid } from '../lib/factory';
 import { useStore, type UiLog } from '../store';
 import { ConditionEditor, DataMatchFields, DomSelect, TargetSelect } from './editors';
 import { Badge, Button, Check, cx, Field, IconButton, Input, NumberInput, Select, Toggle } from './ui';
@@ -62,9 +62,39 @@ function StepEditor({ step, onChange }: { step: Step; onChange(s: Step): void })
         </Field>
       )}
       {step.type === 'sleep' && (
-        <Field label="时长（毫秒）">
-          <NumberInput min={0} value={step.durationMs} onValue={(v) => onChange({ ...step, durationMs: Math.max(0, Math.round(v)) })} />
+        <Field label="时长（毫秒）" hint="填写上限即在两者之间随机，如 1000 ~ 5000；上限为 0 时固定时长">
+          <div className="flex items-center gap-1.5">
+            <NumberInput aria-label="最短时长" min={0} value={step.durationMs} onValue={(v) => onChange({ ...step, durationMs: Math.max(0, Math.round(v)) })} />
+            <span className="text-[12px] text-slate-500">~</span>
+            <NumberInput aria-label="最长时长" min={0} value={step.maxDurationMs} onValue={(v) => onChange({ ...step, maxDurationMs: Math.max(0, Math.round(v)) })} />
+          </div>
         </Field>
+      )}
+      {step.type === 'scroll' && (
+        <>
+          <div className="grid grid-cols-2 gap-2">
+            <Field label="滚动对象">
+              <DomSelect value={step.containerId} emptyLabel="（整个页面）" onChange={(containerId) => onChange({ ...step, containerId })} />
+            </Field>
+            <Field label="每次距离（像素）" hint="负数向上">
+              <NumberInput value={step.distance} onValue={(v) => onChange({ ...step, distance: Math.round(v) })} />
+            </Field>
+          </div>
+          <Check checked={!!step.until} onChange={(v) => onChange({ ...step, until: v ? newCondition('domVisible') : undefined })} label="一直滚动，直到条件成立" />
+          {step.until && (
+            <>
+              <ConditionEditor value={step.until} onChange={(until) => onChange({ ...step, until })} />
+              <div className="grid grid-cols-2 gap-2">
+                <Field label="最多滚动次数">
+                  <NumberInput min={1} value={step.maxTimes} onValue={(v) => onChange({ ...step, maxTimes: Math.max(1, Math.round(v)) })} />
+                </Field>
+                <Field label="每次间隔（毫秒）">
+                  <NumberInput min={0} value={step.intervalMs} onValue={(v) => onChange({ ...step, intervalMs: Math.max(0, Math.round(v)) })} />
+                </Field>
+              </div>
+            </>
+          )}
+        </>
       )}
       {step.type === 'injectScript' && <ScriptStepFields step={step} onChange={onChange} />}
       {step.type === 'waitData' && (
@@ -88,7 +118,7 @@ function StepEditor({ step, onChange }: { step: Step; onChange(s: Step): void })
 
       <div className="grid grid-cols-2 gap-2">
         {step.type !== 'sleep' && (
-          <Field label="超时（毫秒）">
+          <Field label="超时（毫秒，0 = 不限时）">
             <NumberInput min={0} value={step.timeoutMs} onValue={(v) => set('timeoutMs', Math.max(0, Math.round(v)))} />
           </Field>
         )}
@@ -214,9 +244,99 @@ function RepeatEditor({ flow, onChange }: { flow: Flow; onChange(f: Flow): void 
       </div>
       {r.mode !== 'once' && (
         <>
+          <Field label="循环起点" hint="第一轮执行全部步骤，之后各轮从这一步开始（登录、进入页面等只执行一次）">
+            <Select aria-label="循环起点" value={flow.steps.some((s) => s.id === r.fromStepId) ? r.fromStepId : ''} onChange={(e) => set({ fromStepId: e.target.value })}>
+              <option value="">每轮从第 1 步开始</option>
+              {flow.steps.map((s, i) => (
+                <option key={s.id} value={s.id}>
+                  从步骤 {i + 1} 开始 · {s.name || STEP_TYPE_LABEL[s.type]}
+                </option>
+              ))}
+            </Select>
+          </Field>
           <Check checked={!!r.stopWhen} onChange={(v) => set({ stopWhen: v ? newCondition('domVisible') : undefined })} label="满足条件时停止循环（每轮开始前检查）" />
           {r.stopWhen && <ConditionEditor value={r.stopWhen} onChange={(stopWhen) => set({ stopWhen })} />}
         </>
+      )}
+    </div>
+  );
+}
+
+const minutes = (ms: number) => Math.round((ms / 60_000) * 10) / 10;
+
+function UnattendedEditor({ flow, onChange }: { flow: Flow; onChange(f: Flow): void }) {
+  const u = flow.unattended;
+  const [open, setOpen] = useState(false);
+  const set = (patch: Partial<Flow['unattended']>) => onChange({ ...flow, unattended: { ...u, ...patch } });
+  const setRule = (i: number, patch: Partial<Flow['unattended']['rules'][number]>) => set({ rules: u.rules.map((r, k) => (k === i ? { ...r, ...patch } : r)) });
+  const loopStart = flow.steps.findIndex((s) => s.id === flow.repeat.fromStepId);
+  const stepOptions = flow.steps.map((s, i) => (
+    <option key={s.id} value={s.id}>
+      步骤 {i + 1} · {s.name || STEP_TYPE_LABEL[s.type]}
+    </option>
+  ));
+  return (
+    <div className="mt-2 rounded-md border border-line bg-panel-2">
+      <div className="flex items-center gap-1.5 px-2.5 py-1.5">
+        <ShieldCheck size={14} className={cx('shrink-0', u.enabled ? 'text-green-400' : 'text-slate-500')} />
+        <button type="button" className="min-w-0 flex-1 truncate text-left text-[12.5px] text-slate-200" onClick={() => setOpen(!open)}>
+          无人值守{u.enabled && `（${u.rules.filter((r) => r.enabled).length} 条失效规则）`}
+        </button>
+        <Toggle checked={u.enabled} label="无人值守" onChange={(enabled) => set({ enabled })} />
+        <IconButton title={open ? '收起' : '展开'} onClick={() => setOpen(!open)}>
+          <Pencil size={14} />
+        </IconButton>
+      </div>
+      {open && (
+        <div className="space-y-2.5 border-t border-line px-2.5 py-2.5">
+          <p className="text-[11.5px] leading-snug text-slate-500">
+            失效规则在执行到{loopStart > 0 ? `循环起点（步骤 ${loopStart + 1}）及之后` : '任意'}步骤时于后台检测，条件成立即中断当前步骤，等待后从指定步骤重新执行。
+            {loopStart <= 0 && ' 建议先设置循环起点，避免登录过程中误判。'}
+          </p>
+          {u.rules.map((rule, i) => (
+            <div key={rule.id} className="space-y-1.5 rounded-md border border-line/70 bg-black/15 p-2">
+              <div className="flex items-center gap-1.5">
+                <Input aria-label="规则名称" value={rule.name} placeholder="规则名称（如 会话过期 / 游戏断线）" onChange={(e) => setRule(i, { name: e.target.value })} />
+                <Toggle checked={rule.enabled} label="启用失效规则" onChange={(enabled) => setRule(i, { enabled })} />
+                <IconButton title="删除规则" onClick={() => set({ rules: u.rules.filter((_, k) => k !== i) })}>
+                  <Trash2 size={14} />
+                </IconButton>
+              </div>
+              <Field label="条件成立视为失效">
+                <ConditionEditor value={rule.condition} onChange={(condition) => setRule(i, { condition })} />
+              </Field>
+              <Field label="恢复：从此步骤重新执行">
+                <Select aria-label="恢复起点" value={flow.steps.some((s) => s.id === rule.restartFromStepId) ? rule.restartFromStepId : ''} onChange={(e) => setRule(i, { restartFromStepId: e.target.value })}>
+                  <option value="">步骤 1（从头执行）</option>
+                  {stepOptions}
+                </Select>
+              </Field>
+            </div>
+          ))}
+          <Button className="w-full" onClick={() => set({ rules: [...u.rules, newRecoveryRule()] })}>
+            <Plus size={14} />
+            添加失效规则
+          </Button>
+          <div className="grid grid-cols-2 gap-2">
+            <Field label="检测间隔（秒）">
+              <NumberInput min={0.2} step={0.5} value={u.checkIntervalMs / 1000} onValue={(v) => set({ checkIntervalMs: Math.max(200, Math.round(v * 1000)) })} />
+            </Field>
+            <Field label="连续恢复上限（次）">
+              <NumberInput min={1} value={u.maxAttempts} onValue={(v) => set({ maxAttempts: Math.max(1, Math.round(v)) })} />
+            </Field>
+          </div>
+          <Field label="恢复前等待（秒）" hint="第 n 次连续恢复等待 该值 × 3^(n-1)，最长 30 分钟；超过上限中止并通知，避免频繁重登被风控">
+            <NumberInput min={0} value={u.retryDelayMs / 1000} onValue={(v) => set({ retryDelayMs: Math.max(0, Math.round(v * 1000)) })} />
+          </Field>
+          <div className="grid grid-cols-2 gap-2">
+            <Field label="空闲告警（分钟，0 关闭）" hint="一轮超过该时长未结束则告警一次">
+              <NumberInput min={0} step={0.5} value={minutes(u.idleAlertMs)} onValue={(v) => set({ idleAlertMs: Math.max(0, Math.round(v * 60_000)) })} />
+            </Field>
+            <Field label="告警附带运行数据" hint="如最近一条消息">
+              <Input className="font-mono" value={u.idleAlertDataKey} placeholder="数据名（可空）" onChange={(e) => set({ idleAlertDataKey: e.target.value.replace(/[\s.{}]/g, '') })} />
+            </Field>
+          </div>
+        </div>
       )}
     </div>
   );
@@ -327,6 +447,7 @@ function FlowSection() {
       {flow && (
         <div className="px-4 pb-2.5">
           <RepeatEditor flow={flow} onChange={(f) => setFlow((x) => void (x.repeat = f.repeat))} />
+          <UnattendedEditor flow={flow} onChange={(f) => setFlow((x) => void (x.unattended = f.unattended))} />
         </div>
       )}
 

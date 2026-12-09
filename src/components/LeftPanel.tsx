@@ -1,14 +1,14 @@
 /**
- * 左侧栏：环境与变量、DOM 组件、Canvas 组件、弹窗关闭。
+ * 左侧栏：环境与变量、DOM 组件、Canvas 组件、弹窗关闭、会话保持与通知。
  */
 import { Eye, EyeOff, Pencil, Pipette, Plus, Crosshair, SquareDashedMousePointer, Trash2, MousePointerClick, ShieldX } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import type { CloseAction } from '../../shared/types';
+import { KEEP_ALIVE_DATA_KEY, type CloseAction } from '../../shared/types';
 import { newDom, newPopupRule, newRegion, newVariable } from '../lib/factory';
 import { useStore } from '../store';
 import { BindingEditor, ConditionEditor, FramePathEditor, TargetSelect } from './editors';
 import { variableNameIssue } from '../../shared/variables';
-import { Badge, Button, Card, cx, Field, IconButton, Input, NumberInput, Section, Select, StatusBadge, Toggle } from './ui';
+import { Badge, Button, Card, Check, cx, Field, IconButton, Input, NumberInput, Section, Select, StatusBadge, Toggle } from './ui';
 
 /** 展开状态：新采集/新建的条目自动展开 */
 function useExpanded(ids: string[]) {
@@ -407,6 +407,55 @@ function PopupSection() {
   );
 }
 
+// ───────────────────────── 会话保持与通知 ─────────────────────────
+
+function KeepAliveSection() {
+  const { config, update } = useStore();
+  const k = config.keepAlive;
+  const set = (mut: (x: typeof k) => void) => update((d) => mut(d.keepAlive));
+  return (
+    <Section title="会话保持与通知" actions={<Toggle checked={k.enabled} label="会话保持" onChange={(v) => set((x) => void (x.enabled = v))} />}>
+      <div className="space-y-2">
+        <p className="text-[11.5px] leading-snug text-slate-500">
+          浏览器打开期间定时访问一次，防止长时间无操作导致登录过期。结果写入运行数据 <code className="font-mono text-slate-400">{KEEP_ALIVE_DATA_KEY}</code>
+          （ok / status / error），可在失效规则中引用，如 <code className="font-mono text-slate-400">{KEEP_ALIVE_DATA_KEY}.ok 等于 false</code>。
+        </p>
+        <div className="grid grid-cols-2 gap-2">
+          <Field label="间隔（分钟）">
+            <NumberInput min={1} step={1} value={Math.round((k.intervalMs / 60_000) * 10) / 10} onValue={(v) => set((x) => void (x.intervalMs = Math.max(10_000, Math.round(v * 60_000))))} />
+          </Field>
+          <Field label="方式">
+            <Select aria-label="会话保持方式" value={k.action} onChange={(e) => set((x) => void (x.action = e.target.value as typeof k.action))}>
+              <option value="request">请求网址</option>
+              <option value="script">执行脚本</option>
+            </Select>
+          </Field>
+        </div>
+        {k.action === 'request' ? (
+          <>
+            <Field label="网址" hint="在当前页面中带 Cookie 请求；可写相对地址，支持 {{变量}}；非 2xx 视为失败">
+              <Input aria-label="会话保持网址" className="font-mono text-[12px]" value={k.url} placeholder="/api/user/info" onChange={(e) => set((x) => void (x.url = e.target.value))} />
+            </Field>
+            <Check checked={k.failOnRedirect} onChange={(v) => set((x) => void (x.failOnRedirect = v))} label="被重定向也视为失败（常见于过期跳转登录页）" />
+          </>
+        ) : (
+          <Field label="脚本" hint="按“立即执行”运行；抛错或 return false 视为失败">
+            <Select aria-label="会话保持脚本" value={k.scriptId} onChange={(e) => set((x) => void (x.scriptId = e.target.value))}>
+              <option value="">（请选择脚本）</option>
+              {config.scripts.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name || '未命名脚本'}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        )}
+        <Check checked={config.notifications} onChange={(v) => update((d) => void (d.notifications = v))} label="系统通知：流程中止、检测到失效、长时间未完成" />
+      </div>
+    </Section>
+  );
+}
+
 export function LeftPanel() {
   return (
     <aside className="flex w-[360px] shrink-0 flex-col overflow-y-auto border-r border-line bg-panel">
@@ -414,6 +463,7 @@ export function LeftPanel() {
       <DomSection />
       <CanvasSection />
       <PopupSection />
+      <KeepAliveSection />
     </aside>
   );
 }

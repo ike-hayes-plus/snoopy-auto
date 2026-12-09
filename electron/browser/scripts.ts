@@ -78,7 +78,9 @@ function framesFor(page: Page, s: UserScript): Frame[] {
   return s.scope === 'top' ? [page.mainFrame()] : page.frames();
 }
 
+/** ms = 0 不限时 */
 function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
+  if (ms <= 0) return p;
   return new Promise((resolve, reject) => {
     const t = setTimeout(() => reject(new Error(`${what}超时（${ms}ms）`)), ms);
     p.then(

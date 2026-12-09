@@ -22,6 +22,8 @@ export interface RunContext {
   signal: AbortSignal;
   /** 处于暂停时挂起，返回挂起时长（毫秒）；停止时抛出 StopError */
   waitIfPaused(): Promise<number>;
+  /** 长时间步骤（不限时等待、滚动）每推进一次调用，看门狗据此判断页面是否卡死 */
+  progress?(): void;
 }
 
 export class StopError extends Error {
@@ -62,7 +64,7 @@ export const fail = (reason: string): Probe<never> => ({ ok: false, reason });
 export class StepTimeoutError extends Error {}
 
 /**
- * 轮询直到 fn 返回 ok 或超时。暂停期间不计入超时。
+ * 轮询直到 fn 返回 ok 或超时（timeoutMs = 0 不限时）。暂停期间不计入超时。
  * 超时抛出 StepTimeoutError，附带最后一次失败原因。
  */
 export async function poll<T>(
@@ -71,11 +73,12 @@ export async function poll<T>(
   intervalMs: number,
   fn: () => Promise<Probe<T>>,
 ): Promise<T> {
-  let deadline = Date.now() + timeoutMs;
+  let deadline = timeoutMs > 0 ? Date.now() + timeoutMs : Infinity;
   for (;;) {
     deadline += await ctx.waitIfPaused();
     if (ctx.signal.aborted) throw new StopError();
     const r = await fn();
+    ctx.progress?.();
     if (r.ok) return r.value;
     if (Date.now() >= deadline) throw new StepTimeoutError(`等待超时（${timeoutMs}ms）：${r.reason}`);
     deadline += await sleep(ctx, intervalMs);

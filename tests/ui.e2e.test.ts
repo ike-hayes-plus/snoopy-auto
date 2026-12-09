@@ -262,6 +262,27 @@ it('清空变量名：就地提示，不影响保存其他修改', async () => {
   await expect.poll(async () => (await savedConfig()).variables[0]!.name).toBe('host');
 });
 
+it('循环起点、无人值守失效规则与会话保持：界面编辑后保存', async () => {
+  await ui.locator('select', { has: ui.locator('option[value="forever"]') }).selectOption('forever');
+  const start = ui.getByLabel('循环起点', { exact: true });
+  await start.selectOption({ index: 2 });
+  await ui.getByRole('switch', { name: '无人值守', exact: true }).click();
+  await ui.getByRole('button', { name: '无人值守', exact: false }).first().click();
+  await ui.getByRole('button', { name: '添加失效规则' }).click();
+  await ui.getByLabel('规则名称').fill('会话过期');
+  await ui.getByLabel('恢复起点').selectOption({ index: 1 });
+  await ui.getByRole('switch', { name: '会话保持', exact: true }).click();
+  await ui.getByLabel('会话保持网址').fill('/api/ping');
+  await expect
+    .poll(async () => {
+      const c = await savedConfig();
+      const f = c.flows[0]!;
+      return [f.repeat.mode, f.repeat.fromStepId === f.steps[1]!.id, f.unattended.enabled, f.unattended.rules[0]?.name, f.unattended.rules[0]?.restartFromStepId === f.steps[0]!.id, c.keepAlive.enabled, c.keepAlive.url];
+    })
+    .toEqual(['forever', true, true, '会话过期', true, true, '/api/ping']);
+  await ui.getByText(/会话保持已开启：每 10 分钟请求 \/api\/ping/).waitFor();
+});
+
 it('执行日志按天写入数据目录 logs/', async () => {
   const dir = join(dataDir, 'logs');
   const files = (await readdir(dir)).filter((f) => /^\d{4}-\d{2}-\d{2}\.log$/.test(f));

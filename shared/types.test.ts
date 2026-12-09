@@ -22,7 +22,7 @@ describe('AppConfigSchema', () => {
       flows: [{ id: 'f1', repeat: { mode: 'forever' } }],
       canvasRegions: [{ id: 'r1', rect: { x: 0.1, y: 0.1, w: 0.2, h: 0.2 } }],
     });
-    expect(c.flows[0]!.repeat).toEqual({ mode: 'forever', times: 1, intervalMs: 0 });
+    expect(c.flows[0]!.repeat).toEqual({ mode: 'forever', times: 1, intervalMs: 0, fromStepId: '' });
     expect(c.canvasRegions[0]!.clickPoint).toEqual({ x: 0.5, y: 0.5 });
     expect(c.canvasRegions[0]!.binding.matchMode).toBe('exact');
   });

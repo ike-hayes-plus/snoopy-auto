@@ -7,6 +7,7 @@ import {
   DomComponentSchema,
   FlowSchema,
   PopupRuleSchema,
+  RecoveryRuleSchema,
   StepSchema,
   UserScriptSchema,
   VariableSchema,
@@ -16,6 +17,7 @@ import {
   type DomComponent,
   type Flow,
   type PopupRule,
+  type RecoveryRule,
   type Step,
   type StepType,
   type UserScript,
@@ -90,5 +92,7 @@ export function newStep(type: StepType, cfg: AppConfig): Step {
 
 export const newScript = (cfg: AppConfig, init: Partial<UserScript> = {}): UserScript =>
   UserScriptSchema.parse({ id: uid(), name: nextName('脚本 ', cfg.scripts), ...init });
+
+export const newRecoveryRule = (): RecoveryRule => RecoveryRuleSchema.parse({ id: uid(), condition: newCondition('domVisible') });
 
 export const newFlow = (cfg: AppConfig): Flow => FlowSchema.parse({ id: uid(), name: nextName('流程 ', cfg.flows) });

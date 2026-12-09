@@ -3,7 +3,7 @@
  */
 import { mkdir, readFile, stat } from 'node:fs/promises';
 import { join, relative, isAbsolute } from 'node:path';
-import { app, dialog, powerSaveBlocker, shell, WebContentsView, type BrowserWindow } from 'electron';
+import { app, dialog, Notification, powerSaveBlocker, shell, WebContentsView, type BrowserWindow } from 'electron';
 import type { BrowserState, DataEntryView, LoadConfigResult, LogEntry, RunnerState, ViewArea, WorkspaceState } from '../shared/ipc';
 import type { ComponentStatuses, OverlayEvent, PickMode } from '../shared/overlay';
 import { createDefaultConfig, type AppConfig } from '../shared/types';
@@ -12,6 +12,7 @@ import { DialogGuard } from './browser/dialogs';
 import { OverlayController } from './browser/overlay';
 import { ScriptHost } from './browser/scripts';
 import { EmbeddedSession, launchChrome, type BrowserSession } from './browser/sessions';
+import { KeepAliveTimer } from './keep-alive';
 import { FlowRunner } from './runner/flow-runner';
 import { RuntimeData } from './runtime-data';
 import { Workspace } from './workspace';
@@ -47,6 +48,14 @@ export class AppController {
   private view: WebContentsView | null = null;
   private viewArea: ViewArea | null = null;
   readonly runner: FlowRunner;
+  /** 会话保持：浏览器打开期间按配置定时执行 */
+  readonly keepAlive = new KeepAliveTimer({
+    getConfig: () => this.config,
+    getPage: () => this.session?.page ?? null,
+    getScripts: () => this.scripts,
+    getData: () => this.runtimeData,
+    log: (level, message) => this.log(level, message),
+  });
   private workspace: Workspace | null = null;
   private loadIssue: string | undefined;
 
@@ -81,6 +90,7 @@ export class AppController {
         return ctl.screenshotDir;
       },
       onLog: (e) => events.log(e),
+      notify: (title, body) => this.notify(title, body),
       onState: (s) => {
         events.runnerState(s);
         void this.overlay?.setLocked(s.status !== 'idle');
@@ -141,6 +151,7 @@ export class AppController {
     void this.overlay?.sync();
     void this.scripts?.syncAuto(this.config.scripts);
     void this.dialogs?.sync();
+    if (this.session) this.keepAlive.sync();
     return this.config;
   }
 
@@ -250,7 +261,14 @@ export class AppController {
     await this.attachPage(this.session);
     this.log('info', `浏览器已启动（${settings.kind === 'chrome' ? '外部 Chrome' : '内置浏览器'}，${settings.pageMode === 'h5' ? 'H5' : 'Web'} 模式，${settings.viewport.width}×${settings.viewport.height}）`);
     this.emitBrowserState();
+    this.keepAlive.sync();
     if (settings.url.trim()) await this.navigate(settings.url);
+  }
+
+  /** 系统通知（可在设置中关闭；日志已另行记录） */
+  private notify(title: string, body: string): void {
+    if (!this.config.notifications || !Notification.isSupported()) return;
+    new Notification({ title, body }).show();
   }
 
   /** 挂上页面级的标记层、脚本、对话框处理与事件监听（打开浏览器与崩溃恢复后各一次） */
@@ -355,6 +373,7 @@ export class AppController {
     const session = this.session;
     if (!session) return;
     if (this.runner.getState().status !== 'idle') await this.runner.stop();
+    this.keepAlive.stop();
     this.session = null;
     this.overlay?.dispose();
     this.overlay = null;

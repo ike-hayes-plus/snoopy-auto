@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { LogEntry, RunnerState } from '../shared/ipc';
-import type { AppConfig, Flow } from '../shared/types';
+import { FlowSchema, type AppConfig, type Flow } from '../shared/types';
 import { launchChrome, type BrowserSession } from '../electron/browser/sessions';
 import { FlowRunner } from '../electron/runner/flow-runner';
 import { startFixtures, type FixtureServers } from './fixtures/server';
@@ -99,12 +99,12 @@ describe('弹窗与遮挡', () => {
 describe('循环、暂停、单步、失败策略', () => {
   it('无限循环直到满足停止条件', async () => {
     const base = demoConfig(fx.host);
-    const loop: Flow = {
+    const loop: Flow = FlowSchema.parse({
       id: 'loop',
       name: '循环领奖',
       steps: [base.flows[0]!.steps.find((s) => s.id === 's7')!],
       repeat: { mode: 'forever', times: 1, intervalMs: 50, stopWhen: { kind: 'script', expression: 'window.claims >= 3', framePath: [], negate: false } },
-    };
+    });
     const h = await harness({ ...base, flows: [...base.flows, loop] });
     try {
       await h.runner.start('main');
@@ -120,7 +120,7 @@ describe('循环、暂停、单步、失败策略', () => {
 
   it('暂停期间不推进、不计超时，继续后完成；停止可打断暂停', async () => {
     const base = demoConfig(fx.host);
-    const flow: Flow = {
+    const flow: Flow = FlowSchema.parse({
       id: 'sleepy',
       name: '延时',
       steps: [
@@ -128,7 +128,7 @@ describe('循环、暂停、单步、失败策略', () => {
         { id: 'b', type: 'sleep', durationMs: 100, name: '', enabled: true, autoClosePopup: 'inherit', timeoutMs: 1000, onFailure: { policy: 'abort', retries: 2, retryIntervalMs: 0 } },
       ],
       repeat: { mode: 'once', times: 1, intervalMs: 0 },
-    };
+    });
     const h = await harness({ ...base, flows: [flow] });
     try {
       const t0 = Date.now();
@@ -161,7 +161,7 @@ describe('循环、暂停、单步、失败策略', () => {
       onFailure: { policy, retries: 2, retryIntervalMs: 50 },
       condition: { kind: 'script' as const, expression: 'false', framePath: [], negate: false },
     });
-    const flow = (id: string, policy: 'retry' | 'skip'): Flow => ({
+    const flow = (id: string, policy: 'retry' | 'skip'): Flow => FlowSchema.parse({
       id, name: id, steps: [failing(`${id}-1`, policy), { ...failing(`${id}-2`, 'skip'), condition: { kind: 'script', expression: 'true', framePath: [], negate: false } }],
       repeat: { mode: 'once', times: 1, intervalMs: 0 },
     });

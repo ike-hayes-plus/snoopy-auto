@@ -1,0 +1,213 @@
+/**
+ * 无人值守端到端（本机 Chrome 无头）：循环起点、失效检测与恢复、不限时等待、空闲告警、滚动、会话保持。
+ */
+import { mkdtemp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { LogEntry, RunnerState } from '../shared/ipc';
+import { AppConfigSchema, KEEP_ALIVE_DATA_KEY, type AppConfig } from '../shared/types';
+import { launchChrome, type BrowserSession } from '../electron/browser/sessions';
+import { KeepAliveTimer } from '../electron/keep-alive';
+import { FlowRunner } from '../electron/runner/flow-runner';
+import { RuntimeData } from '../electron/runtime-data';
+import { startFixtures, type FixtureServers } from './fixtures/server';
+
+let fx: FixtureServers;
+beforeAll(async () => {
+  fx = await startFixtures();
+});
+afterAll(() => fx.close());
+
+const script = (expression: string) => ({ kind: 'script' as const, expression });
+const until = (expression: string, extra: Record<string, unknown> = {}) => ({ type: 'wait', condition: script(expression), pollIntervalMs: 50, ...extra });
+
+async function harness(input: unknown) {
+  const config: AppConfig = AppConfigSchema.parse(input);
+  const session: BrowserSession = await launchChrome(config.browser, { headless: true });
+  const logs: LogEntry[] = [];
+  const states: RunnerState[] = [];
+  const notes: string[] = [];
+  const data = new RuntimeData();
+  const runner = new FlowRunner({
+    getSession: () => session,
+    getConfig: () => config,
+    getData: () => data,
+    screenshotDir: await mkdtemp(join(tmpdir(), 'snoopy-shot-')),
+    onLog: (e) => logs.push(e),
+    onState: (s) => states.push(s),
+    notify: (title, body) => notes.push(`${title}｜${body}`),
+  });
+  return { config, session, runner, logs, states, notes, data, text: () => logs.map((l) => `${l.level} ${l.message}`).join('\n') };
+}
+
+const until$ = async (fn: () => Promise<boolean>, ms = 5000) => {
+  const end = Date.now() + ms;
+  while (!(await fn())) {
+    if (Date.now() > end) throw new Error('等待超时');
+    await new Promise((r) => setTimeout(r, 50));
+  }
+};
+
+describe('循环起点', () => {
+  it('第一轮执行全部步骤，之后各轮从起点开始', async () => {
+    const h = await harness({
+      flows: [
+        {
+          id: 'f',
+          steps: [
+            { id: 'open', type: 'navigate', url: `${fx.host}/index.html` },
+            { id: 'login', ...until('(window.logins = (window.logins || 0) + 1) > 0') },
+            { id: 'bet', ...until('(window.bets = (window.bets || 0) + 1) > 0') },
+          ],
+          repeat: { mode: 'times', times: 3, intervalMs: 0, fromStepId: 'bet' },
+        },
+      ],
+    });
+    try {
+      await h.runner.start('f');
+      expect(await h.session.page.evaluate('[window.logins, window.bets]')).toEqual([1, 3]);
+      expect(h.text()).toContain('本轮开始（从步骤 3 循环）');
+      // 后续轮次中起点之前的步骤显示为已跳过
+      expect(h.states.at(-1)?.stepStatuses).toMatchObject({ open: 'skipped', login: 'skipped', bet: 'done' });
+    } finally {
+      await h.session.close();
+    }
+  }, 30_000);
+});
+
+describe('失效检测与恢复', () => {
+  const flow = (unattended: Record<string, unknown>) => ({
+    id: 'f',
+    name: '值守',
+    steps: [
+      { id: 'login', ...until('(window.expired = false, window.logins = (window.logins || 0) + 1) > 0') },
+      // 不限时等待：失效检测需要能中断它
+      { id: 'loop', ...until('window.done === true', { timeoutMs: 0 }) },
+    ],
+    repeat: { mode: 'once', fromStepId: 'loop' },
+    unattended: {
+      enabled: true,
+      checkIntervalMs: 200,
+      retryDelayMs: 0,
+      rules: [{ id: 'r', name: '会话过期', condition: script('window.expired === true'), restartFromStepId: 'login' }],
+      ...unattended,
+    },
+  });
+
+  it('不限时等待期间检测到失效 → 中断并从指定步骤恢复；恢复后继续等待', async () => {
+    const h = await harness({ flows: [flow({ idleAlertMs: 300, idleAlertDataKey: 'msg' })] });
+    try {
+      await h.session.page.goto(`${fx.host}/index.html`);
+      h.data.set('msg', { phase: 'shuffle' });
+      const run = h.runner.start('f');
+      await until$(() => h.session.page.evaluate('window.logins === 1'));
+      await h.session.page.evaluate('window.expired = true');
+      await until$(() => h.session.page.evaluate('window.logins === 2'));
+      // 恢复后的检测看到的是恢复后的状态，不会再次触发
+      await new Promise((r) => setTimeout(r, 600));
+      await h.session.page.evaluate('window.done = true');
+      await run;
+      expect(await h.session.page.evaluate('window.logins')).toBe(2);
+      expect(h.text()).toMatch(/检测到失效「会话过期」.*从步骤 1 重新执行（第 1\/3 次恢复）/);
+      expect(h.text()).toMatch(/本轮已持续 .* 仍未结束.*msg：\{"phase":"shuffle"\}/);
+      expect(h.notes.some((n) => n.includes('检测到失效'))).toBe(true);
+      expect(h.notes.some((n) => n.includes('长时间未完成'))).toBe(true);
+      expect(h.states.at(-1)).toMatchObject({ status: 'idle', error: undefined, stepStatuses: { login: 'done', loop: 'done' } });
+    } finally {
+      await h.session.close();
+    }
+  }, 30_000);
+
+  it('持续失效时连续恢复超过上限则中止并通知', async () => {
+    const h = await harness({ flows: [flow({ maxAttempts: 2, rules: [{ id: 'r', name: '一直失效', condition: script('true'), restartFromStepId: 'login' }] })] });
+    try {
+      await h.session.page.goto(`${fx.host}/index.html`);
+      await expect(h.runner.start('f')).rejects.toThrow(/已连续恢复 2 次仍未恢复正常/);
+      expect(await h.session.page.evaluate('window.logins')).toBe(3);
+      expect(h.notes.at(-1)).toMatch(/已中止/);
+    } finally {
+      await h.session.close();
+    }
+  }, 30_000);
+
+  it('循环起点之前的步骤不检测（登录前本就是“未登录”）', async () => {
+    const h = await harness({
+      flows: [
+        {
+          ...flow({ rules: [{ id: 'r', name: '未登录', condition: script('!window.loggedIn'), restartFromStepId: '' }] }),
+          steps: [
+            { id: 'pre', ...until('(window.pre = (window.pre || 0) + 1) > 0') },
+            { id: 'login', ...until('(window.loggedIn = true)') },
+            { id: 'loop', ...until('true') },
+          ],
+        },
+      ],
+    });
+    try {
+      await h.session.page.goto(`${fx.host}/index.html`);
+      await h.runner.start('f');
+      expect(await h.session.page.evaluate('window.pre')).toBe(1);
+      expect(h.text()).not.toContain('检测到失效');
+    } finally {
+      await h.session.close();
+    }
+  }, 30_000);
+});
+
+describe('滚动', () => {
+  it('滚动页面直到条件成立；滚动指定容器', async () => {
+    const h = await harness({
+      domComponents: [{ id: 'box', name: '列表', selector: '#box' }],
+      flows: [
+        {
+          id: 'f',
+          steps: [
+            { id: 'page', type: 'scroll', distance: 400, intervalMs: 50, until: script('window.scrollY >= 1500'), maxTimes: 10 },
+            { id: 'box', type: 'scroll', containerId: 'box', distance: 120 },
+          ],
+        },
+        { id: 'never', steps: [{ id: 'x', type: 'scroll', distance: 10, intervalMs: 0, until: script('false'), maxTimes: 2 }] },
+      ],
+    });
+    try {
+      await h.session.page.setContent('<div id="box" style="height:100px;overflow:auto"><div style="height:1000px"></div></div><div style="height:5000px"></div>');
+      await h.runner.start('f');
+      expect(await h.session.page.evaluate('[window.scrollY, document.getElementById("box").scrollTop]')).toEqual([1600, 120]);
+      expect(h.text()).toContain('滚动 4 次后条件成立');
+      await expect(h.runner.start('never')).rejects.toThrow(/滚动 2 次后条件仍未满足/);
+    } finally {
+      await h.session.close();
+    }
+  }, 30_000);
+});
+
+describe('会话保持', () => {
+  it('请求成功 / 失败写入运行数据，失败记警告，恢复后提示', async () => {
+    let url = `${fx.host}/index.html`;
+    const config = () => AppConfigSchema.parse({ keepAlive: { enabled: true, action: 'request', url } });
+    const session = await launchChrome(config().browser, { headless: true });
+    const data = new RuntimeData();
+    const logs: string[] = [];
+    const timer = new KeepAliveTimer({
+      getConfig: config,
+      getPage: () => session.page,
+      getScripts: () => null,
+      getData: () => data,
+      log: (level, message) => logs.push(`${level} ${message}`),
+    });
+    try {
+      await session.page.goto(`${fx.host}/index.html`);
+      expect(await timer.tick()).toMatchObject({ ok: true, status: 200 });
+      url = '/missing';
+      expect(await timer.tick()).toMatchObject({ ok: false, status: 404, error: 'HTTP 404' });
+      expect(data.get(KEEP_ALIVE_DATA_KEY)?.value).toMatchObject({ ok: false, status: 404 });
+      url = '/index.html';
+      await timer.tick();
+      expect(logs).toEqual(['warn 会话保持失败：HTTP 404', 'info 会话保持已恢复正常']);
+    } finally {
+      timer.stop();
+      await session.close();
+    }
+  }, 30_000);
+});

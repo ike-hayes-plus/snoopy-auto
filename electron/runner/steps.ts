@@ -24,6 +24,12 @@ function must<T>(p: Probe<T>): T {
   return p.value;
 }
 
+/** 延时时长：maxDurationMs 大于 durationMs 时在两者之间随机（含两端） */
+export function sleepDuration(step: { durationMs: number; maxDurationMs: number }, random = Math.random): number {
+  if (step.maxDurationMs <= step.durationMs) return step.durationMs;
+  return step.durationMs + Math.floor(random() * (step.maxDurationMs - step.durationMs + 1));
+}
+
 export async function executeStep(ctx: RunContext, step: Step, guard: PopupGuard): Promise<void> {
   const guardOn = popupEnabled(ctx, step.autoClosePopup);
   const sweep = async () => {
@@ -70,9 +76,37 @@ export async function executeStep(ctx: RunContext, step: Step, guard: PopupGuard
       must(await checkCondition(ctx, step.condition));
       return;
 
-    case 'sleep':
-      await sleep(ctx, step.durationMs);
+    case 'sleep': {
+      const ms = sleepDuration(step);
+      if (step.maxDurationMs > step.durationMs) ctx.log('info', `随机延时 ${ms}ms`);
+      await sleep(ctx, ms);
       return;
+    }
+
+    case 'scroll': {
+      const container = step.containerId ? findDom(ctx, step.containerId) : null;
+      const scrollOnce = async () => {
+        await sweep();
+        if (container) {
+          await domLocator(ctx, container).evaluate((el, d) => el.scrollBy(0, d), step.distance, { timeout: step.timeoutMs });
+        } else {
+          await ctx.page.evaluate((d) => (document.scrollingElement ?? document.documentElement).scrollBy(0, d), step.distance);
+        }
+      };
+      if (!step.until) return scrollOnce();
+      for (let n = 0; ; n++) {
+        await ctx.waitIfPaused();
+        const r = await checkCondition(ctx, step.until);
+        ctx.progress?.();
+        if (r.ok) {
+          if (n > 0) ctx.log('info', `滚动 ${n} 次后条件成立`);
+          return;
+        }
+        if (n >= step.maxTimes) throw new Error(`滚动 ${step.maxTimes} 次后条件仍未满足：${r.reason}`);
+        await scrollOnce();
+        await sleep(ctx, step.intervalMs);
+      }
+    }
 
     case 'pressKey':
       if (!step.key.trim()) throw new Error('未设置按键');

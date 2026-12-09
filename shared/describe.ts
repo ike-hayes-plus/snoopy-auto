@@ -18,6 +18,7 @@ export const STEP_TYPE_LABEL: Record<StepType, string> = {
   injectScript: '注入脚本',
   waitData: '等待数据更新',
   clearData: '清空数据',
+  scroll: '滚动',
 };
 
 /** 运行数据比较的描述：round.status 等于 open */
@@ -85,7 +86,12 @@ export function describeStep(cfg: Lookup, step: Step): string {
     case 'assert':
       return `断言 ${describeCondition(cfg, step.condition)}`;
     case 'sleep':
-      return `延时 ${step.durationMs}ms`;
+      return step.maxDurationMs > step.durationMs ? `随机延时 ${step.durationMs}–${step.maxDurationMs}ms` : `延时 ${step.durationMs}ms`;
+    case 'scroll': {
+      const where = step.containerId ? domLabel(cfg, step.containerId) : '页面';
+      const dir = step.distance >= 0 ? `向下 ${step.distance}px` : `向上 ${-step.distance}px`;
+      return step.until ? `滚动${where}${dir}，直到 ${describeCondition(cfg, step.until)}（最多 ${step.maxTimes} 次）` : `滚动${where}${dir}`;
+    }
     case 'pressKey':
       return `按键 ${step.key}`;
     case 'screenshot':

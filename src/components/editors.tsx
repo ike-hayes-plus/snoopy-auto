@@ -123,11 +123,11 @@ export function TargetSelect({ value, onChange }: { value: Target; onChange(v: T
   );
 }
 
-export function DomSelect({ value, onChange }: { value: string; onChange(id: string): void }) {
+export function DomSelect({ value, onChange, emptyLabel = '（请选择 DOM 组件）' }: { value: string; onChange(id: string): void; emptyLabel?: string }) {
   const { config } = useStore();
   return (
     <Select value={value} onChange={(e) => onChange(e.target.value)}>
-      <option value="">（请选择 DOM 组件）</option>
+      <option value="">{emptyLabel}</option>
       {config.domComponents.map((c) => (
         <option key={c.id} value={c.id}>
           {c.name || c.selector}
