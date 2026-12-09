@@ -40,6 +40,7 @@ const api: SnoopyApi = {
   deleteRuntimeData: (key) => ipcRenderer.invoke(IPC.deleteRuntimeData, key),
   clearRuntimeData: () => ipcRenderer.invoke(IPC.clearRuntimeData),
   onRuntimeData: (cb) => subscribe(IPC.evRuntimeData, cb),
+  switchAccount: (id) => ipcRenderer.invoke(IPC.switchAccount, id),
   listDatasets: () => ipcRenderer.invoke(IPC.listDatasets),
   datasetRows: (name, limit) => ipcRenderer.invoke(IPC.datasetRows, name, limit),
   exportDataset: (name) => ipcRenderer.invoke(IPC.exportDataset, name),

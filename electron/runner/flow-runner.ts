@@ -39,6 +39,10 @@ export interface FlowRunnerDeps {
   getData?(): RuntimeData | null;
   /** 页面崩溃或卡死后换上新页面；未提供时直接中止 */
   recoverPage?(reason: string): Promise<void>;
+  /** 当前账号 id；未配置账号时为 null */
+  getAccountId?(): string | null;
+  /** 换成指定账号的浏览器会话（运行数据随之清空），完成后 getConfig 返回按新账号覆盖变量的配置 */
+  switchAccount?(accountId: string): Promise<void>;
   getConfig(): AppConfig;
   screenshotDir: string;
   onLog(entry: LogEntry): void;
@@ -115,6 +119,8 @@ export class FlowRunner {
   private ruleErrors = new Set<string>();
   /** 本次运行中各步骤已执行过的 onceKey */
   private executedKeys = new Map<string, Set<string>>();
+  /** 本次运行中被换号规则标记为用尽的账号 */
+  private exhausted = new Set<string>();
 
   constructor(private readonly deps: FlowRunnerDeps) {}
 
@@ -230,6 +236,7 @@ export class FlowRunner {
     const title = flow.name || flow.id;
     this.log('info', `开始执行流程「${title}」`);
     this.executedKeys.clear();
+    this.exhausted.clear();
     let recoveries = 0;
     /** 连续失效恢复次数；完整跑完一轮清零 */
     let attempts = 0;
@@ -288,7 +295,9 @@ export class FlowRunner {
               await this.runStep(ctx, step, index, guard, monitor ? flow : null);
             } catch (e) {
               if (!(e instanceof RecoveryNeeded)) throw e;
-              index = await this.recover(ctx, flow, e, ++attempts);
+              const r = await this.recover(ctx, flow, e, ++attempts);
+              index = r.index;
+              if (r.switched) attempts = 0; // 新账号重新计数
               continue;
             }
             if (this.stepMode) this.pause();
@@ -490,25 +499,57 @@ export class FlowRunner {
   }
 
   /** 失效恢复：超过上限则中止；否则等待递增的间隔，返回重新执行的步骤下标 */
-  private async recover(ctx: RunContext, flow: Flow, e: RecoveryNeeded, attempt: number): Promise<number> {
+  private async recover(ctx: RunContext, flow: Flow, e: RecoveryNeeded, attempt: number): Promise<{ index: number; switched: boolean }> {
     const u = flow.unattended;
     const title = flow.name || flow.id;
-    if (attempt > u.maxAttempts) throw new AbortRun(`失效规则「${e.ruleName}」持续成立，已连续恢复 ${u.maxAttempts} 次仍未恢复正常`);
     let target = e.rule.restartFromStepId ? flow.steps.findIndex((s) => s.id === e.rule.restartFromStepId) : 0;
     if (target < 0) {
       this.log('warn', `失效规则「${e.ruleName}」的恢复起点步骤已删除，改为从第一步开始`);
       target = 0;
     }
+    if (e.rule.action === 'nextAccount') {
+      if (u.autoSwitchAccount) return { index: await this.nextAccount(ctx, flow, e, target), switched: true };
+      if (!this.ruleErrors.has(`${e.rule.id}:switch`)) {
+        this.ruleErrors.add(`${e.rule.id}:switch`);
+        this.log('warn', `失效规则「${e.ruleName}」设为换号，但未开启“允许自动换号”，按重新执行处理`);
+      }
+    }
+    if (attempt > u.maxAttempts) throw new AbortRun(`失效规则「${e.ruleName}」持续成立，已连续恢复 ${u.maxAttempts} 次仍未恢复正常`);
     const delay = Math.min(u.retryDelayMs * 3 ** (attempt - 1), MAX_RETRY_DELAY_MS);
     const plan = `${duration(delay)}后从步骤 ${target + 1} 重新执行（第 ${attempt}/${u.maxAttempts} 次恢复）`;
     this.log('warn', `${e.message}，${plan}`);
     this.deps.notify?.(`流程「${title}」检测到失效`, `${e.ruleName}：${plan}`);
     await this.failureShot(ctx, `失效_${e.ruleName}`);
     await sleep(ctx, delay);
+    this.resetFrom(flow, target);
+    return { index: target, switched: false };
+  }
+
+  /** 换号：当前账号标记为用尽，按顺序换到下一个启用且未用尽的账号；都用尽则中止 */
+  private async nextAccount(ctx: RunContext, flow: Flow, e: RecoveryNeeded, target: number): Promise<number> {
+    const accounts = ctx.config.accounts.filter((a) => a.enabled);
+    if (!this.deps.switchAccount || !accounts.length) throw new AbortRun(`失效规则「${e.ruleName}」要求换号，但方案中没有启用的账号`);
+    const label = (id: string | null) => accounts.find((a) => a.id === id)?.name || '未命名账号';
+    const cur = this.deps.getAccountId?.() ?? null;
+    if (cur) this.exhausted.add(cur);
+    const at = accounts.findIndex((a) => a.id === cur);
+    const next = [...accounts.slice(at + 1), ...accounts.slice(0, at + 1)].find((a) => !this.exhausted.has(a.id));
+    if (!next) throw new AbortRun(`失效规则「${e.ruleName}」成立，${accounts.length} 个账号均已用尽`);
+    const plan = `账号「${label(cur)}」已用尽，换到账号「${label(next.id)}」，从步骤 ${target + 1} 重新执行`;
+    this.log('warn', `${e.message}，${plan}`);
+    this.deps.notify?.(`流程「${flow.name || flow.id}」自动换号`, `${e.ruleName}：${plan}`);
+    await this.failureShot(ctx, `换号_${e.ruleName}`);
+    await this.deps.switchAccount(next.id);
+    // 之后的步骤按新账号的变量取值
+    ctx.config = this.deps.getConfig();
+    this.resetFrom(flow, target);
+    return target;
+  }
+
+  private resetFrom(flow: Flow, target: number): void {
     this.setState({
       stepStatuses: { ...this.state.stepStatuses, ...Object.fromEntries(flow.steps.slice(target).map((s) => [s.id, 'pending'] as const)) },
     });
-    return target;
   }
 
   /** 空闲告警：本轮执行时长（不含暂停）超过设定值时告警一次 */

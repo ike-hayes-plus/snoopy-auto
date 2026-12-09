@@ -55,10 +55,14 @@ describe('多方案存储', () => {
         { id: 'u', name: '账号', value: 'user' },
         { id: 'p', name: '密码', value: 'secret', kind: 'secret' },
       ],
+      accounts: [{ id: 'a1', name: '甲', values: { u: 'user_a', p: 'pass_a' } }],
     });
     const out = join(dir, '导出.snoopy.json');
     await ws.exportTo(ws.activeId, out, false);
-    expect(await readFile(out, 'utf8')).not.toContain('"value": "secret"');
+    const text = await readFile(out, 'utf8');
+    expect(text).not.toContain('"value": "secret"');
+    expect(text).not.toContain('pass_a'); // 账号里的密码类变量值同样清空
+    expect(text).toContain('user_a');
     const imported = await ws.importFrom(out);
     expect(imported.name).toBe('默认方案 (2)');
     const cfg = (await ws.load(imported.id)).config;

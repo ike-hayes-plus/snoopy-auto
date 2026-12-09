@@ -2,6 +2,7 @@
  * 新建实体的默认值。统一经 schema 解析，保证与主进程校验一致。
  */
 import {
+  AccountSchema,
   CanvasRegionSchema,
   ConditionSchema,
   DomComponentSchema,
@@ -11,6 +12,7 @@ import {
   StepSchema,
   UserScriptSchema,
   VariableSchema,
+  type Account,
   type AppConfig,
   type CanvasRegion,
   type Condition,
@@ -42,6 +44,8 @@ export function pathOf(url: string | undefined): string {
     return '';
   }
 }
+
+export const newAccount = (cfg: AppConfig): Account => AccountSchema.parse({ id: uid(), name: nextName('账号', cfg.accounts) });
 
 export const newVariable = (cfg: AppConfig): Variable =>
   VariableSchema.parse({ id: uid(), name: nextName('变量', cfg.variables) });

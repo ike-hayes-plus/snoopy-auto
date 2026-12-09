@@ -1,13 +1,13 @@
 /**
- * 左侧栏：环境与变量、DOM 组件、Canvas 组件、弹窗关闭、会话保持与通知。
+ * 左侧栏：环境与变量、账号、DOM 组件、Canvas 组件、弹窗关闭、会话保持与通知。
  */
-import { Eye, EyeOff, Pencil, Pipette, Plus, Crosshair, SquareDashedMousePointer, Trash2, MousePointerClick, ShieldX } from 'lucide-react';
+import { Eye, EyeOff, UserRound, Pencil, Pipette, Plus, Crosshair, SquareDashedMousePointer, Trash2, MousePointerClick, ShieldX } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { KEEP_ALIVE_DATA_KEY, type CloseAction } from '../../shared/types';
-import { newDom, newPopupRule, newRegion, newVariable } from '../lib/factory';
+import { newAccount, newDom, newPopupRule, newRegion, newVariable } from '../lib/factory';
 import { useStore } from '../store';
 import { BindingEditor, ConditionEditor, FramePathEditor, TargetSelect } from './editors';
-import { variableNameIssue } from '../../shared/variables';
+import { resolveAccount, variableNameIssue } from '../../shared/variables';
 import { Badge, Button, Card, Check, cx, Field, IconButton, Input, NumberInput, Section, Select, StatusBadge, Toggle } from './ui';
 
 /** 展开状态：新采集/新建的条目自动展开 */
@@ -85,6 +85,106 @@ function VariablesSection() {
               </div>
               {issue && <p className="mt-0.5 px-1 text-[11px] text-red-400">{issue}</p>}
             </div>
+          );
+        })}
+      </div>
+    </Section>
+  );
+}
+
+// ───────────────────────── 账号 ─────────────────────────
+
+function AccountsSection() {
+  const { config, update, browser } = useStore();
+  const [expanded, toggle, setExpanded] = useExpanded(config.accounts.map((a) => a.id));
+  const [shown, setShown] = useState<Record<string, boolean>>({});
+  const current = browser.open ? browser.accountId : resolveAccount(config.accounts, config.activeAccountId)?.id;
+  return (
+    <Section
+      title="账号"
+      actions={
+        <Button
+          className="h-7 px-2"
+          onClick={() =>
+            update((d) => {
+              const a = newAccount(d);
+              d.accounts.push(a);
+              setExpanded(a.id);
+            })
+          }
+        >
+          <Plus size={14} />
+          添加账号
+        </Button>
+      }
+    >
+      {config.accounts.length === 0 && (
+        <p className="text-[12px] leading-snug text-slate-500">
+          同一方案要换着用多个账号时添加。每个账号可覆盖上面变量的值（如账号、密码），内置浏览器的登录状态按账号分开保存；顶部可切换，流程中也可按失效规则自动换号。
+        </p>
+      )}
+      <div className="space-y-2">
+        {config.accounts.map((a, i) => {
+          const set = (mut: (x: typeof a) => void) => update((d) => mut(d.accounts[i]!));
+          return (
+            <Card
+              key={a.id}
+              expanded={expanded === a.id}
+              accent={expanded === a.id}
+              header={
+                <>
+                  <UserRound size={15} className={cx('shrink-0', a.enabled ? 'text-blue-400' : 'text-slate-600')} />
+                  <button type="button" className="min-w-0 flex-1 truncate text-left text-[13px] text-slate-100" onClick={() => toggle(a.id)}>
+                    {a.name || '未命名账号'}
+                  </button>
+                  {a.id === current && <Badge tone="blue">当前</Badge>}
+                  <Toggle color="blue" checked={a.enabled} label="启用账号" onChange={(v) => set((x) => void (x.enabled = v))} />
+                  <IconButton title="编辑" onClick={() => toggle(a.id)}>
+                    <Pencil size={14} />
+                  </IconButton>
+                  <IconButton title="删除账号" onClick={() => confirm(`删除账号「${a.name}」？`) && update((d) => void d.accounts.splice(i, 1))}>
+                    <Trash2 size={14} />
+                  </IconButton>
+                </>
+              }
+            >
+              <Field label="名称">
+                <Input aria-label="账号名称" value={a.name} onChange={(e) => set((x) => void (x.name = e.target.value))} />
+              </Field>
+              <Field label="变量取值（留空沿用上面的默认值）">
+                <div className="space-y-1.5">
+                  {config.variables.length === 0 && <p className="text-[12px] text-slate-500">先在“环境与变量配置”中添加变量（如 账号、密码）。</p>}
+                  {config.variables.map((v) => {
+                    const key = `${a.id}:${v.id}`;
+                    const masked = v.kind === 'secret' && !shown[key];
+                    return (
+                      <div key={v.id} className="flex items-center gap-1.5">
+                        <span className="w-[76px] shrink-0 truncate px-1 text-[12.5px] text-slate-400" title={v.name}>
+                          {v.name || '（未命名）'}
+                        </span>
+                        <Input
+                          aria-label={`账号变量 ${v.name}`}
+                          type={masked ? 'password' : 'text'}
+                          value={a.values[v.id] ?? ''}
+                          placeholder={masked ? '沿用默认' : v.value || '沿用默认'}
+                          onChange={(e) =>
+                            set((x) => {
+                              if (e.target.value) x.values[v.id] = e.target.value;
+                              else delete x.values[v.id];
+                            })
+                          }
+                        />
+                        {v.kind === 'secret' && (
+                          <IconButton title={shown[key] ? '隐藏' : '显示'} onClick={() => setShown((s) => ({ ...s, [key]: !s[key] }))}>
+                            {shown[key] ? <EyeOff size={14} /> : <Eye size={14} />}
+                          </IconButton>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </Field>
+            </Card>
           );
         })}
       </div>
@@ -460,6 +560,7 @@ export function LeftPanel() {
   return (
     <aside className="flex w-[360px] shrink-0 flex-col overflow-y-auto border-r border-line bg-panel">
       <VariablesSection />
+      <AccountsSection />
       <DomSection />
       <CanvasSection />
       <PopupSection />

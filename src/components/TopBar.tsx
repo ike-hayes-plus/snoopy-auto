@@ -1,9 +1,10 @@
 /**
  * 顶部栏：浏览器 / H5 / 分辨率 / 网址 / 开关 / 运行控制与状态。
  */
-import { Eye, FileCode2, FolderOpen, Layers, Monitor, Pause, Play, Power, ShieldCheck, Square, StepForward } from 'lucide-react';
+import { Eye, UserRound, FileCode2, FolderOpen, Layers, Monitor, Pause, Play, Power, ShieldCheck, Square, StepForward } from 'lucide-react';
 import { useState } from 'react';
 import type { BrowserSettings } from '../../shared/types';
+import { resolveAccount } from '../../shared/variables';
 import { api } from '../lib/api';
 import { useStore } from '../store';
 import { Button, cx, Input, NumberInput, Segmented, Select, Toggle } from './ui';
@@ -29,6 +30,8 @@ export function TopBar() {
   const presetKey = `${settings.viewport.width}x${settings.viewport.height}`;
   const isPreset = PRESETS.some((p) => `${p.w}x${p.h}` === presetKey);
   const [custom, setCustom] = useState(!isPreset);
+  // 浏览器开着时显示会话实际所属的账号（打开时还没有账号则为空）
+  const currentAccountId = browser.open ? (browser.accountId ?? '') : (resolveAccount(config.accounts, config.activeAccountId)?.id ?? '');
 
   /** 修改浏览器设置；需要重开的情况（换浏览器、外部 Chrome 改视口）自动重开 */
   const setBrowser = async (patch: Partial<BrowserSettings>) => {
@@ -181,6 +184,36 @@ export function TopBar() {
           <Button className="h-7 px-2" onClick={() => store.setSchemeDialog(true)}>
             管理
           </Button>
+          {config.accounts.length > 0 && (
+            <>
+              <UserRound size={14} className="ml-2 text-slate-400" />
+              <Select
+                aria-label="当前账号"
+                className="h-7 w-[120px] py-0"
+                value={currentAccountId}
+                disabled={!idle}
+                title={idle ? '切换账号（浏览器开着时换成该账号的登录状态）' : '流程运行中，不能切换账号'}
+                onChange={async (e) => {
+                  const id = e.target.value;
+                  update((d) => void (d.activeAccountId = id));
+                  await flush();
+                  await run(() => api().switchAccount(id));
+                }}
+              >
+                {!currentAccountId && (
+                  <option value="" disabled>
+                    （未选择）
+                  </option>
+                )}
+                {config.accounts.map((a) => (
+                  <option key={a.id} value={a.id} disabled={!a.enabled}>
+                    {a.name || '未命名账号'}
+                    {a.enabled ? '' : '（已停用）'}
+                  </option>
+                ))}
+              </Select>
+            </>
+          )}
         </div>
         <label className="flex items-center gap-2 text-slate-300">
           <Layers size={14} className="text-slate-400" />

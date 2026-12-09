@@ -1,4 +1,4 @@
-import type { Variable } from './types';
+import type { Account, Variable } from './types';
 
 const PLACEHOLDER = /\{\{\s*([^{}]+?)\s*\}\}/g;
 
@@ -21,6 +21,17 @@ export interface InterpolateResult {
  * 替换 {{变量名}}；同名变量取第一个。
  * @param extra 变量中没有时的补充取值（如 {{data.xxx}} 运行数据），返回 undefined 视为未定义
  */
+/** 当前账号覆盖后的变量（非空才覆盖） */
+export function variablesFor(variables: readonly Variable[], account: Account | null | undefined): Variable[] {
+  if (!account) return [...variables];
+  return variables.map((v) => (account.values[v.id] ? { ...v, value: account.values[v.id]! } : v));
+}
+
+/** 解析当前账号：指定的且启用的，否则第一个启用的；没有账号时为 null */
+export function resolveAccount(accounts: readonly Account[], id: string | null | undefined): Account | null {
+  return accounts.find((a) => a.id === id && a.enabled) ?? accounts.find((a) => a.enabled) ?? null;
+}
+
 export function interpolate(template: string, variables: readonly Variable[], extra?: (name: string) => string | undefined): InterpolateResult {
   const values = new Map<string, string>();
   for (const v of variables) {

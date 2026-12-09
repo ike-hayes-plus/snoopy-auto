@@ -169,7 +169,11 @@ export class Workspace {
   async exportTo(id: string, path: string, includeSecrets: boolean): Promise<void> {
     const { name } = this.meta(id);
     const { config } = await this.load(id);
-    if (!includeSecrets) config.variables = config.variables.map((v) => (v.kind === 'secret' ? { ...v, value: '' } : v));
+    if (!includeSecrets) {
+      const secret = new Set(config.variables.filter((v) => v.kind === 'secret').map((v) => v.id));
+      config.variables = config.variables.map((v) => (secret.has(v.id) ? { ...v, value: '' } : v));
+      config.accounts = config.accounts.map((a) => ({ ...a, values: Object.fromEntries(Object.entries(a.values).filter(([k]) => !secret.has(k))) }));
+    }
     await writeJsonAtomic(path, { format: EXPORT_FORMAT, version: 1, name, config });
   }
 

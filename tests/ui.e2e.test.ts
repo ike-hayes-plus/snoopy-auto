@@ -318,6 +318,48 @@ it('循环起点、无人值守失效规则与会话保持：界面编辑后保�
   await ui.getByText(/会话保持已开启：每 10 分钟请求 \/api\/ping/).waitFor();
 });
 
+it('账号：按账号覆盖变量，切换时换成该账号的会话，登录状态（存储）按账号隔离并保留', async () => {
+  const who = async (set?: string) => {
+    const p = await viewPage();
+    await p.waitForLoadState('domcontentloaded');
+    return p.evaluate((v) => {
+      if (v) localStorage.setItem('who', v);
+      return localStorage.getItem('who');
+    }, set);
+  };
+  await who('default');
+  const add = ui.getByRole('button', { name: '添加账号' });
+  await add.click();
+  await add.click();
+  await ui.getByLabel('账号变量 测试账号').fill('user_b');
+  const pick = async (name: string) => {
+    const done = ui.getByText(`[${name}] 已切换到账号「${name}」`);
+    const before = await done.count();
+    await ui.getByLabel('当前账号', { exact: true }).selectOption({ label: name });
+    await expect.poll(() => done.count()).toBe(before + 1);
+  };
+  await pick('账号1');
+  expect(await who()).toBeNull();
+  await who('a1');
+  await pick('账号2');
+  expect(await who()).toBeNull();
+  await pick('账号1');
+  expect(await who()).toBe('a1');
+  await expect
+    .poll(async () => {
+      const c = await savedConfig();
+      return [c.accounts.map((a) => a.name), c.accounts[1]!.values[c.variables.find((v) => v.name === '测试账号')!.id], c.activeAccountId === c.accounts[0]!.id];
+    })
+    .toEqual([['账号1', '账号2'], 'user_b', true]);
+
+  // 清理：删除账号（确认框自动确定）
+  ui.on('dialog', (d) => void d.accept().catch(() => undefined));
+  await ui.getByRole('button', { name: '删除账号' }).first().click();
+  await ui.getByRole('button', { name: '删除账号' }).first().click();
+  await expect.poll(async () => (await savedConfig()).accounts.length).toBe(0);
+  ui.removeAllListeners('dialog');
+}, 60_000);
+
 it('执行日志按天写入数据目录 logs/', async () => {
   const dir = join(dataDir, 'logs');
   const files = (await readdir(dir)).filter((f) => /^\d{4}-\d{2}-\d{2}\.log$/.test(f));

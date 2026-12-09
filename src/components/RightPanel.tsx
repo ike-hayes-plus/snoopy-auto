@@ -314,12 +314,21 @@ function UnattendedEditor({ flow, onChange }: { flow: Flow; onChange(f: Flow): v
               <Field label="条件成立视为失效">
                 <ConditionEditor value={rule.condition} onChange={(condition) => setRule(i, { condition })} />
               </Field>
-              <Field label="恢复：从此步骤重新执行">
-                <Select aria-label="恢复起点" value={flow.steps.some((s) => s.id === rule.restartFromStepId) ? rule.restartFromStepId : ''} onChange={(e) => setRule(i, { restartFromStepId: e.target.value })}>
-                  <option value="">步骤 1（从头执行）</option>
-                  {stepOptions}
-                </Select>
-              </Field>
+              <div className="grid grid-cols-2 gap-2">
+                <Field label="恢复动作">
+                  <Select aria-label="恢复动作" value={rule.action} onChange={(e) => setRule(i, { action: e.target.value as typeof rule.action })}>
+                    <option value="restart">重新执行</option>
+                    <option value="nextAccount">换下一个账号</option>
+                  </Select>
+                </Field>
+                <Field label="从此步骤开始">
+                  <Select aria-label="恢复起点" value={flow.steps.some((s) => s.id === rule.restartFromStepId) ? rule.restartFromStepId : ''} onChange={(e) => setRule(i, { restartFromStepId: e.target.value })}>
+                    <option value="">步骤 1（从头执行）</option>
+                    {stepOptions}
+                  </Select>
+                </Field>
+              </div>
+              {rule.action === 'nextAccount' && !u.autoSwitchAccount && <p className="text-[11.5px] text-amber-300">未开启下方“允许自动换号”，命中时按重新执行处理。</p>}
             </div>
           ))}
           <Button className="w-full" onClick={() => set({ rules: [...u.rules, newRecoveryRule()] })}>
@@ -334,6 +343,11 @@ function UnattendedEditor({ flow, onChange }: { flow: Flow; onChange(f: Flow): v
               <NumberInput min={1} value={u.maxAttempts} onValue={(v) => set({ maxAttempts: Math.max(1, Math.round(v)) })} />
             </Field>
           </div>
+          <Check
+            checked={u.autoSwitchAccount}
+            onChange={(autoSwitchAccount) => set({ autoSwitchAccount })}
+            label="允许自动换号：“换下一个账号”的规则命中时，当前账号标记为用尽，换到下一个启用的账号（在左栏“账号”中配置）"
+          />
           <Field label="恢复前等待（秒）" hint="第 n 次连续恢复等待 该值 × 3^(n-1)，最长 30 分钟；超过上限中止并通知，避免频繁重登被风控">
             <NumberInput min={0} value={u.retryDelayMs / 1000} onValue={(v) => set({ retryDelayMs: Math.max(0, Math.round(v * 1000)) })} />
           </Field>

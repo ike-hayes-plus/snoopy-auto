@@ -84,7 +84,15 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
 - **失败截图**：步骤最终失败（跳过或中止）时自动截图到 `screenshots/<方案id>/失败_*.png`，只保留最近 100 张。
 - **防休眠**：运行期间阻止系统休眠。
 
-## 5.1 会话保持
+## 5.1 账号
+
+- `config.accounts`：每个账号是一组按变量 id 的取值覆盖（非空才覆盖）。主进程用 `effectiveConfig()` 生成覆盖后的配置，交给执行器、标记层、会话保持和打开网址使用；配置与账号不变时返回同一对象，执行器不会误判为“配置已更新”。
+- 当前账号：浏览器开着时为会话所属账号；打开时还没有账号则为空，沿用默认变量和按方案的登录状态。浏览器关着时为界面选择的账号（`activeAccountId`）。
+- 会话隔离：内置浏览器的分区为 `persist:snoopy-<方案id>-<账号id>`，未配置账号时为 `persist:snoopy-<方案id>`。外部 Chrome 每次都是新上下文。
+- 换会话（`replaceSession`）：手动切换和自动换号共用。先停会话保持、卸下页面级功能、清空运行数据、关闭旧会话，再用新账号的分区打开，并打开起始网址。不停止执行器；期间页面关闭事件不触发“浏览器已关闭”。执行器的 `ctx.page / scripts / data` 都是取值函数，自动指向新会话。
+- 自动换号（`unattended.autoSwitchAccount`，默认关）：规则动作为 `nextAccount` 时，当前账号加入本次运行的“用尽”集合，按配置顺序找下一个启用且未用尽的账号，调用 `switchAccount`，随后把 `ctx.config` 换成新账号的配置，从恢复起点继续。连续恢复计数清零；都用尽则中止。未开启时这类规则按 `restart` 处理，并提示一次。
+
+## 5.2 会话保持
 
 - `electron/keep-alive.ts` 的 `KeepAliveTimer`：随浏览器打开开始计时，关闭时停止；保存配置时只有会话保持设置变化才重新计时。与流程是否运行无关。
 - 请求方式在页面内 `fetch(url, { credentials: 'include' })`，自动带上站点 Cookie，相对地址按当前页解析，单次 30 秒超时。

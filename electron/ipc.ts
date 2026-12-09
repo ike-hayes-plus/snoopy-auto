@@ -53,6 +53,7 @@ export function registerIpc(win: BrowserWindow, ctl: AppController, isAppUrl: (u
   handle(IPC.getRuntimeData, () => ctl.runtimeData?.view() ?? []);
   handle(IPC.deleteRuntimeData, (key: unknown) => void ctl.runtimeData?.delete(z.string().parse(key)));
   handle(IPC.clearRuntimeData, () => ctl.runtimeData?.clear());
+  handle(IPC.switchAccount, (id: unknown) => ctl.switchAccount(z.string().parse(id)));
   handle(IPC.listDatasets, () => ctl.datasets.list());
   handle(IPC.datasetRows, (name: unknown, limit: unknown) => ctl.datasets.rows(z.string().parse(name), z.number().int().min(1).max(MAX_LIST).parse(limit)));
   handle(IPC.exportDataset, (name: unknown) => ctl.exportDataset(z.string().parse(name)));

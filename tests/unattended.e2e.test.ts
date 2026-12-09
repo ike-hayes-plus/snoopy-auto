@@ -11,6 +11,7 @@ import { launchChrome, type BrowserSession } from '../electron/browser/sessions'
 import { KeepAliveTimer } from '../electron/keep-alive';
 import { FlowRunner } from '../electron/runner/flow-runner';
 import { RuntimeData } from '../electron/runtime-data';
+import { resolveAccount, variablesFor } from '../shared/variables';
 import { startFixtures, type FixtureServers } from './fixtures/server';
 
 let fx: FixtureServers;
@@ -208,6 +209,98 @@ describe('会话保持', () => {
     } finally {
       timer.stop();
       await session.close();
+    }
+  }, 30_000);
+});
+
+describe('自动换号', () => {
+  /** 模拟控制器：当前账号与按账号覆盖变量后的配置 */
+  async function accountHarness(autoSwitchAccount: boolean) {
+    const base = AppConfigSchema.parse({
+      variables: [{ id: 'u', name: '账号', value: 'default' }],
+      accounts: [
+        { id: 'a', name: '甲', values: { u: 'ua' } },
+        { id: 'x', name: '停用', enabled: false, values: { u: 'ux' } },
+        { id: 'b', name: '乙', values: { u: 'ub' } },
+      ],
+      flows: [
+        {
+          id: 'f',
+          steps: [
+            { id: 'login', type: 'navigate', url: `${fx.host}/index.html#{{账号}}` },
+            { id: 'seen', ...until('(window.broke = false, window.seen = (window.seen || []).concat(location.hash.slice(1)), true)') },
+            { id: 'loop', ...until('window.done === true', { timeoutMs: 0 }) },
+          ],
+          repeat: { mode: 'once', fromStepId: 'loop' },
+          unattended: {
+            enabled: true,
+            autoSwitchAccount,
+            checkIntervalMs: 200,
+            retryDelayMs: 0,
+            rules: [{ id: 'r', name: '余额不足', condition: script('window.broke === true'), action: 'nextAccount' }],
+          },
+        },
+      ],
+    });
+    let current = 'a';
+    let cached: { id: string; cfg: AppConfig } | null = null;
+    const switched: string[] = [];
+    const session = await launchChrome(base.browser, { headless: true });
+    const logs: LogEntry[] = [];
+    const notes: string[] = [];
+    const runner = new FlowRunner({
+      getSession: () => session,
+      getConfig: () => {
+        if (cached?.id !== current) cached = { id: current, cfg: { ...base, variables: variablesFor(base.variables, resolveAccount(base.accounts, current)) } };
+        return cached.cfg;
+      },
+      getAccountId: () => current,
+      switchAccount: async (id) => {
+        switched.push(id);
+        current = id;
+      },
+      screenshotDir: await mkdtemp(join(tmpdir(), 'snoopy-shot-')),
+      onLog: (e) => logs.push(e),
+      onState: () => undefined,
+      notify: (title, body) => notes.push(`${title}｜${body}`),
+    });
+    // 跳转期间执行上下文会被销毁，轮询时视为还没有记录
+    const seen = () => (session.page.evaluate('window.seen ?? []') as Promise<string[]>).catch(() => [] as string[]);
+    return { session, runner, switched, notes, seen, text: () => logs.map((l) => `${l.level} ${l.message}`).join('\n') };
+  }
+
+  it('命中换号规则：当前账号标记用尽，跳过停用账号换下一个，按新账号的变量重新登录；全部用尽则中止', async () => {
+    const h = await accountHarness(true);
+    try {
+      const run = h.runner.start('f');
+      await until$(async () => (await h.seen()).length === 1);
+      await h.session.page.evaluate('window.broke = true');
+      await until$(async () => (await h.seen()).length === 2);
+      expect(await h.seen()).toEqual(['ua', 'ub']);
+      expect(h.switched).toEqual(['b']);
+      expect(h.text()).toContain('账号「甲」已用尽，换到账号「乙」，从步骤 1 重新执行');
+      await h.session.page.evaluate('window.broke = true');
+      await expect(run).rejects.toThrow(/2 个账号均已用尽/);
+      expect(h.notes.some((n) => n.includes('自动换号'))).toBe(true);
+    } finally {
+      await h.session.close();
+    }
+  }, 30_000);
+
+  it('未开启“允许自动换号”（默认）时按重新执行处理并提示', async () => {
+    const h = await accountHarness(false);
+    try {
+      const run = h.runner.start('f');
+      await until$(async () => (await h.seen()).length === 1);
+      await h.session.page.evaluate('window.broke = true');
+      await until$(async () => (await h.seen()).length === 2);
+      await h.session.page.evaluate('window.done = true');
+      await run;
+      expect(await h.seen()).toEqual(['ua', 'ua']);
+      expect(h.switched).toEqual([]);
+      expect(h.text()).toContain('未开启“允许自动换号”，按重新执行处理');
+    } finally {
+      await h.session.close();
     }
   }, 30_000);
 });

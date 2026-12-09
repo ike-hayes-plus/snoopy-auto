@@ -6,8 +6,8 @@ import { join, relative, isAbsolute } from 'node:path';
 import { app, dialog, Notification, powerSaveBlocker, shell, WebContentsView, type BrowserWindow } from 'electron';
 import type { BrowserState, DataEntryView, DatasetInfo, LoadConfigResult, LogEntry, RunnerState, ViewArea, WorkspaceState } from '../shared/ipc';
 import type { ComponentStatuses, OverlayEvent, PickMode } from '../shared/overlay';
-import { createDefaultConfig, type AppConfig } from '../shared/types';
-import { interpolate } from '../shared/variables';
+import { createDefaultConfig, type Account, type AppConfig } from '../shared/types';
+import { interpolate, resolveAccount, variablesFor } from '../shared/variables';
 import { DialogGuard } from './browser/dialogs';
 import { OverlayController } from './browser/overlay';
 import { ScriptHost } from './browser/scripts';
@@ -33,7 +33,8 @@ export interface ControllerEvents {
 const DATA_PUSH_MS = 200;
 
 /** 内置浏览器的存储分区按方案隔离（登录状态、Cookie 互不影响） */
-const partitionFor = (schemeId: string) => `persist:snoopy-${schemeId}`;
+/** 内置浏览器的存储分区：按方案、账号隔离登录状态（未配置账号时沿用按方案的分区） */
+const partitionFor = (schemeId: string, accountId: string | null) => (accountId ? `persist:snoopy-${schemeId}-${accountId}` : `persist:snoopy-${schemeId}`);
 
 export class AppController {
   private config: AppConfig = createDefaultConfig();
@@ -52,13 +53,18 @@ export class AppController {
   readonly runner: FlowRunner;
   /** 会话保持：浏览器打开期间按配置定时执行 */
   readonly keepAlive = new KeepAliveTimer({
-    getConfig: () => this.config,
+    getConfig: () => this.effectiveConfig(),
     getPage: () => this.session?.page ?? null,
     getScripts: () => this.scripts,
     getData: () => this.runtimeData,
     log: (level, message) => this.log(level, message),
   });
   private workspace: Workspace | null = null;
+  /** 界面选择的账号（按方案记）；未选择时用配置中的 activeAccountId */
+  private chosenAccount: { scheme: string; id: string } | null = null;
+  /** 当前浏览器会话所属的账号（打开时确定，运行中自动换号会改变） */
+  private sessionAccountId: string | null = null;
+  private effective: { base: AppConfig; account: Account | null; cfg: AppConfig } | null = null;
   private datasetStore: DatasetStore | null = null;
   private datasetPush: ReturnType<typeof setTimeout> | null = null;
   private loadIssue: string | undefined;
@@ -89,11 +95,13 @@ export class AppController {
       getDialogs: () => this.dialogs,
       getData: () => this.runtimeData,
       recoverPage: (reason) => this.recoverPage(reason),
-      getConfig: () => this.config,
+      getConfig: () => this.effectiveConfig(),
+      getAccountId: () => this.account?.id ?? null,
+      switchAccount: (id) => this.replaceSession(id),
       get screenshotDir() {
         return ctl.screenshotDir;
       },
-      onLog: (e) => events.log(e),
+      onLog: (e) => events.log(this.tagged(e)),
       notify: (title, body) => this.notify(title, body),
       onState: (s) => {
         events.runnerState(s);
@@ -105,7 +113,43 @@ export class AppController {
   }
 
   log(level: LogEntry['level'], message: string): void {
-    this.events.log({ time: Date.now(), level, message });
+    this.events.log(this.tagged({ time: Date.now(), level, message }));
+  }
+
+  /** 配置了账号时，日志加上当前账号前缀 */
+  private tagged(e: LogEntry): LogEntry {
+    const account = this.config.accounts.length ? this.account : null;
+    return account ? { ...e, message: `[${account.name || '未命名账号'}] ${e.message}` } : e;
+  }
+
+  /**
+   * 当前账号：浏览器开着时为会话所属账号（打开时还没有账号则为 null，沿用默认变量与按方案的登录状态），
+   * 否则为界面选择的账号；没有配置账号时为 null
+   */
+  get account(): Account | null {
+    if (this.session) return this.sessionAccountId ? resolveAccount(this.config.accounts, this.sessionAccountId) : null;
+    const chosen = this.chosenAccount?.scheme === this.workspace?.activeId ? this.chosenAccount?.id : this.config.activeAccountId;
+    return resolveAccount(this.config.accounts, chosen);
+  }
+
+  /** 按当前账号覆盖变量后的配置（执行器、标记层、会话保持用）；配置与账号不变时返回同一对象 */
+  effectiveConfig(): AppConfig {
+    const account = this.account;
+    if (this.effective?.base !== this.config || this.effective.account !== account) {
+      this.effective = { base: this.config, account, cfg: account ? { ...this.config, variables: variablesFor(this.config.variables, account) } : this.config };
+    }
+    return this.effective.cfg;
+  }
+
+  /** 界面切换账号：浏览器开着则换成该账号的会话（运行中不可切换） */
+  async switchAccount(id: string): Promise<void> {
+    if (this.runner.getState().status !== 'idle') throw new Error('流程运行中，不能切换账号');
+    const account = this.config.accounts.find((a) => a.id === id);
+    if (!account) throw new Error('账号不存在');
+    this.chosenAccount = { scheme: this.ws.activeId, id };
+    if (this.session) await this.replaceSession(id);
+    else this.emitBrowserState();
+    this.log('info', `已切换到账号「${account.name || '未命名账号'}」`);
   }
 
   /** 合并推送运行数据变化到界面 */
@@ -248,7 +292,8 @@ export class AppController {
     const { name } = ws.meta(id);
     const { config } = await ws.load(id);
     let includeSecrets = false;
-    if (config.variables.some((v) => v.kind === 'secret' && v.value)) {
+    const secretIds = new Set(config.variables.filter((v) => v.kind === 'secret').map((v) => v.id));
+    if (config.variables.some((v) => v.kind === 'secret' && v.value) || config.accounts.some((a) => Object.entries(a.values).some(([k, v]) => secretIds.has(k) && v))) {
       const answer = await dialog.showMessageBox(this.win, {
         type: 'question',
         message: '导出时是否包含密码类变量的值？',
@@ -275,9 +320,10 @@ export class AppController {
 
   browserState(): BrowserState {
     const page = this.session?.page;
-    if (!page || page.isClosed()) return { open: false };
+    if (!page || page.isClosed()) return { open: false, accountId: this.account?.id };
     return {
       open: true,
+      accountId: this.account?.id,
       kind: this.session!.kind,
       url: page.url(),
       scale: this.session instanceof EmbeddedSession ? this.session.pointerScale : undefined,
@@ -291,14 +337,45 @@ export class AppController {
   async openBrowser(): Promise<void> {
     if (this.runner.getState().status !== 'idle') throw new Error('流程运行中，不能切换浏览器');
     await this.closeBrowser();
+    await this.startSession(this.account?.id ?? null);
+  }
+
+  /** 按账号打开会话并挂上页面级功能，打开起始网址 */
+  private async startSession(accountId: string | null): Promise<void> {
     const settings = this.config.browser;
-    this.session = settings.kind === 'chrome' ? await launchChrome(settings) : await this.openEmbedded();
-    this.runtimeData = new RuntimeData(() => this.pushRuntimeData());
+    this.sessionAccountId = accountId;
+    this.runtimeData ??= new RuntimeData(() => this.pushRuntimeData());
+    this.session = settings.kind === 'chrome' ? await launchChrome(settings) : await this.openEmbedded(accountId);
     await this.attachPage(this.session);
     this.log('info', `浏览器已启动（${settings.kind === 'chrome' ? '外部 Chrome' : '内置浏览器'}，${settings.pageMode === 'h5' ? 'H5' : 'Web'} 模式，${settings.viewport.width}×${settings.viewport.height}）`);
     this.emitBrowserState();
     this.keepAlive.sync();
     if (settings.url.trim()) await this.navigate(settings.url);
+  }
+
+  /**
+   * 换成另一个账号的会话：关闭当前浏览器（不停止流程）、清空运行数据，用该账号的存储分区重新打开。
+   * 运行中自动换号与空闲时手动切换共用；期间页面关闭事件不会触发“浏览器已关闭”。
+   */
+  private replaceSession(accountId: string): Promise<void> {
+    const task = (async () => {
+      const old = this.session;
+      if (!old) throw new Error('浏览器未打开');
+      this.keepAlive.stop();
+      this.overlay?.dispose();
+      this.overlay = null;
+      this.scripts = null;
+      this.dialogs = null;
+      this.runtimeData?.clear();
+      await old.close().catch(() => undefined);
+      this.destroyView();
+      await this.startSession(accountId);
+    })();
+    const done: Promise<void> = task.finally(() => {
+      if (this.recovering === done) this.recovering = null;
+    });
+    this.recovering = done;
+    return done;
   }
 
   /** 系统通知（可在设置中关闭；日志已另行记录） */
@@ -310,7 +387,7 @@ export class AppController {
   /** 挂上页面级的标记层、脚本、对话框处理与事件监听（打开浏览器与崩溃恢复后各一次） */
   private async attachPage(session: BrowserSession): Promise<void> {
     this.overlay?.dispose();
-    this.overlay = await OverlayController.attach(session, () => this.config, {
+    this.overlay = await OverlayController.attach(session, () => this.effectiveConfig(), {
       event: (e) => this.events.overlayEvent(e),
       status: (s) => this.events.componentStatus(s),
     });
@@ -318,7 +395,7 @@ export class AppController {
 
     const page = session.page;
     this.dialogs = await DialogGuard.attach(page, () => this.config.dialogs, (level, message) => this.log(level, message));
-    this.scripts = await ScriptHost.attach(page, (level, message) => this.log(level, message), this.runtimeData, () => this.datasets);
+    this.scripts = await ScriptHost.attach(page, (level, message) => this.log(level, message), this.runtimeData, () => this.datasets, this.account?.name ?? '');
     await this.scripts.syncAuto(this.config.scripts);
 
     page.on('framenavigated', (f) => {
@@ -353,10 +430,10 @@ export class AppController {
     return this.recovering;
   }
 
-  private async openEmbedded(): Promise<EmbeddedSession> {
+  private async openEmbedded(accountId: string | null): Promise<EmbeddedSession> {
     const view = new WebContentsView({
       // 关闭后台节流：窗口被遮挡或最小化时页面定时器照常运行，长时间循环才不会变慢超时
-      webPreferences: { sandbox: true, contextIsolation: true, partition: partitionFor(this.ws.activeId), backgroundThrottling: false },
+      webPreferences: { sandbox: true, contextIsolation: true, partition: partitionFor(this.ws.activeId, accountId), backgroundThrottling: false },
     });
     view.setBackgroundColor('#ffffff');
     // 离开页面确认（beforeunload）总是放行，否则会弹原生框卡住跳转
@@ -411,6 +488,7 @@ export class AppController {
     if (this.runner.getState().status !== 'idle') await this.runner.stop();
     this.keepAlive.stop();
     this.session = null;
+    this.sessionAccountId = null;
     this.overlay?.dispose();
     this.overlay = null;
     this.scripts = null;
@@ -434,7 +512,7 @@ export class AppController {
   async navigate(rawUrl: string): Promise<void> {
     const page = this.session?.page;
     if (!page) throw new Error('浏览器未打开');
-    const r = interpolate(rawUrl, this.config.variables);
+    const r = interpolate(rawUrl, this.effectiveConfig().variables);
     if (r.missing.length) throw new Error(`变量未定义：${r.missing.join('、')}`);
     await page.goto(r.text, { waitUntil: 'domcontentloaded' });
   }
@@ -461,7 +539,7 @@ export class AppController {
   async sampleRegionColor(regionId: string): Promise<string> {
     const page = this.session?.page;
     if (!page) throw new Error('请先打开浏览器');
-    const env = { page, config: this.config };
+    const env = { page, config: this.effectiveConfig() };
     const shot = await regionShot(env, findRegion(env, regionId));
     if (!shot.ok) throw new Error(shot.reason);
     return dominantColor(shot.value);

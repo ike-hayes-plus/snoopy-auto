@@ -57,6 +57,8 @@ export interface DatasetRow {
 
 export interface BrowserState {
   open: boolean;
+  /** 当前账号（浏览器开着时为会话所属账号）；未配置账号时为空 */
+  accountId?: string;
   kind?: BrowserSettings['kind'];
   url?: string;
   /** 内置浏览器的显示缩放比例 */
@@ -145,6 +147,8 @@ export interface SnoopyApi {
   deleteRuntimeData(key: string): Promise<void>;
   clearRuntimeData(): Promise<void>;
   onRuntimeData(cb: (entries: DataEntryView[]) => void): () => void;
+  /** 切换当前账号（浏览器开着则换成该账号的会话；运行中不可切换） */
+  switchAccount(id: string): Promise<void>;
   /** 持久数据集（按方案保存）：列表、最近记录、导出 CSV、清空、变化推送 */
   listDatasets(): Promise<DatasetInfo[]>;
   datasetRows(name: string, limit: number): Promise<DatasetRow[]>;
@@ -194,6 +198,7 @@ export const IPC = {
   deleteRuntimeData: 'data:delete',
   clearRuntimeData: 'data:clear',
   evDatasets: 'event:datasets',
+  switchAccount: 'account:switch',
   listDatasets: 'dataset:list',
   datasetRows: 'dataset:rows',
   exportDataset: 'dataset:export',

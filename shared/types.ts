@@ -70,6 +70,18 @@ export const VariableSchema = z.object({
 });
 export type Variable = z.infer<typeof VariableSchema>;
 
+/**
+ * 账号：一组变量值的覆盖（按变量 id，非空才覆盖），用于同一方案下换着用多套账号密码等参数。
+ * 每个账号的内置浏览器登录状态独立保存；流程中的 {{变量}} 按当前账号取值。
+ */
+export const AccountSchema = z.object({
+  id,
+  name: z.string().default(''),
+  enabled: z.boolean().default(true),
+  values: z.record(z.string(), z.string()).default({}),
+});
+export type Account = z.infer<typeof AccountSchema>;
+
 // ───────────────────────── 组件 ─────────────────────────
 
 export const DomComponentSchema = z.object({
@@ -245,6 +257,8 @@ export const RecoveryRuleSchema = z.object({
   enabled: z.boolean().default(true),
   condition: ConditionSchema,
   restartFromStepId: z.string().default(''),
+  /** 恢复动作：restart 从起点步骤重新执行；nextAccount 把当前账号标记为用尽、换下一个账号后从起点执行（需开启“允许自动换号”） */
+  action: z.enum(['restart', 'nextAccount']).default('restart'),
 });
 export type RecoveryRule = z.infer<typeof RecoveryRuleSchema>;
 
@@ -264,6 +278,8 @@ export const UnattendedSchema = z.object({
   retryDelayMs: ms(10_000),
   idleAlertMs: ms(0),
   idleAlertDataKey: z.string().default(''),
+  /** 允许失效规则自动换号；默认关闭，关闭时“换号”规则按重新执行处理 */
+  autoSwitchAccount: z.boolean().default(false),
 });
 export type Unattended = z.infer<typeof UnattendedSchema>;
 
@@ -375,6 +391,9 @@ export const AppConfigSchema = z.object({
   flows: z.array(FlowSchema).default([]),
   scripts: z.array(UserScriptSchema).default([]),
   keepAlive: KeepAliveSchema.prefault({}),
+  accounts: z.array(AccountSchema).default([]),
+  /** 界面上选中的账号（打开浏览器、启动应用时使用）；运行中自动换号不改它 */
+  activeAccountId: z.string().optional(),
   /** 运行中止、失效恢复、空闲告警时发系统通知 */
   notifications: z.boolean().default(true),
   /** 观察模式：勾选了“受观察模式控制”的步骤只记日志、不执行；运行中切换立即生效 */

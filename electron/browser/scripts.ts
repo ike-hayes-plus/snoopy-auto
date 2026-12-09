@@ -8,6 +8,7 @@
  * - now：在当前文档立即执行，返回值交给调用方。
  * - 运行数据：snoopy.set(key, value, { ttl }) / snoopy.get(key) / snoopy.del(key)，均返回 Promise；
  *   写入出错（数据名不合法、过大等）时 Promise 失败，并在执行日志中提示（同一错误 5 秒内只提示一次）。
+ * - snoopy.account：当前账号名（未配置账号时为空字符串）。
  * - 持久数据集：snoopy.dataset(name).add(row) / update(id, patch) / get(id) / list({ limit })，按方案保存到磁盘；
  *   get / list 返回记录字段（含 id），出错同上。
  */
@@ -48,13 +49,14 @@ function versionOf(s: UserScript): string {
 }
 
 /** 页面内的 snoopy 日志对象 */
-function prelude(name: string): string {
+function prelude(name: string, account: string): string {
   return `const snoopy = (() => {
   const fmt = (a) => { if (typeof a === 'string') return a; try { return JSON.stringify(a); } catch { return String(a); } };
   const send = (level, args) => { try { window.${LOG_BINDING}?.({ script: ${JSON.stringify(name)}, level, text: args.map(fmt).join(' ').slice(0, ${MAX_LOG}) }); } catch {} };
   const data = (op, key, rest) => window.${DATA_BINDING} ? window.${DATA_BINDING}({ op, script: ${JSON.stringify(name)}, key: String(key), ...rest }) : Promise.reject(new Error('运行数据不可用'));
   const ds = (op, name, rest) => window.${DATASET_BINDING} ? window.${DATASET_BINDING}({ op, script: ${JSON.stringify(name)}, name: String(name), ...rest }) : Promise.reject(new Error('数据集不可用'));
   return {
+    account: ${JSON.stringify(account)},
     dataset: (name) => ({
       add: (row) => ds('add', name, { row }),
       update: (id, patch) => ds('update', name, { id, patch }),
@@ -70,13 +72,13 @@ function prelude(name: string): string {
 }
 
 /** 页面加载前注入用：带作用范围判断与同文档防重复 */
-export function initCode(s: UserScript): string {
+export function initCode(s: UserScript, account = ''): string {
   const key = JSON.stringify(`__snoopyScript_${s.id}`);
   return `(async () => {
 ${s.scope === 'top' ? 'if (window.top !== window) return;' : ''}
 if (window[${key}] === ${JSON.stringify(versionOf(s))}) return;
 window[${key}] = ${JSON.stringify(versionOf(s))};
-${prelude(s.name)}
+${prelude(s.name, account)}
 try {
 ${s.code}
 } catch (e) { snoopy.error('脚本出错：' + (e && e.stack || e)); }
@@ -84,9 +86,9 @@ ${s.code}
 }
 
 /** 立即执行用：错误抛给调用方 */
-function evalCode(s: UserScript): string {
+function evalCode(s: UserScript, account: string): string {
   return `(async () => {
-${prelude(s.name)}
+${prelude(s.name, account)}
 ${s.code}
 })()`;
 }
@@ -115,6 +117,7 @@ export class ScriptHost {
   private constructor(
     private readonly page: Page,
     private readonly onLog: (level: LogLevel, message: string) => void,
+    private readonly account: string,
   ) {}
 
   /** @param data 运行数据（随浏览器存在）；为 null 时页面里的 snoopy.set/get/del 会失败 */
@@ -123,8 +126,9 @@ export class ScriptHost {
     onLog: (level: LogLevel, message: string) => void,
     data: RuntimeData | null = null,
     getDatasets: () => DatasetStore | null = () => null,
+    account = '',
   ): Promise<ScriptHost> {
-    const host = new ScriptHost(page, onLog);
+    const host = new ScriptHost(page, onLog, account);
     await page.exposeBinding(LOG_BINDING, (_source, payload: unknown) => {
       const p = LogSchema.safeParse(payload);
       if (p.success) onLog(p.data.level, `[脚本「${p.data.script || '未命名'}」] ${p.data.text.slice(0, MAX_LOG)}`);
@@ -196,13 +200,13 @@ export class ScriptHost {
     const label = `执行脚本「${s.name}」`;
 
     if (s.timing === 'now') {
-      const results = await withTimeout(Promise.all(framesFor(this.page, s).map((f) => f.evaluate(evalCode(s)))), timeoutMs, label);
+      const results = await withTimeout(Promise.all(framesFor(this.page, s).map((f) => f.evaluate(evalCode(s, this.account)))), timeoutMs, label);
       return s.scope === 'top' ? results[0] : results;
     }
 
     const version = versionOf(s);
     const prev = this.installed.get(s.id);
-    const code = initCode(s);
+    const code = initCode(s, this.account);
     if (prev?.version !== version) {
       await prev?.disposable.dispose().catch(() => undefined);
       const disposable = await this.page.addInitScript({ content: code });
