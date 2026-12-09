@@ -90,6 +90,9 @@ export interface SnoopyApi {
   onBrowserState(cb: (state: BrowserState) => void): () => void;
   onOverlayEvent(cb: (e: OverlayEvent) => void): () => void;
   onComponentStatus(cb: (s: ComponentStatuses) => void): () => void;
+  /** 窗口即将关闭：界面保存未写入的修改后调用 closeReady */
+  onBeforeClose(cb: () => void): () => void;
+  closeReady(): void;
 }
 
 export const IPC = {
@@ -118,4 +121,6 @@ export const IPC = {
   evBrowserState: 'event:browser-state',
   evOverlay: 'event:overlay',
   evComponentStatus: 'event:component-status',
+  evBeforeClose: 'event:before-close',
+  closeReady: 'app:close-ready',
 } as const;

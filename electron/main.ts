@@ -1,6 +1,6 @@
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { app, BrowserWindow } from 'electron';
+import { app, BrowserWindow, ipcMain } from 'electron';
 import { IPC } from '../shared/ipc';
 import { AppController } from './app-controller';
 import { resolveDataDir } from './config-store';
@@ -43,6 +43,23 @@ async function createWindow(): Promise<void> {
   registerIpc(win, ctl);
   await ctl.loadConfig();
   win.on('closed', () => void ctl.closeBrowser());
+
+  // 关闭前让界面写完防抖中的修改；界面无响应时 2 秒后照常关闭
+  let closeAllowed = false;
+  const allowClose = () => {
+    if (closeAllowed || win.isDestroyed()) return;
+    closeAllowed = true;
+    win.close();
+  };
+  win.on('close', (e) => {
+    if (closeAllowed) return;
+    e.preventDefault();
+    send(IPC.evBeforeClose, null);
+    setTimeout(allowClose, 2000);
+  });
+  ipcMain.on(IPC.closeReady, (e) => {
+    if (e.sender === win.webContents) allowClose();
+  });
 
   if (process.env.ELECTRON_RENDERER_URL) await win.loadURL(process.env.ELECTRON_RENDERER_URL);
   else await win.loadFile(fileURLToPath(new URL('../renderer/index.html', import.meta.url)));

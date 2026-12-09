@@ -237,6 +237,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     return () => offs.forEach((off) => off());
   }, [applyOverlayEvent, log]);
 
+  useEffect(
+    () =>
+      api().onBeforeClose(() => {
+        void flush().finally(() => api().closeReady());
+      }),
+    [flush],
+  );
+
+
   const startPick = useCallback(
     async (target: PickTarget) => {
       if (!browser.open) {

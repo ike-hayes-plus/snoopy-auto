@@ -8,7 +8,7 @@ export interface RunContext {
   page: Page;
   /** 见 BrowserSession.pointerScale；运行中可能随窗口缩放变化 */
   pointerScale(): number;
-  /** 运行开始时的配置快照，运行中不变 */
+  /** 配置快照：每轮开始时更新为最新配置，一轮之内不变 */
   config: AppConfig;
   /** 用户脚本注入；未接入时为 null */
   scripts: ScriptHost | null;

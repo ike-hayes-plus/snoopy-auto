@@ -178,3 +178,20 @@ async function waitFor(pred: () => boolean, ms = 10_000) {
     await new Promise((r) => setTimeout(r, 20));
   }
 }
+
+it('运行中修改配置：下一轮起生效，无需停止', async () => {
+  flow([{ id: 'nap', type: 'sleep', durationMs: 300 }], { repeat: { mode: 'times', times: 5 } });
+  const run = runner.start('t');
+  await waitFor(() => text().includes('[第1轮] 步骤 1'));
+  // 第 1 轮进行中：改成只跑 2 轮，并加一个步骤
+  const f = config.flows[0]!;
+  config = AppConfigSchema.parse({
+    ...config,
+    flows: [{ ...f, repeat: { ...f.repeat, times: 2 }, steps: [...f.steps, { id: 'added', name: '新增步骤', type: 'sleep', durationMs: 10 }] }],
+  });
+  await run;
+  expect(text()).toContain('[第2轮] 配置已更新，本轮起使用新配置');
+  expect(text()).not.toContain('[第1轮] 步骤 2「新增步骤」');
+  expect(text()).toContain('[第2轮] 步骤 2「新增步骤」 完成');
+  expect(text()).not.toContain('[第3轮]');
+});

@@ -1,6 +1,8 @@
 /**
  * 流程执行器：按流程循环策略逐轮执行步骤，支持暂停 / 继续 / 单步 / 停止。
  *
+ * - 每轮开始时读取最新配置（流程步骤、循环设置、变量、弹窗规则等），一轮之内保持不变；
+ *   运行中修改配置无需停止，下一轮生效。流程被删除则结束运行。
  * - 暂停在步骤之间生效；条件等待、延时、动作轮询中会立即挂起（暂停时长不计入超时）。
  * - 单步：空闲时启动并在第一步后暂停；暂停时执行下一步后再暂停。
  * - 失败策略：abort 中止整次运行；skip 记为跳过继续；retry 重试 N 次，仍失败则中止。
@@ -167,14 +169,28 @@ export class FlowRunner {
     return Date.now() - started;
   }
 
-  private async run(ctx: RunContext, flow: Flow): Promise<void> {
+  private async run(ctx: RunContext, initial: Flow): Promise<void> {
     const guard = new PopupGuard(ctx);
-    const { repeat } = flow;
+    let flow = initial;
     const title = flow.name || flow.id;
     this.log('info', `开始执行流程「${title}」`);
     let recoveries = 0;
     try {
       for (let i = 1; ; i++) {
+        let configChanged = false;
+        const latest = this.deps.getConfig();
+        if (latest !== ctx.config) {
+          const next = latest.flows.find((f) => f.id === flow.id);
+          if (!next) {
+            this.log('warn', '流程已被删除，结束运行');
+            break;
+          }
+          ctx.config = latest;
+          flow = next;
+          this.setState({ totalIterations: flow.repeat.mode === 'forever' ? null : flow.repeat.mode === 'once' ? 1 : flow.repeat.times });
+          configChanged = i > 1;
+        }
+        const { repeat } = flow;
         if (repeat.mode === 'once' && i > 1) break;
         if (repeat.mode === 'times' && i > repeat.times) break;
         await ctx.waitIfPaused();
@@ -190,6 +206,7 @@ export class FlowRunner {
           stepStatuses: Object.fromEntries(flow.steps.map((s) => [s.id, 'pending'] as const)),
         });
         if (repeat.mode !== 'once') this.log('info', '本轮开始');
+        if (configChanged) this.log('info', '配置已更新，本轮起使用新配置');
 
         try {
           for (const [index, step] of flow.steps.entries()) {

@@ -34,7 +34,7 @@ beforeAll(async () => {
 }, 60_000);
 
 afterAll(async () => {
-  await app?.close();
+  await app?.close().catch(() => undefined);
   await fx?.close();
 });
 
@@ -184,4 +184,14 @@ it('对话框策略与区域颜色条件：界面编辑后保存，取当前颜�
   const detect = cfg.popup.rules[0]!.detect;
   expect(detect).toMatchObject({ kind: 'regionColor', regionId: 'claim' });
   expect((detect as { color: string }).color).toMatch(/^#[0-9a-f]{6}$/);
+}, 30_000);
+
+// 放在最后：会关闭应用
+it('改完立即关闭窗口，防抖中的修改也会保存', async () => {
+  await ui.locator('input[value="test_user_01"]').fill('changed_user');
+  const exited = new Promise((r) => app.process().once('exit', r));
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.close());
+  await exited;
+  const cfg = await savedConfig();
+  expect(cfg.variables.find((v) => v.name === '测试账号')?.value).toBe('changed_user');
 }, 30_000);
