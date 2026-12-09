@@ -530,14 +530,14 @@ function FlowSection() {
         </IconButton>
       </div>
 
-      {flow && (
-        <div className="px-4 pb-2.5">
-          <RepeatEditor flow={flow} onChange={(f) => setFlow((x) => void (x.repeat = f.repeat))} />
-          <UnattendedEditor flow={flow} onChange={(f) => setFlow((x) => void (x.unattended = f.unattended))} />
-        </div>
-      )}
-
+      {/* 循环与无人值守设置随步骤一起滚动：展开后可能很高，放在滚动区外会溢出到下方日志区底下 */}
       <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-4 pb-3">
+        {flow && (
+          <div className="pb-0.5">
+            <RepeatEditor flow={flow} onChange={(f) => setFlow((x) => void (x.repeat = f.repeat))} />
+            <UnattendedEditor flow={flow} onChange={(f) => setFlow((x) => void (x.unattended = f.unattended))} />
+          </div>
+        )}
         {!flow && (
           <Button className="w-full" onClick={addFlow}>
             <Plus size={14} />
