@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react';
 import type { UserScript } from '../../shared/types';
 import { api } from '../lib/api';
 import { newScript } from '../lib/factory';
-import { SCRIPT_TEMPLATES } from '../lib/scriptTemplates';
+import { missingLibraries, SCRIPT_TEMPLATES, type ScriptTemplate } from '../lib/scriptTemplates';
 import { useStore } from '../store';
 import { Badge, Button, Check, cx, Field, IconButton, Input, Segmented, Select } from './ui';
 
@@ -16,6 +16,32 @@ const TIMING_BADGE: Record<UserScript['timing'], { tone: 'blue' | 'gray' | 'gree
   library: { tone: 'green', text: '库' },
   compute: { tone: 'amber', text: '计算' },
 };
+
+/** 模板选择：按分组列出 */
+function TemplateSelect({ placeholder, className, onPick }: { placeholder: string; className?: string; onPick(t: ScriptTemplate): void }) {
+  const groups = [...new Set(SCRIPT_TEMPLATES.map((t) => t.group))];
+  return (
+    <Select className={className} aria-label={placeholder} value="" onChange={(e) => SCRIPT_TEMPLATES[Number(e.target.value)] && onPick(SCRIPT_TEMPLATES[Number(e.target.value)]!)}>
+      <option value="">{placeholder}</option>
+      {groups.map((g) => (
+        <optgroup key={g} label={g}>
+          {SCRIPT_TEMPLATES.map((t, i) =>
+            t.group === g ? (
+              <option key={t.label} value={i}>
+                {t.label}
+              </option>
+            ) : null,
+          )}
+        </optgroup>
+      ))}
+    </Select>
+  );
+}
+
+/** 把模板用到、脚本库中还没有的库一并加入 */
+function addLibraries(d: Parameters<typeof newScript>[0], code: string) {
+  for (const t of missingLibraries(code, d.scripts)) d.scripts.push(newScript(d, { name: t.name, timing: t.timing, code: t.code }));
+}
 
 function CodeEditor({ value, onChange }: { value: string; onChange(v: string): void }) {
   return (
@@ -62,6 +88,19 @@ export function ScriptDialog() {
       d.scripts.push(s);
       setSelected(s.id);
     });
+
+  const fromTemplate = (t: ScriptTemplate) =>
+    update((d) => {
+      // 同名的库已存在：直接选中它，不重复添加
+      const existing = t.timing === 'library' ? d.scripts.find((s) => s.timing === 'library' && s.name.trim() === t.name) : undefined;
+      if (existing) return void setSelected(existing.id);
+      const s = newScript(d, { name: t.name ?? t.label, timing: t.timing, code: t.code });
+      d.scripts.push(s);
+      addLibraries(d, t.code);
+      setSelected(s.id);
+    });
+
+  const dupLibrary = script?.timing === 'library' && config.scripts.some((s) => s !== script && s.timing === 'library' && s.name.trim() === script.name.trim());
 
   const remove = () => {
     if (!script) return;
@@ -114,27 +153,14 @@ export function ScriptDialog() {
                 <Plus size={14} />
                 新建脚本
               </Button>
-              <Select
-                value=""
-                onChange={(e) => {
-                  const t = SCRIPT_TEMPLATES[Number(e.target.value)];
-                  if (t) add({ name: t.label, timing: t.timing, code: t.code });
-                }}
-              >
-                <option value="">从模板新建…</option>
-                {SCRIPT_TEMPLATES.map((t, i) => (
-                  <option key={t.label} value={i}>
-                    {t.label}
-                  </option>
-                ))}
-              </Select>
+              <TemplateSelect placeholder="从模板新建…" onPick={fromTemplate} />
             </div>
           </div>
 
           {script ? (
             <div className="flex min-w-0 flex-1 flex-col gap-3 p-4">
               <div className="flex items-end gap-3">
-                <Field label="名称">
+                <Field label="名称" error={dupLibrary ? '已有同名的库，请改名' : null}>
                   <Input className="w-56" value={script.name} onChange={(e) => set((s) => void (s.name = e.target.value))} />
                 </Field>
                 <Field label="类型">
@@ -186,21 +212,18 @@ export function ScriptDialog() {
               </p>
               <CodeEditor value={script.code} onChange={(code) => set((s) => void (s.code = code))} />
               <div className="flex items-center gap-2">
-                <Select
+                <TemplateSelect
                   className="w-44"
-                  value=""
-                  onChange={(e) => {
-                    const t = SCRIPT_TEMPLATES[Number(e.target.value)];
-                    if (t && (!script.code.trim() || confirm('用模板替换当前代码？'))) set((s) => void ((s.code = t.code), (s.timing = t.timing)));
+                  placeholder="插入模板…"
+                  onPick={(t) => {
+                    if (script.code.trim() && !confirm('用模板替换当前代码？')) return;
+                    update((d) => {
+                      const s = d.scripts[index]!;
+                      Object.assign(s, { code: t.code, timing: t.timing }, t.timing === 'library' && t.name ? { name: t.name } : {});
+                      addLibraries(d, t.code);
+                    });
                   }}
-                >
-                  <option value="">插入模板…</option>
-                  {SCRIPT_TEMPLATES.map((t, i) => (
-                    <option key={t.label} value={i}>
-                      {t.label}
-                    </option>
-                  ))}
-                </Select>
+                />
                 <Button tone="ghost" className="text-red-400 hover:text-red-300" onClick={remove}>
                   <Trash2 size={14} />
                   删除脚本

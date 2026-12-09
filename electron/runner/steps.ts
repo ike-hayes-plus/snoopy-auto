@@ -32,10 +32,17 @@ export function sleepDuration(step: { durationMs: number; maxDurationMs: number 
 
 /** 计算任务：脚本代码、全部库脚本、运行数据快照、当前变量 */
 export function computeJob(ctx: Pick<RunContext, 'config' | 'data'>, script: { name: string; code: string }): StepComputeJob {
+  const libs: Record<string, string> = {};
+  for (const s of ctx.config.scripts) {
+    const name = s.name.trim();
+    if (s.timing !== 'library' || !name) continue;
+    if (Object.hasOwn(libs, name)) throw new Error(`有多个库名为「${name}」，lib() 无法确定用哪一个，请改名`);
+    libs[name] = s.code;
+  }
   return {
     script: script.name,
     code: script.code,
-    libs: Object.fromEntries(ctx.config.scripts.filter((s) => s.timing === 'library' && s.name.trim()).map((s) => [s.name.trim(), s.code])),
+    libs,
     data: ctx.data?.values() ?? {},
     vars: Object.fromEntries(ctx.config.variables.filter((v) => v.name.trim()).map((v) => [v.name.trim(), v.value])),
     observing: ctx.config.observeMode,

@@ -264,6 +264,15 @@ it('库与计算脚本：在隔离进程中试运行；死循环超时后结束�
   await dlg.getByLabel('脚本代码').fill('return 1 + 1;');
   await dlg.getByRole('button', { name: '试运行' }).click();
   await ui.getByText(/计算脚本「脚本 \d+」返回：2/).waitFor({ timeout: 10_000 });
+
+  // 场景示例：从模板新建计算脚本，用到的库自动加入（已有的不重复）
+  await dlg.getByLabel('从模板新建…').selectOption({ label: '计算：下注决策' });
+  const list = dlg.locator('button div.truncate');
+  for (const name of ['下注决策', '台桌适配', '派彩规则', '胜率', '凯利', '筹码', '形态']) await expect.poll(() => list.getByText(name, { exact: true }).count()).toBe(1);
+  await dlg.getByLabel('从模板新建…').selectOption({ label: '计算：开奖结算' });
+  await expect.poll(() => list.getByText('台桌适配', { exact: true }).count()).toBe(1);
+  await dlg.getByRole('button', { name: '试运行' }).click();
+  await ui.getByText('计算脚本「开奖结算」决定不执行：还没有开奖结果').waitFor({ timeout: 10_000 });
   await dlg.getByRole('button', { name: '完成' }).click();
 }, 60_000);
 

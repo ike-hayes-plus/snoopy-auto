@@ -1,12 +1,31 @@
+/**
+ * 脚本模板。“通用”演示工具本身的能力；“场景示例”是为某类使用场景准备的可改示例（不属于工具功能），
+ * 代码放在 templates/ 下的独立文件里，测试直接运行同一份代码。
+ */
 import type { UserScript } from '../../shared/types';
+import adapter from './templates/adapter.js?raw';
+import chips from './templates/chips.js?raw';
+import kelly from './templates/kelly.js?raw';
+import payout from './templates/payout.js?raw';
+import probability from './templates/probability.js?raw';
+import roads from './templates/roads.js?raw';
+import settle from './templates/settle.js?raw';
+import signals from './templates/signals.js?raw';
+import strategy from './templates/strategy.js?raw';
+import tableWs from './templates/table-ws.js?raw';
 
 export interface ScriptTemplate {
   label: string;
+  group: string;
   timing: UserScript['timing'];
+  /** 新建时的脚本名；库为引用名 */
+  name?: string;
   code: string;
 }
 
-export const SCRIPT_TEMPLATES: ScriptTemplate[] = [
+const BACCARAT = '场景示例 · 百家乐';
+
+const GENERAL: Omit<ScriptTemplate, 'group'>[] = [
   {
     label: 'WebSocket 收发日志',
     timing: 'beforeLoad',
@@ -94,6 +113,7 @@ return { url: location.href, title: document.title };
   {
     label: '库：示例（取整、限幅）',
     timing: 'library',
+    name: '示例库',
     code: `// 库脚本：名称就是引用名，计算脚本中用 lib('名称') 引用
 // 用 exports.x = … 导出（也可以 return { … }）；可以再用 lib() 引用别的库
 exports.clamp = (x, min, max) => Math.min(max, Math.max(min, x));
@@ -120,3 +140,40 @@ return decide({ plan, reason: \`第 \${round.id} 局\` });
 `,
   },
 ];
+
+export const SCRIPT_TEMPLATES: ScriptTemplate[] = [
+  ...GENERAL.map((t) => ({ ...t, group: '通用' })),
+  ...(
+    [
+      { label: '页面：WebSocket 写入台桌数据', timing: 'beforeLoad', name: '台桌数据', code: tableWs },
+      { label: '库：台桌适配（统一数据格式）', timing: 'library', name: '台桌适配', code: adapter },
+      { label: '库：派彩规则（赔率、结算）', timing: 'library', name: '派彩规则', code: payout },
+      { label: '库：胜率（按牌靴精确计算）', timing: 'library', name: '胜率', code: probability },
+      { label: '库：凯利（建议注码）', timing: 'library', name: '凯利', code: kelly },
+      { label: '库：筹码（金额取整、拆分）', timing: 'library', name: '筹码', code: chips },
+      { label: '库：路单（大路、下三路、问路）', timing: 'library', name: '路单', code: roads },
+      { label: '库：形态（跟龙、单跳、跟庄跟闲）', timing: 'library', name: '形态', code: signals },
+      { label: '计算：下注决策', timing: 'compute', name: '下注决策', code: strategy },
+      { label: '计算：开奖结算', timing: 'compute', name: '开奖结算', code: settle },
+    ] satisfies Omit<ScriptTemplate, 'group'>[]
+  ).map((t) => ({ ...t, group: BACCARAT })),
+];
+
+const LIB_REF = /\blib\(\s*(['"`])(.+?)\1\s*\)/g;
+
+/** 代码（及其引用的库，逐层）用到、脚本库中还没有、有对应模板的库 */
+export function missingLibraries(code: string, scripts: Pick<UserScript, 'name' | 'timing'>[]): ScriptTemplate[] {
+  const have = new Set(scripts.filter((s) => s.timing === 'library').map((s) => s.name.trim()));
+  const out: ScriptTemplate[] = [];
+  const queue = [code];
+  for (let c = queue.pop(); c !== undefined; c = queue.pop()) {
+    for (const m of c.matchAll(LIB_REF)) {
+      const t = SCRIPT_TEMPLATES.find((t) => t.timing === 'library' && t.name === m[2]);
+      if (!t || have.has(t.name!)) continue;
+      have.add(t.name!);
+      out.push(t);
+      queue.push(t.code);
+    }
+  }
+  return out;
+}
