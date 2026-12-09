@@ -1,11 +1,29 @@
+# 依赖与构建产物
 node_modules/
 dist/
 out/
-# 本地配置含明文密码，不入库
-userData/
-.DS_Store
-
-# 环境变量与打包产物
-.env*
-*.log
 release/
+coverage/
+*.tsbuildinfo
+
+# 本地数据：配置含明文密码，还有失败截图，不入库
+userData/
+# 导出的方案文件可能含密码
+*.snoopy.json
+
+# 环境变量、密钥与日志
+.env*
+*.pem
+*.p12
+*.pfx
+*.log
+
+# 编辑器与 Claude Code 个人设置
+.vscode/
+.idea/
+.claude/settings.local.json
+
+# 系统文件
+.DS_Store
+Thumbs.db
+desktop.ini
