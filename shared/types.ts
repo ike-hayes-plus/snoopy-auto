@@ -118,6 +118,15 @@ export const ConditionSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('urlMatch'), binding: UrlBindingSchema, negate }),
   /** 区域所属 canvas 已挂载且尺寸非 0 */
   z.object({ kind: z.literal('canvasReady'), regionId: ref, negate }),
+  /** 区域截图中与 color 接近（各通道差 ≤ tolerance）的像素占比 ≥ minRatio，例如按钮由灰变亮 */
+  z.object({
+    kind: z.literal('regionColor'),
+    regionId: ref,
+    color: z.string().regex(/^(#[0-9a-fA-F]{6})?$/).default(''),
+    tolerance: z.number().int().min(0).max(255).default(40),
+    minRatio: z.number().min(0.01).max(1).default(0.5),
+    negate,
+  }),
   /** 页面（或指定 iframe）内表达式为真，例如 window.game?.state === 'ready' */
   z.object({ kind: z.literal('script'), expression: z.string().default(''), framePath, negate }),
 ]);
@@ -207,6 +216,15 @@ export const PopupRuleSchema = z.object({
 });
 export type PopupRule = z.infer<typeof PopupRuleSchema>;
 
+/** 原生对话框（alert / confirm / prompt）处理方式 */
+export const NativeDialogSchema = z.object({
+  /** accept：点确定；dismiss：点取消；fail：取消并让当前步骤失败 */
+  policy: z.enum(['accept', 'dismiss', 'fail']).default('accept'),
+  /** prompt 输入框点确定时填入的内容 */
+  promptText: z.string().default(''),
+});
+export type NativeDialogSettings = z.infer<typeof NativeDialogSchema>;
+
 // ───────────────────────── 脚本 ─────────────────────────
 
 /**
@@ -256,6 +274,7 @@ export const AppConfigSchema = z.object({
   variables: z.array(VariableSchema).default([]),
   domComponents: z.array(DomComponentSchema).default([]),
   canvasRegions: z.array(CanvasRegionSchema).default([]),
+  dialogs: NativeDialogSchema.prefault({}),
   flows: z.array(FlowSchema).default([]),
   scripts: z.array(UserScriptSchema).default([]),
   activeFlowId: z.string().optional(),

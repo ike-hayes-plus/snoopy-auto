@@ -168,3 +168,20 @@ it('脚本弹窗：打开时隐藏内嵌页面，从模板新建并在当前页�
   const cfg = await savedConfig();
   expect(cfg.scripts.map((s) => s.name)).toContain('读取页面状态');
 }, 30_000);
+
+it('对话框策略与区域颜色条件：界面编辑后保存，取当前颜色写入条件', async () => {
+  await ui.getByLabel('原生对话框处理方式').selectOption('fail');
+  // 在第一条弹窗规则里把识别条件改成区域颜色
+  await ui.getByText('广告', { exact: true }).first().click();
+  const kind = ui.locator('select').filter({ hasText: 'Canvas 区域颜色' }).first();
+  await kind.selectOption('regionColor');
+  await ui.locator('select').filter({ hasText: '（请选择 Canvas 区域）' }).first().selectOption('claim');
+  await ui.getByRole('button', { name: '取当前颜色' }).click();
+  await ui.getByText(/已取区域当前颜色 #[0-9a-f]{6}/).waitFor({ timeout: 5000 });
+  await new Promise((r) => setTimeout(r, 600)); // 等自动保存
+  const cfg = await savedConfig();
+  expect(cfg.dialogs.policy).toBe('fail');
+  const detect = cfg.popup.rules[0]!.detect;
+  expect(detect).toMatchObject({ kind: 'regionColor', regionId: 'claim' });
+  expect((detect as { color: string }).color).toMatch(/^#[0-9a-f]{6}$/);
+}, 30_000);

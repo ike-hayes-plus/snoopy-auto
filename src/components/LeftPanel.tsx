@@ -310,6 +310,29 @@ function PopupSection() {
         </>
       }
     >
+      <div className="mb-2 space-y-1.5 rounded-md border border-line/70 bg-black/15 p-2">
+        <div className="flex items-center gap-2">
+          <span className="shrink-0 text-[12.5px] text-slate-300">原生对话框</span>
+          <Select
+            className="flex-1"
+            aria-label="原生对话框处理方式"
+            value={config.dialogs.policy}
+            onChange={(e) => update((d) => void (d.dialogs.policy = e.target.value as typeof d.dialogs.policy))}
+          >
+            <option value="accept">自动点确定</option>
+            <option value="dismiss">自动点取消</option>
+            <option value="fail">取消并视为步骤失败</option>
+          </Select>
+        </div>
+        {config.dialogs.policy === 'accept' && (
+          <Input
+            value={config.dialogs.promptText}
+            placeholder="输入框（prompt）填入的内容，可留空"
+            onChange={(e) => update((d) => void (d.dialogs.promptText = e.target.value))}
+          />
+        )}
+        <p className="text-[11.5px] leading-snug text-slate-500">alert / confirm / prompt 会阻塞页面，总是立即处理并写入日志；“视为失败”时按步骤的失败策略重试或中止。</p>
+      </div>
       {config.popup.rules.length === 0 && <p className="text-[12px] text-slate-500">识别到规则中的弹窗即自动关闭（受顶部“遮挡自动关弹窗”开关与步骤设置控制）。</p>}
       <div className="space-y-2">
         {config.popup.rules.map((rule, i) => {

@@ -8,12 +8,17 @@
  */
 import type { CDPSession, Frame, FrameLocator, Locator, Page } from 'playwright-core';
 import { clientRect, contentOrigin, hitTestElement, type HitPoint } from '../../inject-script/hit-test';
-import { aspectDrift, regionClickPoint } from '../../shared/canvas-coords';
+import { aspectDrift, regionClickPoint, toPixelRect } from '../../shared/canvas-coords';
 import { describeCondition } from '../../shared/describe';
+import { OVERLAY_ATTR } from '../../shared/overlay';
 import { matchUrl } from '../../shared/url-matcher';
 import { interpolate } from '../../shared/variables';
 import type { CanvasRegion, Condition, DomComponent, Target, UrlBinding } from '../../shared/types';
 import { fail, ok, type Probe, type RunContext } from './context';
+import { matchRatio } from './region-color';
+
+/** 只用到页面与配置的场合（执行器之外也可调用，如界面取色） */
+type Env = Pick<RunContext, 'page' | 'config'>;
 
 const QUICK = { timeout: 1000 };
 
@@ -69,12 +74,12 @@ async function findOccluder(page: Page, framePath: readonly string[], target: Lo
   return r.hit ? null : (r.occluder ?? '未知元素');
 }
 
-export function resolveText(ctx: RunContext, template: string): Probe<string> {
+export function resolveText(ctx: Pick<RunContext, 'config'>, template: string): Probe<string> {
   const r = interpolate(template, ctx.config.variables);
   return r.missing.length ? fail(`变量未定义：${r.missing.join('、')}`) : ok(r.text);
 }
 
-function checkBinding(ctx: RunContext, binding: UrlBinding): Probe {
+function checkBinding(ctx: Env, binding: UrlBinding): Probe {
   const pattern = resolveText(ctx, binding.pattern);
   if (!pattern.ok) return pattern;
   const url = ctx.page.url();
@@ -93,7 +98,7 @@ export function findDom(ctx: RunContext, id: string): DomComponent {
   return c;
 }
 
-export function findRegion(ctx: RunContext, id: string): CanvasRegion {
+export function findRegion(ctx: Pick<RunContext, 'config'>, id: string): CanvasRegion {
   if (!id) throw new ConfigError('未选择 Canvas 区域');
   const r = ctx.config.canvasRegions.find((x) => x.id === id);
   if (!r) throw new ConfigError(`Canvas 区域不存在（${id}）`);
@@ -104,7 +109,7 @@ export function findRegion(ctx: RunContext, id: string): CanvasRegion {
 export const domLocator = (ctx: RunContext, c: DomComponent) =>
   scopeFor(ctx.page, c.framePath).locator(c.selector).first();
 
-const canvasLocator = (ctx: RunContext, r: CanvasRegion) =>
+const canvasLocator = (ctx: Env, r: CanvasRegion) =>
   scopeFor(ctx.page, r.framePath).locator(r.canvasSelector).first();
 
 const aspectWarned = new WeakMap<RunContext, Set<string>>();
@@ -150,6 +155,23 @@ export async function locateTarget(ctx: RunContext, target: Target): Promise<Pro
     if (e instanceof ConfigError) throw e;
     return fail((e as Error).message.split('\n')[0] ?? '定位失败');
   }
+}
+
+/** 区域截图（PNG）。截图时隐藏标记层；四周各内缩少许，避开区域边缘的抗锯齿与描边 */
+export async function regionShot(env: Env, r: CanvasRegion): Promise<Probe<Buffer>> {
+  const bound = checkBinding(env, r.binding);
+  if (!bound.ok) return bound;
+  const loc = canvasLocator(env, r);
+  if ((await loc.count()) === 0) return fail('未找到宿主 canvas');
+  await loc.scrollIntoViewIfNeeded(QUICK).catch(() => undefined);
+  const box = await pageBox(env.page, r.framePath, loc);
+  if (box.w === 0 || box.h === 0) return fail('画布尚未就绪');
+  const px = toPixelRect(r.rect, { width: box.w, height: box.h });
+  const inset = Math.min(3, px.w / 4, px.h / 4);
+  const clip = { x: box.x + px.x + inset, y: box.y + px.y + inset, width: px.w - 2 * inset, height: px.h - 2 * inset };
+  if (clip.width < 1 || clip.height < 1) return fail('区域太小');
+  const png = await env.page.screenshot({ clip, timeout: 5000, style: `[${OVERLAY_ATTR}] { visibility: hidden !important; }` });
+  return ok(png);
 }
 
 const cdpSessions = new WeakMap<Page, Promise<CDPSession>>();
@@ -219,6 +241,14 @@ async function evaluateRaw(ctx: RunContext, c: Condition): Promise<{ value: bool
       const box = await loc.boundingBox(QUICK);
       const ready = !!box && box.width > 0 && box.height > 0;
       return { value: ready, detail: ready ? '画布已就绪' : '画布尺寸为 0' };
+    }
+    case 'regionColor': {
+      const r = findRegion(ctx, c.regionId);
+      if (!c.color) throw new ConfigError(`未设置「${r.name}」的目标颜色`);
+      const shot = await regionShot(ctx, r);
+      if (!shot.ok) return { value: false, detail: shot.reason };
+      const ratio = matchRatio(shot.value, c.color, c.tolerance);
+      return { value: ratio >= c.minRatio, detail: `接近 ${c.color} 的像素占 ${Math.round(ratio * 100)}%，需 ≥${Math.round(c.minRatio * 100)}%` };
     }
     case 'script': {
       if (!c.expression.trim()) throw new ConfigError('脚本表达式为空');

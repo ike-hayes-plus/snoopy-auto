@@ -1,15 +1,16 @@
 /**
  * 可复用的配置编辑器：绑定网址、iframe 路径、点击目标、条件。
  */
-import { Link } from 'lucide-react';
+import { Link, Pipette } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { CONDITION_KIND_LABEL } from '../../shared/describe';
 import { validateBinding } from '../../shared/url-matcher';
 import { interpolate } from '../../shared/variables';
 import type { Condition, Target, UrlBinding } from '../../shared/types';
+import { api } from '../lib/api';
 import { newCondition, pathOf } from '../lib/factory';
 import { useStore } from '../store';
-import { Button, Check, Field, Input, Select, TextArea } from './ui';
+import { Button, Check, Field, Input, NumberInput, Select, TextArea } from './ui';
 
 const MATCH_MODES: { value: UrlBinding['matchMode']; label: string }[] = [
   { value: 'exact', label: '精确' },
@@ -135,8 +136,72 @@ export function DomSelect({ value, onChange }: { value: string; onChange(id: str
   );
 }
 
-export function ConditionEditor({ value, onChange }: { value: Condition; onChange(v: Condition): void }) {
+function RegionSelect({ value, onChange }: { value: string; onChange(id: string): void }) {
   const { config } = useStore();
+  return (
+    <Select value={value} onChange={(e) => onChange(e.target.value)}>
+      <option value="">（请选择 Canvas 区域）</option>
+      {config.canvasRegions.map((r) => (
+        <option key={r.id} value={r.id}>
+          {r.name}
+        </option>
+      ))}
+    </Select>
+  );
+}
+
+function RegionColorFields({ value, onChange }: { value: Extract<Condition, { kind: 'regionColor' }>; onChange(v: Condition): void }) {
+  const { browser, run, flush, log } = useStore();
+  const sample = () =>
+    run(async () => {
+      await flush();
+      const color = await api().sampleRegionColor(value.regionId);
+      onChange({ ...value, color });
+      log('info', `已取区域当前颜色 ${color}`);
+    });
+  return (
+    <>
+      <RegionSelect value={value.regionId} onChange={(regionId) => onChange({ ...value, regionId })} />
+      <div className="flex items-center gap-1.5">
+        <input
+          type="color"
+          aria-label="目标颜色"
+          value={value.color || '#000000'}
+          onChange={(e) => onChange({ ...value, color: e.target.value })}
+          className="h-8 w-9 shrink-0 cursor-pointer rounded-md border border-line bg-field p-0.5"
+        />
+        <Input
+          className="w-[92px] font-mono"
+          value={value.color}
+          placeholder="#rrggbb"
+          onChange={(e) => {
+            const v = e.target.value.trim();
+            if (/^(#[0-9a-fA-F]{6})?$/.test(v)) onChange({ ...value, color: v });
+          }}
+        />
+        <Button
+          className="flex-1 px-2"
+          disabled={!browser.open || !value.regionId}
+          title={browser.open ? '对区域截图，取占比最多的颜色' : '请先打开浏览器'}
+          onClick={() => void sample()}
+        >
+          <Pipette size={13} />
+          取当前颜色
+        </Button>
+      </div>
+      <div className="flex items-center gap-1.5 text-[12px] text-slate-400">
+        <span className="shrink-0">容差</span>
+        <NumberInput className="w-14" min={0} max={255} value={value.tolerance} onValue={(tolerance) => onChange({ ...value, tolerance: Math.round(Math.min(255, Math.max(0, tolerance))) })} />
+        <span className="shrink-0">占比 ≥</span>
+        <NumberInput className="w-14" min={1} max={100} value={Math.round(value.minRatio * 100)} onValue={(p) => onChange({ ...value, minRatio: Math.min(100, Math.max(1, p)) / 100 })} />
+        <span>%</span>
+      </div>
+      <p className="text-[11.5px] leading-snug text-slate-500">对区域截图，各通道差不超过容差的像素达到占比即成立。可在按钮变亮后点“取当前颜色”。</p>
+    </>
+  );
+}
+
+export function ConditionEditor({ value, onChange }: { value: Condition; onChange(v: Condition): void }) {
   return (
     <div className="space-y-2 rounded-md border border-line/70 bg-black/15 p-2">
       <div className="flex items-center gap-2">
@@ -172,16 +237,8 @@ export function ConditionEditor({ value, onChange }: { value: Condition; onChang
         </div>
       )}
       {value.kind === 'urlMatch' && <BindingEditor label="网址规则" value={value.binding} onChange={(binding) => onChange({ ...value, binding })} />}
-      {value.kind === 'canvasReady' && (
-        <Select value={value.regionId} onChange={(e) => onChange({ ...value, regionId: e.target.value })}>
-          <option value="">（请选择 Canvas 区域）</option>
-          {config.canvasRegions.map((r) => (
-            <option key={r.id} value={r.id}>
-              {r.name}
-            </option>
-          ))}
-        </Select>
-      )}
+      {value.kind === 'canvasReady' && <RegionSelect value={value.regionId} onChange={(regionId) => onChange({ ...value, regionId })} />}
+      {value.kind === 'regionColor' && <RegionColorFields value={value} onChange={onChange} />}
       {value.kind === 'script' && (
         <>
           <TextArea

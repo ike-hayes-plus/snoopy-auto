@@ -2,17 +2,20 @@
  * 主进程状态中枢：配置、浏览器会话、内嵌视图布局与流程执行器。IPC 层只做参数校验后转发到这里。
  */
 import { readFile, stat } from 'node:fs/promises';
-import { join } from 'node:path';
-import { app, WebContentsView, type BrowserWindow } from 'electron';
+import { join, relative, isAbsolute } from 'node:path';
+import { app, powerSaveBlocker, shell, WebContentsView, type BrowserWindow } from 'electron';
 import type { BrowserState, LoadConfigResult, LogEntry, RunnerState, ViewArea } from '../shared/ipc';
 import type { ComponentStatuses, OverlayEvent, PickMode } from '../shared/overlay';
 import { createDefaultConfig, type AppConfig } from '../shared/types';
 import { interpolate } from '../shared/variables';
+import { DialogGuard } from './browser/dialogs';
 import { OverlayController } from './browser/overlay';
 import { ScriptHost } from './browser/scripts';
 import { EmbeddedSession, launchChrome, type BrowserSession } from './browser/sessions';
 import { loadConfig, saveConfig } from './config-store';
 import { FlowRunner } from './runner/flow-runner';
+import { dominantColor } from './runner/region-color';
+import { findRegion, regionShot } from './runner/targets';
 
 export interface ControllerEvents {
   log(entry: LogEntry): void;
@@ -29,9 +32,16 @@ export class AppController {
   private session: BrowserSession | null = null;
   private overlay: OverlayController | null = null;
   private scripts: ScriptHost | null = null;
+  private dialogs: DialogGuard | null = null;
+  private recovering: Promise<void> | null = null;
+  /** 运行期间阻止系统休眠 */
+  private sleepBlocker: number | null = null;
   private view: WebContentsView | null = null;
   private viewArea: ViewArea | null = null;
   readonly runner: FlowRunner;
+  private get screenshotDir(): string {
+    return join(this.dataDir, 'screenshots');
+  }
 
   constructor(
     private readonly win: BrowserWindow,
@@ -41,12 +51,15 @@ export class AppController {
     this.runner = new FlowRunner({
       getSession: () => this.session,
       getScriptHost: () => this.scripts,
+      getDialogs: () => this.dialogs,
+      recoverPage: (reason) => this.recoverPage(reason),
       getConfig: () => this.config,
-      screenshotDir: join(dataDir, 'screenshots'),
+      screenshotDir: this.screenshotDir,
       onLog: (e) => events.log(e),
       onState: (s) => {
         events.runnerState(s);
         void this.overlay?.setLocked(s.status !== 'idle');
+        this.blockSleep(s.status !== 'idle');
       },
     });
     win.on('resize', () => void this.layout());
@@ -54,6 +67,14 @@ export class AppController {
 
   log(level: LogEntry['level'], message: string): void {
     this.events.log({ time: Date.now(), level, message });
+  }
+
+  private blockSleep(on: boolean): void {
+    if (on && this.sleepBlocker === null) this.sleepBlocker = powerSaveBlocker.start('prevent-app-suspension');
+    if (!on && this.sleepBlocker !== null) {
+      powerSaveBlocker.stop(this.sleepBlocker);
+      this.sleepBlocker = null;
+    }
   }
 
   // ───────────── 配置 ─────────────
@@ -74,6 +95,7 @@ export class AppController {
     }
     void this.overlay?.sync();
     void this.scripts?.syncAuto(this.config.scripts);
+    void this.dialogs?.sync();
     return this.config;
   }
 
@@ -99,33 +121,66 @@ export class AppController {
     await this.closeBrowser();
     const settings = this.config.browser;
     this.session = settings.kind === 'chrome' ? await launchChrome(settings) : await this.openEmbedded();
-
-    this.overlay = await OverlayController.attach(this.session, () => this.config, {
-      event: (e) => this.events.overlayEvent(e),
-      status: (s) => this.events.componentStatus(s),
-    });
-
-    this.scripts = await ScriptHost.attach(this.session.page, (level, message) => this.log(level, message));
-    await this.scripts.syncAuto(this.config.scripts);
-
-    const page = this.session.page;
-    page.on('framenavigated', (f) => {
-      if (f === page.mainFrame()) this.emitBrowserState();
-    });
-    page.on('close', () => {
-      // 外部 Chrome 窗口被用户关闭
-      if (this.session?.page === page) void this.closeBrowser();
-    });
+    await this.attachPage(this.session);
     this.log('info', `浏览器已启动（${settings.kind === 'chrome' ? '外部 Chrome' : '内置浏览器'}，${settings.pageMode === 'h5' ? 'H5' : 'Web'} 模式，${settings.viewport.width}×${settings.viewport.height}）`);
     this.emitBrowserState();
     if (settings.url.trim()) await this.navigate(settings.url);
   }
 
+  /** 挂上页面级的标记层、脚本、对话框处理与事件监听（打开浏览器与崩溃恢复后各一次） */
+  private async attachPage(session: BrowserSession): Promise<void> {
+    this.overlay?.dispose();
+    this.overlay = await OverlayController.attach(session, () => this.config, {
+      event: (e) => this.events.overlayEvent(e),
+      status: (s) => this.events.componentStatus(s),
+    });
+    await this.overlay.setLocked(this.runner.getState().status !== 'idle');
+
+    const page = session.page;
+    this.dialogs = await DialogGuard.attach(page, () => this.config.dialogs, (level, message) => this.log(level, message));
+    this.scripts = await ScriptHost.attach(page, (level, message) => this.log(level, message));
+    await this.scripts.syncAuto(this.config.scripts);
+
+    page.on('framenavigated', (f) => {
+      if (f === page.mainFrame()) this.emitBrowserState();
+    });
+    page.on('crash', () => {
+      // 运行中由执行器发起恢复并重跑本轮；空闲时直接恢复
+      if (this.session?.page === page && this.runner.getState().status === 'idle') void this.recoverPage('页面崩溃').catch(() => undefined);
+    });
+    page.on('close', () => {
+      // 外部 Chrome 窗口被用户关闭
+      if (this.session?.page === page && !this.recovering) void this.closeBrowser();
+    });
+  }
+
+  /** 页面崩溃或卡死后换上新页面并回到原网址；并发调用共用同一次恢复 */
+  recoverPage(reason: string): Promise<void> {
+    this.recovering ??= (async () => {
+      const session = this.session;
+      if (!session) throw new Error('浏览器未打开');
+      const url = session.page.url();
+      this.log('warn', `${reason}，正在恢复页面…`);
+      if (!session.crashed) await session.kill();
+      await session.recover(url);
+      if (this.session !== session) return;
+      await this.attachPage(session);
+      this.log('info', `页面已恢复：${session.page.url()}`);
+      this.emitBrowserState();
+    })().finally(() => {
+      this.recovering = null;
+    });
+    return this.recovering;
+  }
+
   private async openEmbedded(): Promise<EmbeddedSession> {
     const view = new WebContentsView({
-      webPreferences: { sandbox: true, contextIsolation: true, partition: TARGET_PARTITION },
+      // 关闭后台节流：窗口被遮挡或最小化时页面定时器照常运行，长时间循环才不会变慢超时
+      webPreferences: { sandbox: true, contextIsolation: true, partition: TARGET_PARTITION, backgroundThrottling: false },
     });
     view.setBackgroundColor('#ffffff');
+    // 离开页面确认（beforeunload）总是放行，否则会弹原生框卡住跳转
+    view.webContents.on('will-prevent-unload', (e) => e.preventDefault());
     // 被测页 window.open 时在同一视图中打开
     view.webContents.setWindowOpenHandler(({ url }) => {
       void this.session?.page.goto(url).catch(() => undefined);
@@ -145,6 +200,21 @@ export class AppController {
         targetId: targetInfo.targetId,
         cdpEndpoint: await devToolsEndpoint(),
         defaultUserAgent: view.webContents.getUserAgent().replace(/\s*Electron\/\S+/, '').replace(/\s*snoopy-auto\/\S+/, ''),
+        view: {
+          reload: () =>
+            new Promise<void>((resolve) => {
+              const wc = view.webContents;
+              const done = () => {
+                wc.off('did-finish-load', done);
+                wc.off('did-fail-load', done);
+                resolve();
+              };
+              wc.on('did-finish-load', done);
+              wc.on('did-fail-load', done);
+              wc.reload();
+            }),
+          forceCrash: () => view.webContents.forcefullyCrashRenderer(),
+        },
       });
       this.session = session;
       await this.layout();
@@ -163,6 +233,7 @@ export class AppController {
     this.overlay?.dispose();
     this.overlay = null;
     this.scripts = null;
+    this.dialogs = null;
     await session.close().catch(() => undefined);
     this.destroyView();
     this.log('info', '浏览器已关闭');
@@ -201,6 +272,21 @@ export class AppController {
     if (!this.scripts) throw new Error('请先打开浏览器');
     const result = await this.scripts.apply(script, 10_000);
     this.log('info', script.timing === 'beforeLoad' ? `已注入脚本「${script.name}」（当前页已执行，刷新或打开新页面也会生效）` : `脚本「${script.name}」执行完成${result === undefined ? '' : `，返回：${JSON.stringify(result)?.slice(0, 500)}`}`);
+  }
+
+  async sampleRegionColor(regionId: string): Promise<string> {
+    const page = this.session?.page;
+    if (!page) throw new Error('请先打开浏览器');
+    const env = { page, config: this.config };
+    const shot = await regionShot(env, findRegion(env, regionId));
+    if (!shot.ok) throw new Error(shot.reason);
+    return dominantColor(shot.value);
+  }
+
+  async showFile(path: string): Promise<void> {
+    const rel = relative(this.screenshotDir, path);
+    if (!rel || rel.startsWith('..') || isAbsolute(rel)) throw new Error('只能打开截图目录内的文件');
+    shell.showItemInFolder(path);
   }
 
   /** 界面弹窗打开时隐藏原生页面视图（原生视图总在界面之上，会挡住弹窗） */

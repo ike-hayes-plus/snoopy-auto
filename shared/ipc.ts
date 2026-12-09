@@ -26,6 +26,8 @@ export interface LogEntry {
   time: number;
   level: LogLevel;
   message: string;
+  /** 关联的本地文件（如失败截图），界面可在文件夹中显示 */
+  file?: string;
 }
 
 export interface BrowserState {
@@ -74,6 +76,10 @@ export interface SnoopyApi {
   setPickMode(mode: PickMode): Promise<void>;
   /** 在当前页面执行一次脚本（需已保存） */
   runScript(id: string): Promise<void>;
+  /** 对 Canvas 区域截图取主色（#rrggbb），用于颜色条件 */
+  sampleRegionColor(regionId: string): Promise<string>;
+  /** 在系统文件夹中显示截图（仅限截图目录内） */
+  showFile(path: string): Promise<void>;
   /** 界面弹窗打开期间隐藏内嵌页面视图 */
   setViewHidden(hidden: boolean): void;
   /** 指定可在页面上拖动/缩放的 Canvas 区域；null 取消 */
@@ -103,6 +109,8 @@ export const IPC = {
   setPickMode: 'overlay:pick-mode',
   setEditingRegion: 'overlay:editing-region',
   runScript: 'script:run',
+  sampleRegionColor: 'region:sample-color',
+  showFile: 'file:show',
   setViewHidden: 'browser:set-view-hidden',
   // 主进程 → 渲染进程事件
   evLog: 'event:log',

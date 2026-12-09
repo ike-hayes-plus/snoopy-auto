@@ -94,6 +94,60 @@ it('内置浏览器 Web 模式（鼠标点击 + 缩放显示）', async () => {
   await saveWindowShot('snoopy-electron-web.png');
 }, 60_000);
 
+it('内置浏览器：区域颜色条件、对话框自动确定、页面崩溃后自动恢复', async () => {
+  const base = demoConfig(fx.host);
+  const orange = { kind: 'regionColor', regionId: 'claim', color: '#ff9900', tolerance: 40, minRatio: 0.5 };
+  const config = {
+    ...base,
+    browser: { ...base.browser, url: '{{host}}/index.html' }, // H5 + 缩放显示
+    flows: [
+      {
+        id: 'rel',
+        name: '可靠性',
+        steps: [
+          { id: 'r1', type: 'navigate', url: '{{host}}/index.html' },
+          { id: 'r2', type: 'assert', condition: { ...orange, negate: true } },
+          { id: 'r3', type: 'wait', timeoutMs: 5000, condition: orange },
+          { id: 'r4', type: 'wait', timeoutMs: 3000, condition: { kind: 'script', expression: "window.answer ?? (setTimeout(() => (window.answer = String(confirm('继续吗？'))), 0), false)" } },
+          { id: 'r5', type: 'assert', condition: { kind: 'script', expression: "window.answer === 'true'" } },
+        ],
+      },
+    ],
+  };
+  await ui.evaluate(async (c) => {
+    const s = (window as any).snoopy;
+    (window as any).logs.length = 0;
+    await s.saveConfig(c);
+    await s.openBrowser();
+    await s.runFlow('rel');
+  }, config);
+  let state = await waitIdle();
+  let logs: LogEntry[] = await ui.evaluate(() => (window as any).logs);
+  const text = () => logs.map((l) => l.message).join('\n');
+  expect(state.error, text()).toBeUndefined();
+  expect(text()).toContain('页面弹出确认框「继续吗？」，已点确定');
+  expect(text()).toMatch(/步骤 3 · 等待 Canvas「领奖按钮」 颜色接近 #ff9900（≥50%） 完成/);
+
+  const color: string = await ui.evaluate(() => (window as any).snoopy.sampleRegionColor('claim'));
+  expect(color).toMatch(/^#(f[0-9a-f])(9[0-9a-f]|8[0-9a-f]|a[0-9a-f])(0[0-9a-f]|1[0-9a-f])$/);
+
+  // 空闲时页面崩溃：自动恢复（重新加载视图并重新连接），之后流程照常运行
+  await app.evaluate(({ BrowserWindow }) => (BrowserWindow.getAllWindows()[0]!.contentView.children[0] as Electron.WebContentsView).webContents.forcefullyCrashRenderer());
+  for (const end = Date.now() + 15_000; !text().includes('页面已恢复') && Date.now() < end; ) {
+    await new Promise((r) => setTimeout(r, 200));
+    logs = await ui.evaluate(() => (window as any).logs);
+  }
+  expect(text()).toContain('页面崩溃，正在恢复页面');
+  expect(text()).toContain('页面已恢复');
+
+  await ui.evaluate(() => (window as any).snoopy.runFlow('rel'));
+  state = await waitIdle();
+  logs = await ui.evaluate(() => (window as any).logs);
+  expect(state.error, text()).toBeUndefined();
+  expect(state.stepStatuses).toMatchObject({ r3: 'done', r5: 'done' });
+  await saveWindowShot('snoopy-electron-recovered.png');
+}, 90_000);
+
 async function waitIdle(): Promise<RunnerState> {
   for (const deadline = Date.now() + 30_000; ; ) {
     const state: RunnerState = await ui.evaluate(() => (window as any).snoopy.getRunnerState());

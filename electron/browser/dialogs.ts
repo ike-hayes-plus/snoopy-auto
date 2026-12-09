@@ -1,0 +1,110 @@
+/**
+ * 原生对话框（alert / confirm / prompt）处理。
+ *
+ * 对话框会阻塞页面脚本，必须立即处理。按配置自动确定或取消；“视为失败”时取消，
+ * 并记下原因，由执行器让当前步骤失败（从而走重试 / 跳过 / 中止策略）。
+ *
+ * 主要在页面内处理：页面加载前（每个 frame）替换 alert / confirm / prompt，按策略同步返回，
+ * 经 binding 回报内容。原因是内嵌的 Electron 视图会自己弹出 / 关闭对话框，抢在 CDP 处理之前，
+ * Playwright 的 dialog 事件来不及应答。外部 Chrome 中漏网的原生对话框（如替换前已缓存了原函数）
+ * 仍由 dialog 事件兜底；离开页面确认（beforeunload）总是放行。
+ */
+import type { Dialog, Disposable, Page } from 'playwright-core';
+import { z } from 'zod';
+import type { LogLevel } from '../../shared/ipc';
+import type { NativeDialogSettings } from '../../shared/types';
+
+const BINDING = '__snoopyDialog';
+const STATE = '__snoopyDialogPolicy';
+
+const TYPE_LABEL: Record<string, string> = {
+  alert: '提示框',
+  confirm: '确认框',
+  prompt: '输入框',
+};
+
+const ReportSchema = z.object({ type: z.enum(['alert', 'confirm', 'prompt']), message: z.string() });
+
+/** 页面内替换对话框函数；已替换过时只更新策略 */
+function pageCode(settings: NativeDialogSettings): string {
+  return `(() => {
+  const policy = ${JSON.stringify(settings)};
+  if (window[${JSON.stringify(STATE)}]) { window[${JSON.stringify(STATE)}].current = policy; return; }
+  const state = { current: policy };
+  Object.defineProperty(window, ${JSON.stringify(STATE)}, { value: state, configurable: true });
+  const report = (type, message) => { try { window.${BINDING}?.({ type, message: String(message ?? '').slice(0, 500) }); } catch {} };
+  window.alert = function alert(message) { report('alert', message); };
+  window.confirm = function confirm(message) { report('confirm', message); return state.current.policy === 'accept'; };
+  window.prompt = function prompt(message) { report('prompt', message); return state.current.policy === 'accept' ? state.current.promptText : null; };
+})();`;
+}
+
+export class DialogGuard {
+  private failure: string | null = null;
+  private script: Disposable | null = null;
+  private applied = '';
+
+  private constructor(
+    private readonly page: Page,
+    private readonly getSettings: () => NativeDialogSettings,
+    private readonly onLog: (level: LogLevel, message: string) => void,
+  ) {}
+
+  static async attach(
+    page: Page,
+    getSettings: () => NativeDialogSettings,
+    onLog: (level: LogLevel, message: string) => void,
+  ): Promise<DialogGuard> {
+    const guard = new DialogGuard(page, getSettings, onLog);
+    await page.exposeBinding(BINDING, (_source, payload: unknown) => {
+      const r = ReportSchema.safeParse(payload);
+      if (r.success) guard.report(r.data.type, r.data.message);
+    });
+    page.on('dialog', (d) => void guard.handleNative(d));
+    await guard.sync();
+    return guard;
+  }
+
+  /** 配置变化后更新页面内策略（新文档与已打开的各 frame） */
+  async sync(): Promise<void> {
+    const settings = this.getSettings();
+    const code = pageCode(settings);
+    if (code === this.applied) return;
+    this.applied = code;
+    const old = this.script;
+    this.script = await this.page.addInitScript({ content: code });
+    await old?.dispose().catch(() => undefined);
+    await Promise.all(this.page.frames().map((f) => f.evaluate(code).catch(() => undefined)));
+  }
+
+  /** 取出并清除“视为失败”记录 */
+  takeFailure(): string | null {
+    const f = this.failure;
+    this.failure = null;
+    return f;
+  }
+
+  private report(type: string, message: string): void {
+    const { policy } = this.getSettings();
+    const text = message.replace(/\s+/g, ' ').trim().slice(0, 200);
+    const what = `页面弹出${TYPE_LABEL[type] ?? '对话框'}${text ? `「${text}」` : ''}`;
+    if (policy === 'fail') {
+      this.failure = what;
+      this.onLog('warn', `${what}，已取消并视为步骤失败`);
+    } else {
+      this.onLog('info', type === 'alert' ? `${what}，已关闭` : `${what}，已点${policy === 'accept' ? '确定' : '取消'}`);
+    }
+  }
+
+  private async handleNative(d: Dialog): Promise<void> {
+    try {
+      if (d.type() === 'beforeunload') return await d.accept();
+      const { policy, promptText } = this.getSettings();
+      if (policy === 'accept') await d.accept(d.type() === 'prompt' ? promptText : undefined);
+      else await d.dismiss();
+      this.report(d.type(), d.message());
+    } catch {
+      // 对话框已被关闭（页面跳转、或内嵌视图已自行处理）
+    }
+  }
+}

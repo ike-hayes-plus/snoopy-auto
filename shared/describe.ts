@@ -22,6 +22,7 @@ export const CONDITION_KIND_LABEL: Record<Condition['kind'], string> = {
   domText: 'DOM 文本',
   urlMatch: '网址匹配',
   canvasReady: 'Canvas 就绪',
+  regionColor: 'Canvas 区域颜色',
   script: '页面脚本为真',
 };
 
@@ -52,6 +53,8 @@ export function describeCondition(cfg: Lookup, c: Condition): string {
       return `${not}网址匹配 ${c.binding.pattern || '（任意）'}`;
     case 'canvasReady':
       return `${not}${regionLabel(cfg, c.regionId)} 画布就绪`;
+    case 'regionColor':
+      return `${not}${regionLabel(cfg, c.regionId)} 颜色接近 ${c.color || '（未设置）'}（≥${Math.round(c.minRatio * 100)}%）`;
     case 'script':
       return `${not}脚本 ${c.expression || '（空）'}`;
   }

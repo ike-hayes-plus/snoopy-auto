@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 import { describeStep, STEP_TYPE_LABEL } from '../../shared/describe';
 import type { StepStatus } from '../../shared/ipc';
 import type { Flow, Step, StepType } from '../../shared/types';
+import { api } from '../lib/api';
 import { newCondition, newFlow, newScript, newStep, uid } from '../lib/factory';
 import { useStore } from '../store';
 import { ConditionEditor, DomSelect, TargetSelect } from './editors';
@@ -420,6 +421,11 @@ function LogSection() {
         {logs.map((l, i) => (
           <div key={i} className={cx('break-all whitespace-pre-wrap', { info: 'text-slate-300', warn: 'text-amber-300', error: 'text-red-400' }[l.level])}>
             <span className="text-slate-500">[{time(l.time)}]</span> {l.message}
+            {l.file && (
+              <button type="button" className="ml-1.5 text-blue-400 hover:underline" onClick={() => void api().showFile(l.file!).catch(() => undefined)}>
+                查看
+              </button>
+            )}
           </div>
         ))}
       </div>
