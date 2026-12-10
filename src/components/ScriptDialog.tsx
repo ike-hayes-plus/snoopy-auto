@@ -132,8 +132,8 @@ export function ScriptDialog() {
   };
 
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-8" onMouseDown={(e) => e.target === e.currentTarget && closeScripts()}>
-      <div className="flex h-full max-h-[720px] w-full max-w-[1080px] flex-col overflow-hidden rounded-lg border border-line bg-panel shadow-2xl">
+    <div className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-4" onMouseDown={(e) => e.target === e.currentTarget && closeScripts()}>
+      <div className="flex h-full max-h-[1100px] w-full max-w-[1680px] flex-col overflow-hidden rounded-lg border border-line bg-panel shadow-2xl">
         <div className="flex items-center gap-2 border-b border-line px-4 py-3">
           <FileCode2 size={16} className="text-blue-400" />
           <h2 className="text-[15px] font-semibold text-slate-100">脚本</h2>
@@ -144,7 +144,7 @@ export function ScriptDialog() {
         </div>
 
         <div className="flex min-h-0 flex-1">
-          <div className="flex w-[240px] shrink-0 flex-col border-r border-line">
+          <div className="flex w-[260px] shrink-0 flex-col border-r border-line">
             <div className="space-y-1 overflow-y-auto p-2">
               {view.scripts.map((s) => (
                 <button

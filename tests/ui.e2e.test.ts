@@ -25,7 +25,32 @@ beforeAll(async () => {
   config.activeFlowId = 'main';
   await mkdir(join(dataDir, 'schemes'));
   await writeFile(join(dataDir, 'schemes', 'demo01.json'), JSON.stringify(config));
-  await writeFile(join(dataDir, 'app.json'), JSON.stringify({ version: 1, activeId: 'demo01', schemes: [{ id: 'demo01', name: '默认方案' }] }));
+  // 子流程方案：分别调用本方案、本地包、内置包里的流程（「编辑」按钮的用例用）
+  await mkdir(join(dataDir, 'packs'));
+  await writeFile(join(dataDir, 'packs', 'sub01.json'), JSON.stringify({ id: 'sub01', name: '子包', flows: [{ id: 'other', name: '包里另一个' }, { id: 'inner', name: '包里的流程' }] }));
+  await writeFile(
+    join(dataDir, 'schemes', 'subf01.json'),
+    JSON.stringify({
+      packs: [{ id: 'sub01' }, { id: 'baccarat' }, { id: 'baccarat-bet' }],
+      activeFlowId: 'main',
+      flows: [
+        {
+          id: 'main',
+          name: '主流程',
+          steps: [
+            { id: 'a', type: 'runFlow', name: '调本方案', flowId: 'helper' },
+            { id: 'b', type: 'runFlow', name: '调本地包', flowId: 'sub01:inner' },
+            { id: 'c', type: 'runFlow', name: '调内置包', flowId: 'baccarat-bet:round' },
+          ],
+        },
+        { id: 'helper', name: '辅助流程' },
+      ],
+    }),
+  );
+  await writeFile(
+    join(dataDir, 'app.json'),
+    JSON.stringify({ version: 1, activeId: 'demo01', schemes: [{ id: 'demo01', name: '默认方案' }, { id: 'subf01', name: '子流程' }] }),
+  );
   app = await _electron.launch({
     executablePath: electronPath as unknown as string,
     args: [join(import.meta.dirname, '..')],
@@ -414,7 +439,8 @@ it('方案：新建空白方案并切换，切回后配置还在；重命名、�
   expect(exported).toContain('"username": "user-sid-1"');
   await ui.getByRole('button', { name: '导入', exact: true }).click();
   await ui.getByText('已导入方案「登录领奖 (2)」').waitFor();
-  expect(await nameInputs.count()).toBe(3);
+  // 默认方案、预置的「子流程」方案、新建的空白方案、导入的副本
+  expect(await nameInputs.count()).toBe(4);
   await ui.keyboard.press('Escape');
 }, 60_000);
 
@@ -522,6 +548,38 @@ it('主窗口不会被拖入的文件或链接替换，界面调用仍可用', a
     return { unchanged, ipcOk, ui };
   });
   expect(state).toEqual({ unchanged: true, ipcOk: true, ui: true });
+  await ui.getByText('环境与变量配置').waitFor();
+});
+
+it('调用子流程的「编辑」：本方案的流程直接切过去，本地包的流程进入编辑包并打开它，内置包要先复制', async () => {
+  const scheme = ui.getByLabel('当前方案', { exact: true });
+  const before = await scheme.inputValue();
+  await scheme.selectOption({ label: '子流程' });
+  const flowSelect = ui.locator('aside select').filter({ has: ui.locator('option', { hasText: '主流程' }) }).first();
+  await expect.poll(() => flowSelect.locator('option:checked').textContent()).toMatch(/^主流程/);
+  const editOf = (step: string) => async () => {
+    await ui.getByRole('button', { name: new RegExp(`^\\d+\\. ${step}`) }).click();
+    return ui.getByLabel('子流程', { exact: true }).locator('..').getByRole('button', { name: '编辑', exact: true });
+  };
+
+  // 本方案的流程：切到「辅助流程」
+  await (await editOf('调本方案')()).click();
+  await expect.poll(() => flowSelect.locator('option:checked').textContent()).toMatch(/^辅助流程/);
+
+  // 内置包：不能直接改
+  await flowSelect.selectOption({ label: '主流程（3 步）' });
+  const builtin = await editOf('调内置包')();
+  expect(await builtin.isDisabled()).toBe(true);
+  expect(await builtin.getAttribute('title')).toContain('复制为本地包');
+
+  // 本地包：进入编辑包，打开被调用的那个流程（不是包里的第一个）
+  await (await editOf('调本地包')()).click();
+  await ui.getByText('正在编辑包').waitFor();
+  const packFlow = ui.locator('aside select').filter({ has: ui.locator('option', { hasText: '包里的流程' }) }).first();
+  await expect.poll(() => packFlow.locator('option:checked').textContent()).toMatch(/^包里的流程/);
+
+  await ui.getByRole('button', { name: '返回方案', exact: true }).click();
+  await scheme.selectOption(before);
   await ui.getByText('环境与变量配置').waitFor();
 });
 

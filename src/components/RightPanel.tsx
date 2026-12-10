@@ -4,6 +4,7 @@
 import { Copy, GripVertical, Hourglass, Pencil, Plus, Repeat, ShieldCheck, Trash2 } from 'lucide-react';
 import { memo, useEffect, useRef, useState } from 'react';
 import { describeStep, STEP_TYPE_LABEL } from '../../shared/describe';
+import { packOf } from '../../shared/packs';
 import type { StepStatus } from '../../shared/ipc';
 import type { Flow, Step, StepType } from '../../shared/types';
 import { api } from '../lib/api';
@@ -194,11 +195,22 @@ function StepEditor({ step, onChange }: { step: Step; onChange(s: Step): void })
 
 /** 调用子流程：从方案与包的流程里选（不能选自己所在的流程） */
 function RunFlowFields({ step, onChange }: { step: Extract<Step, { type: 'runFlow' }>; onChange(s: Step): void }) {
-  const { view, packLabel } = useStore();
+  const { view, packLabel, packs, update, editPack, runner } = useStore();
   const own = view.flows.find((f) => f.steps.some((s) => s.id === step.id));
   const flows = view.flows.filter((f) => f !== own);
+  const target = flows.find((f) => f.id === step.flowId);
+  // 方案（或正在编辑的包）自己的流程直接切过去；别的包里的流程进入编辑那个包并打开它；内置包要先复制为本地包
+  const pack = target ? packOf(target.id) : null;
+  const builtin = !!pack && !!packs.find((p) => p.pack.id === pack)?.builtin;
+  const idle = runner.status === 'idle';
+  const open = () => {
+    if (!target) return;
+    if (!pack) update((d) => void (d.activeFlowId = target.id));
+    else void editPack(pack, target.id.slice(pack.length + 1));
+  };
   return (
     <Field label="子流程" hint="子流程按自己的循环设置跑完后，本步骤完成；子流程运行期间，外层流程的失效规则照样检测。调用最多嵌套 3 层">
+      <div className="flex gap-1.5">
       <Select aria-label="子流程" value={step.flowId} onChange={(e) => onChange({ ...step, flowId: e.target.value })}>
         <option value="">（请选择流程）</option>
         {step.flowId && !flows.some((f) => f.id === step.flowId) && <option value={step.flowId}>（流程不存在）</option>}
@@ -212,6 +224,25 @@ function RunFlowFields({ step, onChange }: { step: Extract<Step, { type: 'runFlo
           );
         })}
       </Select>
+      {target && (
+        <Button
+          className="px-2"
+          disabled={!idle || builtin}
+          title={
+            builtin
+              ? `内置包「${packLabel(target.id)}」不能直接改：先在「管理」里复制为本地包`
+              : !idle
+                ? '流程运行中不能切换'
+                : pack
+                  ? `进入编辑包「${packLabel(target.id)}」并打开这个流程`
+                  : '切到这个流程'
+          }
+          onClick={open}
+        >
+          编辑
+        </Button>
+      )}
+      </div>
     </Field>
   );
 }

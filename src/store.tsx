@@ -46,8 +46,8 @@ interface Store {
   packLabel(id: string): string | null;
   /** 正在编辑的本地包；null 为编辑方案 */
   editingPack: PackInfo | null;
-  /** 进入 / 退出包的编辑（先保存当前修改） */
-  editPack(id: string | null): Promise<void>;
+  /** 进入 / 退出包的编辑（先保存当前修改）；flowId 为进入后打开的包内流程（不带前缀） */
+  editPack(id: string | null, flowId?: string): Promise<void>;
   /** 界面里的 id 换成执行器、标记层里的 id（编辑包时，包自己的条目在运行时带「包id:」前缀） */
   runtimeId(id: string): string;
   dataDir: string;
@@ -350,7 +350,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   useEffect(() => api().setViewHidden(anyDialog), [anyDialog]);
 
   const editPack = useCallback(
-    async (id: string | null) => {
+    async (id: string | null, flowId?: string) => {
       await flush();
       if (id === null) {
         const scheme = schemeRef.current;
@@ -367,7 +367,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         schemeRef.current ??= configRef.current;
         editingRef.current = info;
         setEditingPackId(id);
-        const next = packToConfig(info.pack, schemeRef.current!);
+        const next = packToConfig(info.pack, flowId ? { ...schemeRef.current!, activeFlowId: flowId } : schemeRef.current!);
         configRef.current = next;
         setConfig(next);
       }
