@@ -3,12 +3,12 @@
  */
 import { z } from 'zod';
 import type { LogLevel } from '../../shared/ipc';
-import { MAX_LIST, type DatasetStore } from '../datasets';
+import { MAX_LIST, type Datasets } from '../datasets';
 import type { RuntimeData } from '../runtime-data';
 
 export interface HostCallDeps {
   getData(): RuntimeData | null;
-  getDatasets(): DatasetStore | null;
+  getDatasets(): Datasets | null;
   log(level: LogLevel, message: string): void;
 }
 

@@ -1,17 +1,21 @@
 /**
- * 场景示例模板的对照测试：在与计算进程相同的运行时中执行模板代码本身。
+ * 内置包的对照测试：在与计算进程相同的运行时中执行包里的脚本代码本身。
  */
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { DatasetStore } from '../../../electron/datasets';
-import { RuntimeData } from '../../../electron/runtime-data';
-import { vmCompute } from '../../../tests/helpers/compute-vm';
-import { missingLibraries, SCRIPT_TEMPLATES } from '../scriptTemplates';
+import { DatasetStore } from '../electron/datasets';
+import { loadBuiltins } from '../electron/packs';
+import { RuntimeData } from '../electron/runtime-data';
+import { composeConfig } from '../shared/packs';
+import { AppConfigSchema } from '../shared/types';
+import { vmCompute } from '../tests/helpers/compute-vm';
 
-const LIBS = Object.fromEntries(SCRIPT_TEMPLATES.filter((t) => t.timing === 'library').map((t) => [t.name!, t.code]));
-const code = (name: string) => SCRIPT_TEMPLATES.find((t) => t.name === name)!.code;
+const BUILTIN = loadBuiltins();
+const SCRIPTS = BUILTIN.packs.flatMap((p) => p.scripts);
+const LIBS = Object.fromEntries(SCRIPTS.filter((t) => t.timing === 'library').map((t) => [t.name, t.code]));
+const code = (name: string) => SCRIPTS.find((t) => t.name === name)!.code;
 
 async function env(vars: Record<string, string> = {}) {
   const data = new RuntimeData();
@@ -174,7 +178,7 @@ describe('形态', () => {
   });
 });
 
-describe('下注决策与开奖结算（适配 → 选边 → 凯利 → 筹码 → 记录 → 结算）', () => {
+describe('下注决策与投注结算（台桌 → 选边 → 凯利 → 筹码 → 记录 → 结算）', () => {
   const table = (extra: object = {}) => ({
     roundId: 'r1',
     status: 'betting',
@@ -192,7 +196,7 @@ describe('下注决策与开奖结算（适配 → 选边 → 凯利 → 筹码 
     expect(await e.exec(code('下注决策'))).toEqual({ act: false, reason: expect.stringMatching(/^投庄，胜率 45\.86%，期望 -1\.06%，建议金额 0\.0，不到最小筹码$/) });
   });
 
-  it('固定注码：生成点击计划并记录；同一局不重复；开奖后结算并记录开奖', async () => {
+  it('固定注码：生成点击计划并记录；同一局不重复；开奖后结算', async () => {
     const e = await env({ 固定注码: '237' });
     e.data.set('table', table());
     const d = await e.exec(code('下注决策'), true);
@@ -200,12 +204,11 @@ describe('下注决策与开奖结算（适配 → 选边 → 凯利 → 筹码 
     expect(e.datasets.get('投注', '甲:r1')?.row).toMatchObject({ area: 'B', amount: 240, want: 237, observing: true, account: '甲' });
     expect(await e.exec(code('下注决策'))).toEqual({ act: false, reason: '本局已有投注记录' });
 
-    expect(await e.exec(code('开奖结算'))).toEqual({ act: false, reason: '还没有开奖结果' });
+    expect(await e.exec(code('投注结算'))).toEqual({ act: false, reason: '还没有开奖结果' });
     e.data.set('table', table({ status: 'result', result: 'banker', bankerPoint: 7 }));
-    expect(await e.exec(code('开奖结算'))).toEqual({ round: 'r1', result: 'win', net: 228 });
+    expect(await e.exec(code('投注结算'))).toEqual({ round: 'r1', result: 'win', net: 228 });
     expect(e.datasets.get('投注', '甲:r1')?.row).toMatchObject({ result: 'win', net: 228, outcome: 'B' });
-    expect(e.datasets.get('开奖', 'r1')?.row).toMatchObject({ result: 'B', bankerPoint: 7 });
-    expect(await e.exec(code('开奖结算'))).toEqual({ act: false, reason: '本局已结算' });
+    expect(await e.exec(code('投注结算'))).toEqual({ act: false, reason: '本局已结算' });
     expect(e.logs).toContain('[计算「测试」] 第 r1 局开庄，（观察）+228');
   });
 
@@ -288,16 +291,97 @@ describe('统计与回测', () => {
   });
 });
 
-describe('模板依赖', () => {
-  it('列出代码逐层引用、脚本库中还没有的库', () => {
-    const names = (code: string, have: string[] = []) => missingLibraries(code, have.map((name) => ({ name, timing: 'library' }))).map((t) => t.name);
-    expect(names(code('下注决策')).sort()).toEqual(['凯利', '台桌适配', '形态', '派彩规则', '筹码', '胜率', '策略'].sort());
-    expect(names(code('回测'))).toContain('统计');
-    expect(names(code('下注决策'), ['凯利', '胜率', '台桌适配'])).not.toContain('凯利');
-    expect(names("lib('不存在')")).toEqual([]);
-  });
-
-  it('每个库模板都能加载', async () => {
+describe('内置包', () => {
+  it('都符合包的格式；一起引用时没有合成问题；每个库都能加载', async () => {
+    expect(BUILTIN.issues).toEqual([]);
+    expect(BUILTIN.packs.map((p) => p.id)).toEqual(['baccarat', 'baccarat-bet', 'baccarat-vendor']);
+    const scheme = AppConfigSchema.parse({ packs: BUILTIN.packs.map((p) => ({ id: p.id })), variables: [{ id: 'v', name: '副数', value: '8' }] });
+    const comp = composeConfig(scheme, BUILTIN.packs.map((pack) => ({ pack, builtin: true, revision: 0 })));
+    expect(comp.issues).toEqual([]);
+    expect(comp.config.flows.find((f) => f.id === 'baccarat-vendor:watch')?.steps[1]).toMatchObject({ type: 'compute', scriptId: 'baccarat:record' });
     for (const name of Object.keys(LIBS)) expect(await call(`typeof lib(${JSON.stringify(name)})`)).toBe('object');
   });
+});
+
+type Dealt = { result: string; cards: string[]; bankerPoint: number; playerPair: boolean; bankerPair: boolean };
+
+describe('牌靴与开奖记录', () => {
+  it('每局校验：按规则发出的牌都对得上；结果、点数、对子、张数不符时给出原因', async () => {
+    const dealt = await call<Dealt[]>("lib('胜率').dealShoe(8, 3)");
+    const problems = await call<(string | null)[]>(`${JSON.stringify(dealt)}.map((r) => lib('牌靴').check(r.cards, r))`);
+    expect(problems.every((p) => p === null)).toBe(true);
+    const r = dealt[0]!;
+    const wrong = { ...r, result: r.result === 'B' ? 'P' : 'B' };
+    expect(await call(`lib('牌靴').check(${JSON.stringify(r.cards)}, ${JSON.stringify(wrong)})`)).toMatch(/开奖为/);
+    expect(await call(`lib('牌靴').check(${JSON.stringify(r.cards)}, ${JSON.stringify({ ...r, playerPair: !r.playerPair })})`)).toBe('闲对与牌面不符');
+    expect(await call(`lib('牌靴').check(['A','2','3'], { result: 'B' })`)).toMatch(/应为 4–6 张/);
+    expect(await call(`lib('牌靴').check(['9','A','K','A','5'], { result: 'P' })`)).toBe('按规则应发 4 张，实际 5 张');
+  });
+
+  it('开奖记录：按 桌号:局号 只记一次；本靴统计（看到的牌、跳过与不完整的局、校验）；接着看到下一靴第 1 局时上一靴记为看完；算出下一局的期望', async () => {
+    const e = await env({ 副数: '8' });
+    const dealt = await call<Dealt[]>("lib('胜率').dealShoe(8, 3)");
+    let cards: string[] = [];
+    const feed = (k: number, extra: object = {}, r = dealt[k]!) => {
+      cards = cards.concat(r.cards);
+      e.data.set('table', {
+        tableId: 'T1',
+        tableName: '1 号桌',
+        roundId: `r${k}`,
+        index: k + 1,
+        shoe: 's1',
+        seat: 'a',
+        status: 'result',
+        result: r.result,
+        bankerPoint: r.bankerPoint,
+        playerPair: r.playerPair,
+        bankerPair: r.bankerPair,
+        roundCards: r.cards,
+        cards,
+        ...extra,
+      });
+    };
+    feed(0);
+    const first = (await e.exec(code('开奖记录'))) as Record<string, unknown>;
+    expect(first).toMatchObject({ 桌: '1 号桌', 靴: 's1', 局: 1, 剩余: 416 - dealt[0]!.cards.length, 完整: true, 校验: true });
+    expect(Object.keys(first.期望 as object)).toEqual(['庄', '闲', '和', '庄对', '闲对']);
+    expect(e.data.get('百家乐')?.value).toEqual(first);
+    // 同一局再跑一次（例如另一个平台也看到了）：不重复记录
+    await e.exec(code('开奖记录'));
+    expect(e.datasets.rows('开奖', 100).map((r) => r.id)).toEqual(['T1:r0']);
+
+    feed(1);
+    await e.exec(code('开奖记录'));
+    cards = cards.concat(dealt[2]!.cards); // 第 3 局没看到
+    feed(3);
+    await e.exec(code('开奖记录'));
+    const stat = e.datasets.get('牌靴', 'T1:s1')!.row;
+    expect(stat).toMatchObject({ rounds: 3, missed: 1, firstIndex: 1, maxIndex: 4, complete: false, ended: false, bad: 0 });
+    expect(stat.seen).toBe([0, 1, 3].reduce((n, k) => n + dealt[k]!.cards.length, 0));
+
+    // 牌面与开奖对不上：记下原因，本靴不再按牌面计算期望
+    feed(4, { result: dealt[4]!.result === 'B' ? 'P' : 'B' });
+    const bad = (await e.exec(code('开奖记录'))) as Record<string, unknown>;
+    expect(bad).toMatchObject({ 校验: false, 期望: '本靴牌面校验没通过，不能按牌面计算' });
+    expect(e.datasets.get('牌靴', 'T1:s1')!.row).toMatchObject({ bad: 1, badSample: expect.stringMatching(/^第 5 局：/) });
+    expect(e.logs.some((l) => l.includes('第 5 局牌面与开奖对不上'))).toBe(true);
+
+    // 同一个 seat 里看到下一靴的第 1 局：上一靴记为看完（不完整，所以仍不可用于切牌深度）
+    cards = [];
+    feed(0, { shoe: 's2', roundId: 'n0', index: 1 }, dealt[0]);
+    await e.exec(code('开奖记录'));
+    expect(e.datasets.get('牌靴', 'T1:s1')!.row).toMatchObject({ ended: true, usable: false });
+    expect(e.datasets.get('牌靴', 'T1:s2')!.row).toMatchObject({ rounds: 1, complete: true, ended: false });
+  });
+
+  it('期望扫描：可复现；切牌越深，每靴下注次数与期望越少', async () => {
+    const run = async (vars: Record<string, string>) => (await env({ 扫描靴数: '300', 扫描种子: '2', ...vars })).exec(code('期望扫描')) as Promise<Record<string, number>>;
+    const a = await run({});
+    expect(await run({})).toEqual(a);
+    expect(a.每靴下注次数).toBeGreaterThan(1);
+    expect(a.每靴期望).toBeGreaterThan(0);
+    const deep = await run({ 切牌剩余: '60' });
+    expect(deep.每靴下注次数).toBeLessThan(a.每靴下注次数!);
+    expect(deep.每靴期望).toBeLessThan(a.每靴期望!);
+  }, 60_000);
 });

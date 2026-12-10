@@ -1,7 +1,9 @@
 /**
- * 持久数据集：按方案保存在磁盘上的记录表（如开奖历史、投注记录），跨浏览器会话、跨重启保留。
+ * 持久数据集：保存在磁盘上的记录表（如开奖历史、投注记录），跨浏览器会话、跨重启保留。
  *
- * - 每个数据集一个 JSONL 文件 datasets/<方案id>/<名称>.jsonl，每行一条完整记录 { id, at, up, row }；
+ * - 按名称分发（DatasetRouter）：被引用的包声明了的数据集存在 datasets/pack-<包id>/，引用同一个包的方案写进同一份；
+ *   其他数据集按方案存在 datasets/<方案id>/。页面脚本、计算脚本、界面共用这一个路由。
+ * - 每个数据集一个 JSONL 文件 <名称>.jsonl，每行一条完整记录 { id, at, up, src, row }（src 为首次写入的方案 id）；
  *   新增和修改都追加一行（同步写入，崩溃不丢已确认的写入），读取时同一 id 以最后一行为准、保持首次出现的顺序。
  * - 冗余行过多或超过条数上限时整体重写（先写临时文件再改名），超出上限丢弃最早的记录。
  * - 首次访问时才读入内存；单条大小、条数、数据集个数都有上限，防止页面脚本写爆磁盘和内存。
@@ -9,6 +11,16 @@
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DatasetInfo, DatasetRow } from '../shared/ipc';
+
+/** 数据集的读写（DatasetStore 与 DatasetRouter 都实现） */
+export interface Datasets {
+  list(): DatasetInfo[];
+  add(name: string, row: unknown): DatasetRow;
+  update(name: string, id: unknown, patch: unknown): DatasetRow;
+  get(name: string, id: unknown): DatasetRow | undefined;
+  rows(name: string, limit?: number): DatasetRow[];
+  clear(name: string): void;
+}
 
 export const MAX_DATASET_ROWS = 10_000;
 export const MAX_ROW_BYTES = 16 * 1024;
@@ -54,14 +66,14 @@ export class DatasetStore {
       .sort((a, b) => b.updatedAt - a.updatedAt);
   }
 
-  /** 新增一条；row.id（字符串或数字）可省略，自动生成。id 已存在时报错 */
-  add(name: string, row: unknown): DatasetRow {
+  /** 新增一条；row.id（字符串或数字）可省略，自动生成。id 已存在时报错。src 为写入的方案 id */
+  add(name: string, row: unknown, src?: string): DatasetRow {
     const t = this.table(datasetName(name), true);
     const fields = plainObject(row, name);
     const id = fields.id === undefined ? this.nextId() : idOf(fields.id);
     if (t.rows.has(id)) throw new DatasetError(`数据集「${name}」中已有 id 为「${id}」的记录，修改请用 update`);
     const now = this.now();
-    return this.write(name, t, { id, at: now, up: now, row: { ...fields, id } });
+    return this.write(name, t, { id, at: now, up: now, ...(src ? { src } : {}), row: { ...fields, id } });
   }
 
   /** 按 id 浅合并修改 */
@@ -172,4 +184,81 @@ export function toCsv(rows: readonly DatasetRow[]): string {
   const lines = [['id', '创建时间', '更新时间', ...keys].map(cell).join(',')];
   for (const r of rows) lines.push([r.id, stamp(r.at), stamp(r.up), ...keys.map((k) => r.row[k])].map(cell).join(','));
   return `﻿${lines.join('\r\n')}\r\n`;
+}
+
+/** 数据集的归属：名称 → 包 id（被引用的包声明的数据集），以及包名 */
+export interface DatasetRouting {
+  schemeId: string;
+  owners: ReadonlyMap<string, string>;
+  packNames: ReadonlyMap<string, string>;
+}
+
+/** 按名称分发到方案或包的数据集目录；切换方案、包变化时更新路由，已读入的表按目录缓存 */
+export class DatasetRouter implements Datasets {
+  private stores = new Map<string, DatasetStore>();
+  private routing: DatasetRouting = { schemeId: 'default', owners: new Map(), packNames: new Map() };
+  private key = '';
+
+  constructor(
+    readonly root: string,
+    private readonly onChange: () => void = () => undefined,
+  ) {}
+
+  setRouting(routing: DatasetRouting): void {
+    const key = JSON.stringify([routing.schemeId, [...routing.owners], [...routing.packNames]]);
+    if (key === this.key) return;
+    this.key = key;
+    this.routing = routing;
+    this.onChange();
+  }
+
+  /** 归哪个包（null 为方案自己的） */
+  owner(name: string): string | null {
+    return this.routing.owners.get(name) ?? null;
+  }
+
+  list(): DatasetInfo[] {
+    const { owners, packNames } = this.routing;
+    const scheme = this.dir(this.routing.schemeId)
+      .list()
+      .map((d) => (owners.has(d.name) ? { ...d, shadowedBy: packNames.get(owners.get(d.name)!) ?? owners.get(d.name)! } : d));
+    const packs = [...new Set(owners.values())].flatMap((packId) =>
+      this.dir(`pack-${packId}`)
+        .list()
+        .filter((d) => owners.get(d.name) === packId)
+        .map((d) => ({ ...d, pack: { id: packId, name: packNames.get(packId) ?? packId } })),
+    );
+    return [...packs, ...scheme].sort((a, b) => b.updatedAt - a.updatedAt);
+  }
+
+  add(name: string, row: unknown): DatasetRow {
+    return this.store(name).add(name, row, this.routing.schemeId);
+  }
+
+  update(name: string, id: unknown, patch: unknown): DatasetRow {
+    return this.store(name).update(name, id, patch);
+  }
+
+  get(name: string, id: unknown): DatasetRow | undefined {
+    return this.store(name).get(name, id);
+  }
+
+  rows(name: string, limit?: number): DatasetRow[] {
+    return this.store(name).rows(name, limit);
+  }
+
+  clear(name: string): void {
+    this.store(name).clear(name);
+  }
+
+  private store(name: string): DatasetStore {
+    const owner = this.owner(name);
+    return this.dir(owner ? `pack-${owner}` : this.routing.schemeId);
+  }
+
+  private dir(sub: string): DatasetStore {
+    let store = this.stores.get(sub);
+    if (!store) this.stores.set(sub, (store = new DatasetStore(join(this.root, sub), () => this.onChange())));
+    return store;
+  }
 }

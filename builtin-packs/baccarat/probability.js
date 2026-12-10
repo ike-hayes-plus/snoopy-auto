@@ -17,6 +17,9 @@ const rankIndex = (card) => {
   throw new Error(`无法识别的牌：${card}`);
 };
 
+/** 牌面 → 下标 0–12（A … K） */
+exports.rank = rankIndex;
+
 /** 扣掉已发出的牌，返回新牌靴 */
 exports.remove = (shoe, cards) => {
   const next = shoe.slice();
@@ -36,6 +39,7 @@ const valueCounts = (shoe) => {
 };
 
 /** 庄补牌规则：庄两张牌点数 bt，闲第三张点数 x */
+/** 庄补牌规则：庄两张牌点数 bt，闲第三张点数 x（闲没补牌时用 bt <= 5 判断） */
 const bankerDraws = (bt, x) => {
   if (bt <= 2) return true;
   if (bt === 3) return x !== 8;
@@ -49,6 +53,14 @@ const bankerDraws = (bt, x) => {
  * 精确概率：{ B, P, T, BP, PP, bankerSix }
  * bankerSix 为庄以 6 点赢的概率（免佣台用）；对子按前两张同点数（A–K 区分 10/J/Q/K）
  */
+exports.bankerDraws = bankerDraws;
+
+/** 点数：A=1，2–9 照牌面，10/J/Q/K=0 */
+exports.value = (card) => {
+  const i = rankIndex(card);
+  return i >= 9 ? 0 : i + 1;
+};
+
 exports.exact = (shoe = exports.shoe()) => {
   if (!Array.isArray(shoe) || shoe.length !== 13) throw new Error('牌靴应为 13 个数字（A … K 的张数）');
   const v = valueCounts(shoe);
@@ -109,10 +121,10 @@ exports.rng = (seed = 1) => {
 };
 
 /**
- * 按牌靴发牌（回测用）：洗一靴 decks 副牌，发到剩余不足 cut 张为止。
+ * 按牌靴发牌（回测、期望扫描用）：洗一靴 decks 副牌，开靴先烧掉 burn 张（不亮出），发到剩余不足 cut 张为止。
  * 每局 { result, cards（按发牌顺序的牌面）, bankerPoint, playerPair, bankerPair }；同一个 seed 结果相同
  */
-exports.dealShoe = (decks = 8, seed = 1, cut = 14) => {
+exports.dealShoe = (decks = 8, seed = 1, cut = 14, burn = 0) => {
   const random = exports.rng(seed);
   const cards = [];
   RANKS.forEach((r) => {
@@ -124,7 +136,7 @@ exports.dealShoe = (decks = 8, seed = 1, cut = 14) => {
   }
   const value = (c) => Math.min(10, RANKS.indexOf(c) + 1) % 10;
   const rounds = [];
-  let at = 0;
+  let at = Math.max(0, burn);
   while (cards.length - at >= Math.max(cut, 6)) {
     const p = [cards[at++]], b = [cards[at++]];
     p.push(cards[at++]);

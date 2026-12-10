@@ -143,7 +143,7 @@ export function DatasetStatsView({ name, version }: { name: string; version: str
   );
 }
 
-function Tile({ title, value }: { title: string; value: string }) {
+export function Tile({ title, value }: { title: string; value: string }) {
   return (
     <div className="min-w-[96px] rounded-md border border-line bg-field px-3 py-2">
       <div className="text-[11px] text-slate-500">{title}</div>
@@ -157,7 +157,7 @@ const H = 220;
 const PAD = { l: 64, r: 16, t: 12, b: 24 };
 
 /** 累计曲线：单条线，0 基线；悬停显示第几条与累计值 */
-function Curve({ points }: { points: { n: number; y: number }[] }) {
+export function Curve({ points }: { points: { n: number; y: number }[] }) {
   const svg = useRef<SVGSVGElement>(null);
   const [hover, setHover] = useState<number | null>(null);
   const maxN = points[points.length - 1]!.n || 1;

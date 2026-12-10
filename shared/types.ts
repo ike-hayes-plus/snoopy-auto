@@ -14,16 +14,28 @@ z.config(z.locales.zhCN());
 export const CONFIG_VERSION = 1;
 
 const id = z.string().min(1);
+
+/** 引用字段指向的实体种类；step 指同一流程里的步骤 */
+export const REF_KINDS = ['component', 'region', 'script', 'flow', 'step'] as const;
+export type RefKind = (typeof REF_KINDS)[number];
+/** schema 上的标记：引用字段（ref）、iframe 路径（frame）。合成包时据此遍历改写，见 shared/schema-walk */
+export interface FieldMeta {
+  ref?: RefKind;
+  frame?: true;
+}
 /** 对其它实体的引用；允许为空（界面上“未选择”），执行时报错 */
-const ref = z.string().default('');
+const ref = (kind: RefKind) => z.string().meta({ ref: kind } satisfies FieldMeta).default('');
 /** 比例值，0~1 */
 const ratio = z.number().min(0).max(1);
 const ms = (def: number) => z.number().int().min(0).default(def);
 /**
  * iframe 路径：从顶层页面往里，每一层 <iframe> 的选择器（在其父文档中解析）。
- * 空数组表示元素就在顶层页面。
+ * 空数组表示元素就在顶层页面。包里的条目合成时在前面加上方案为该包设的入口框架。
  */
-const framePath = z.array(z.string().min(1)).default([]);
+const framePath = z
+  .array(z.string().min(1))
+  .meta({ frame: true } satisfies FieldMeta)
+  .default([]);
 
 // ───────────────────────── 通用 ─────────────────────────
 
@@ -33,11 +45,13 @@ export type MatchMode = z.infer<typeof MatchModeSchema>;
 /**
  * 页面绑定。pattern 可含 {{变量}}；为空表示不限页面。
  * 以 `/` 开头只匹配路径，以 `http(s)://` 开头匹配完整网址（详见 url-matcher）。
+ * framePath：按哪一层框架的网址判断，空为顶层页面（包里的绑定合成时填上入口框架）。
  */
 export const UrlBindingSchema = z.object({
   pattern: z.string().default(''),
   matchMode: MatchModeSchema.default('exact'),
   ignoreQuery: z.boolean().default(true),
+  framePath,
 });
 export type UrlBinding = z.infer<typeof UrlBindingSchema>;
 
@@ -65,8 +79,18 @@ export const VariableSchema = z.object({
    */
   name: z.string().trim().default(''),
   value: z.string().default(''),
-  /** url 类变量会出现在“从配置网址选择”下拉中；secret 仅界面掩码，仍明文存储 */
-  kind: z.enum(['text', 'url', 'secret']).default('text'),
+  /**
+   * url 类变量会出现在“从配置网址选择”下拉中；secret 仅界面掩码，仍明文存储；
+   * number：数字输入（min / max）；select：从 options 中选；library：从名称以 prefix 开头的库中选。
+   * 值一律是字符串，脚本自己转换
+   */
+  kind: z.enum(['text', 'url', 'secret', 'number', 'select', 'library']).default('text'),
+  min: z.number().optional(),
+  max: z.number().optional(),
+  options: z.array(z.string()).optional(),
+  prefix: z.string().optional(),
+  /** 说明（包声明的变量在界面上显示） */
+  description: z.string().optional(),
 });
 export type Variable = z.infer<typeof VariableSchema>;
 
@@ -89,7 +113,6 @@ export const DomComponentSchema = z.object({
   name: z.string().default(''),
   framePath,
   selector: z.string().default(''),
-  /** 按顶层页面网址判断 */
   binding: UrlBindingSchema.prefault({}),
 });
 export type DomComponent = z.infer<typeof DomComponentSchema>;
@@ -102,7 +125,6 @@ export const CanvasRegionSchema = z.object({
   /** 宿主 canvas 选择器，可手填或页面点选回填 */
   framePath,
   canvasSelector: z.string().default('canvas'),
-  /** 按顶层页面网址判断 */
   binding: UrlBindingSchema.prefault({}),
   rect: RatioRectSchema,
   /** 区域内的点击点（相对区域），默认中心 */
@@ -114,8 +136,8 @@ export type CanvasRegion = z.infer<typeof CanvasRegionSchema>;
 
 /** 可被点击的目标：DOM 组件或 Canvas 区域 */
 export const TargetSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('dom'), componentId: ref }),
-  z.object({ kind: z.literal('canvas'), regionId: ref }),
+  z.object({ kind: z.literal('dom'), componentId: ref('component') }),
+  z.object({ kind: z.literal('canvas'), regionId: ref('region') }),
 ]);
 export type Target = z.infer<typeof TargetSchema>;
 
@@ -133,10 +155,10 @@ const dataMatch = {
 
 /** 用于条件等待、断言、循环停止条件、弹窗识别 */
 export const ConditionSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('domVisible'), componentId: ref, negate }),
+  z.object({ kind: z.literal('domVisible'), componentId: ref('component'), negate }),
   z.object({
     kind: z.literal('domText'),
-    componentId: ref,
+    componentId: ref('component'),
     /** 可含 {{变量}} */
     pattern: z.string(),
     matchMode: z.enum(['equals', 'contains', 'regex']).default('equals'),
@@ -144,11 +166,11 @@ export const ConditionSchema = z.discriminatedUnion('kind', [
   }),
   z.object({ kind: z.literal('urlMatch'), binding: UrlBindingSchema, negate }),
   /** 区域所属 canvas 已挂载且尺寸非 0 */
-  z.object({ kind: z.literal('canvasReady'), regionId: ref, negate }),
+  z.object({ kind: z.literal('canvasReady'), regionId: ref('region'), negate }),
   /** 区域截图中与 color 接近（各通道差 ≤ tolerance）的像素占比 ≥ minRatio，例如按钮由灰变亮 */
   z.object({
     kind: z.literal('regionColor'),
-    regionId: ref,
+    regionId: ref('region'),
     color: z.string().regex(/^(#[0-9a-fA-F]{6})?$/).default(''),
     tolerance: z.number().int().min(0).max(255).default(40),
     minRatio: z.number().min(0.01).max(1).default(0.5),
@@ -203,7 +225,7 @@ export const StepSchema = z.discriminatedUnion('type', [
   z.object({
     ...stepBase,
     type: z.literal('input'),
-    componentId: ref,
+    componentId: ref('component'),
     value: z.string().default(''),
     clear: z.boolean().default(true),
   }),
@@ -214,11 +236,13 @@ export const StepSchema = z.discriminatedUnion('type', [
   /**
    * 滚动页面（containerId 为空）或某个可滚动的 DOM 组件，每次 distance 像素（负数向上）。
    * 设置 until 时滚动直到条件成立，最多 maxTimes 次；否则只滚动一次。
+   * framePath：不指定容器时滚动的框架（包里的流程合成时为入口框架，界面不编辑）
    */
   z.object({
     ...stepBase,
     type: z.literal('scroll'),
-    containerId: z.string().default(''),
+    containerId: ref('component'),
+    framePath,
     distance: z.number().int().default(600),
     until: ConditionSchema.optional(),
     maxTimes: z.number().int().min(1).default(20),
@@ -229,7 +253,7 @@ export const StepSchema = z.discriminatedUnion('type', [
   z.object({ ...stepBase, type: z.literal('screenshot') }),
   /** 应用脚本库中的脚本 */
   /** saveAs：“立即执行”脚本的返回值存入该运行数据 */
-  z.object({ ...stepBase, type: z.literal('injectScript'), scriptId: ref, saveAs: z.string().default('') }),
+  z.object({ ...stepBase, type: z.literal('injectScript'), scriptId: ref('script'), saveAs: z.string().default('') }),
   /** 等待数据在本步骤开始后被写入且满足比较；consume：匹配后删除该数据（一局只处理一次） */
   z.object({ ...stepBase, type: z.literal('waitData'), ...dataMatch, consume: z.boolean().default(false) }),
   /** key 为空时清空全部运行数据 */
@@ -238,12 +262,17 @@ export const StepSchema = z.discriminatedUnion('type', [
    * 运行计算脚本（隔离环境，不在被测页面里）：可读运行数据、数据集，用 lib() 引用库脚本；
    * 返回值存入运行数据 saveAs。约定返回 decide({ plan, reason }) / skip(reason) 时可交给“执行点击计划”
    */
-  z.object({ ...stepBase, type: z.literal('compute'), scriptId: ref, saveAs: z.string().default('') }),
+  z.object({ ...stepBase, type: z.literal('compute'), scriptId: ref('script'), saveAs: z.string().default('') }),
   /**
    * 执行点击计划：读取运行数据 key（path 为其中的字段，默认 plan），依次点击 [{ click: 组件名, times?, delayMs? }]；
    * 数据为 { act: false } 或计划为空时不点击。先校验整份计划再开始点击，避免点到一半才发现名称写错
    */
   z.object({ ...stepBase, type: z.literal('clickPlan'), key: z.string().default('decision'), path: z.string().default('plan'), intervalMs: ms(300) }),
+  /**
+   * 调用子流程（方案自己的或包里的）：子流程跑完它自己设定的轮次后本步骤完成；子流程无限循环时一直执行到停止或恢复。
+   * 不受超时与卡死检测约束（子流程的每一步各自受检测）。最多嵌套 MAX_FLOW_DEPTH 层，不能循环调用
+   */
+  z.object({ ...stepBase, type: z.literal('runFlow'), flowId: ref('flow') }),
 ]);
 export type Step = z.infer<typeof StepSchema>;
 export type StepType = Step['type'];
@@ -259,25 +288,37 @@ export const RepeatPolicySchema = z.object({
   /** 每轮开始前检查，满足即停止循环 */
   stopWhen: ConditionSchema.optional(),
   /** 循环起点：第一轮执行全部步骤，之后各轮从这一步开始（前面的登录、进入页面等只执行一次）；空 = 每轮从头 */
-  fromStepId: z.string().default(''),
+  fromStepId: ref('step'),
 });
 export type RepeatPolicy = z.infer<typeof RepeatPolicySchema>;
 
-/** 失效规则：条件成立视为失效，从 restartFromStepId（空 = 第一步）重新执行 */
+/** 失效规则的恢复动作：重新执行、换下一个账号、中止 */
+export const RECOVERY_ACTIONS = ['restart', 'nextAccount', 'abort'] as const;
+
+/**
+ * 失效规则：条件成立视为失效，从 restartFromStepId（空 = 第一步）重新执行。
+ * action = human（等人工处理，如滑块验证码）：在任意步骤都检测（不限于循环起点之后）；命中即中断当前步骤、暂停并通知，
+ * 条件不再成立（或点「继续」）后从被中断的步骤接着执行；等待超过 humanWaitMs（0 = 一直等）按 onHumanTimeout 处理。
+ */
 export const RecoveryRuleSchema = z.object({
   id,
   name: z.string().default(''),
   enabled: z.boolean().default(true),
   condition: ConditionSchema,
-  restartFromStepId: z.string().default(''),
-  /** 恢复动作：restart 从起点步骤重新执行；nextAccount 把当前账号标记为用尽、换下一个账号后从起点执行（需开启“允许自动换号”） */
-  action: z.enum(['restart', 'nextAccount']).default('restart'),
+  restartFromStepId: ref('step'),
+  /**
+   * 恢复动作：restart 从起点步骤重新执行；nextAccount 把当前账号标记为用尽、换下一个账号后从起点执行（需开启“允许自动换号”）；
+   * human 等人工处理；escalate 交给上层：子流程就此结束，调用它的步骤按失败处理（最外层流程里等同中止）
+   */
+  action: z.enum(['restart', 'nextAccount', 'human', 'escalate']).default('restart'),
+  humanWaitMs: ms(10 * 60_000),
+  onHumanTimeout: z.enum(RECOVERY_ACTIONS).default('abort'),
 });
 export type RecoveryRule = z.infer<typeof RecoveryRuleSchema>;
 
 /**
  * 无人值守：
- * - 失效规则只在执行到循环起点及之后的步骤时检测（起点之前通常是登录，本身就处于“未登录”状态），
+ * - 失效规则只在执行到循环起点及之后的步骤时检测（起点之前通常是登录，本身就处于“未登录”状态；“等人工处理”的规则除外），
  *   步骤执行期间在后台每 checkIntervalMs 检测一次，命中即中断当前步骤并恢复；
  * - 第 n 次连续恢复前等待 retryDelayMs × 3^(n-1)（最长 30 分钟），超过 maxAttempts 次则中止运行；
  *   完整跑完一轮即视为恢复成功，计数清零；
@@ -351,12 +392,40 @@ export const UserScriptSchema = z.object({
   timing: z.enum(['beforeLoad', 'now', 'library', 'compute']).default('beforeLoad'),
   /** top：仅顶层页面；all：包括所有 iframe */
   scope: z.enum(['top', 'all']).default('top'),
+  /** 立即执行的脚本在哪一层框架里执行（包里的脚本合成时为入口框架，界面不编辑） */
+  framePath,
   /** 打开浏览器时自动注入（仅 beforeLoad） */
   autoInject: z.boolean().default(false),
 });
 export type UserScript = z.infer<typeof UserScriptSchema>;
 
 // ───────────────────────── 总配置 ─────────────────────────
+
+/**
+ * 网络：代理、出口检查、时区与语言。各项都可含 {{变量}}，账号覆盖变量即可让每个账号走自己的代理。
+ * - proxy 为空表示直连；代理连不上时页面打不开，不会改用直连。开代理时 WebRTC 只走代理，不暴露本机 IP；
+ * - 出口检查：打开浏览器后先访问 ipCheckUrl（返回 JSON：IP、国家、时区），结果写入运行数据 network；
+ *   只在开了代理、设了期望地区或时区跟随出口时检查。检查失败或地区不符时浏览器不打开；
+ * - timezone：空为跟随系统，auto 为跟随出口 IP，或 IANA 名称（如 Asia/Manila）；
+ *   language：空为跟随系统，或语言标签（如 en-PH），同时决定 navigator.language 与 Accept-Language。
+ */
+export const NetworkSettingsSchema = z.object({
+  /** http://主机:端口、https://…、socks5://主机:端口 */
+  proxy: z.string().default(''),
+  proxyUsername: z.string().default(''),
+  proxyPassword: z.string().default(''),
+  /** 不走代理的地址，逗号分隔（如 *.example.com）；本机地址总是直连 */
+  proxyBypass: z.string().default(''),
+  ipCheckUrl: z.string().default('https://ipinfo.io/json'),
+  /** 期望的出口国家或地区代码（如 PH），逗号分隔可填多个；空为不限 */
+  expectCountry: z.string().default(''),
+  timezone: z.string().default(''),
+  language: z.string().default(''),
+});
+export type NetworkSettings = z.infer<typeof NetworkSettingsSchema>;
+
+/** 出口检查的结果写入此运行数据：{ ok, proxy, ip?, country?, timezone?, error?, at } */
+export const NETWORK_DATA_KEY = 'network';
 
 export const BrowserSettingsSchema = z.object({
   /** builtin：Playwright 自带 Chromium；chrome：本机已安装的 Chrome */
@@ -369,6 +438,7 @@ export const BrowserSettingsSchema = z.object({
   responsive: z.boolean().default(false),
   /** 可含 {{变量}} */
   url: z.string().default(''),
+  network: NetworkSettingsSchema.prefault({}),
 });
 export type BrowserSettings = z.infer<typeof BrowserSettingsSchema>;
 
@@ -386,7 +456,7 @@ export const KeepAliveSchema = z.object({
   intervalMs: z.number().int().min(10_000).default(600_000),
   action: z.enum(['request', 'script']).default('request'),
   url: z.string().default(''),
-  scriptId: z.string().default(''),
+  scriptId: ref('script'),
   failOnRedirect: z.boolean().default(true),
 });
 export type KeepAlive = z.infer<typeof KeepAliveSchema>;
@@ -418,8 +488,86 @@ export const AppConfigSchema = z.object({
   /** 观察模式：勾选了“受观察模式控制”的步骤只记日志、不执行；运行中切换立即生效 */
   observeMode: z.boolean().default(false),
   activeFlowId: z.string().optional(),
+  /** 引用的包（见 shared/packs）：framePath 为入口框架，包里的定位与页面绑定都以这一层为基准 */
+  packs: z.array(z.object({ id: z.string(), framePath: z.array(z.string().min(1)).default([]) })).default([]),
 });
 export type AppConfig = z.infer<typeof AppConfigSchema>;
+export type PackRef = AppConfig['packs'][number];
+
+// ───────────────────────── 包 ─────────────────────────
+
+/** 包 id：小写字母、数字、横线（会拼进条目 id 前缀与目录名） */
+export const PACK_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
+
+/**
+ * 操作面板：只组合工具已有的东西。按名称引用变量、运行数据、数据集（找不到时显示“未找到”）；
+ * runScript 是脚本 id，照常加包前缀。开始 / 停止作用于方案当前选中的流程
+ */
+export const PanelSchema = z.object({
+  title: z.string().default(''),
+  sections: z
+    .array(
+      z.object({
+        title: z.string().default(''),
+        /** 变量名：按变量类型显示控件，改的是方案里的变量值 */
+        controls: z.array(z.string()).default([]),
+        /** 显示观察模式开关 */
+        observeToggle: z.boolean().default(false),
+        /** 运行数据的字段，实时刷新；fields 为字段路径（点分），空为整个值 */
+        readouts: z.array(z.object({ label: z.string().default(''), data: z.string(), fields: z.array(z.string()).default([]) })).default([]),
+        /** 数据集统计：value 为数值字段（合计、平均、累计曲线），filter / groupBy 同统计页 */
+        stats: z
+          .object({
+            dataset: z.string(),
+            value: z.string().default(''),
+            groupBy: z.string().default(''),
+            filter: z.object({ field: z.string(), value: z.string() }).optional(),
+            chart: z.boolean().default(false),
+          })
+          .optional(),
+      }),
+    )
+    .default([]),
+  actions: z
+    .array(
+      z.object({
+        label: z.string(),
+        run: z.enum(['start', 'stop']).optional(),
+        runScript: ref('script').optional(),
+        setVariable: z.object({ name: z.string(), value: z.string() }).optional(),
+      }),
+    )
+    .default([]),
+});
+export type Panel = z.infer<typeof PanelSchema>;
+
+/**
+ * 包：一组可被多个方案引用的脚本、组件、弹窗规则、变量声明、流程。内容沿用方案的 schema。
+ * 条目 id 在包内唯一；合成到方案时加前缀「包id:」。包内不带前缀的引用指本包条目，带前缀的指其他包（须列在 requires 里）
+ */
+export const PackSchema = z.object({
+  id: z.string().regex(PACK_ID, '包 id 只能含小写字母、数字和横线'),
+  name: z.string().default(''),
+  description: z.string().default(''),
+  requires: z.array(z.string()).default([]),
+  variables: z.array(VariableSchema).default([]),
+  scripts: z.array(UserScriptSchema).default([]),
+  domComponents: z.array(DomComponentSchema).default([]),
+  canvasRegions: z.array(CanvasRegionSchema).default([]),
+  popupRules: z.array(PopupRuleSchema).default([]),
+  flows: z.array(FlowSchema).default([]),
+  /** 归本包所有的数据集名：引用本包的方案写进同一份数据 */
+  datasets: z.array(z.string()).default([]),
+  panel: PanelSchema.optional(),
+});
+export type Pack = z.infer<typeof PackSchema>;
+
+/** 界面与合成用的包：内容 + 来源与版本（本地包每次保存递增） */
+export interface PackInfo {
+  pack: Pack;
+  builtin: boolean;
+  revision: number;
+}
 
 export function createDefaultConfig(): AppConfig {
   return AppConfigSchema.parse({});

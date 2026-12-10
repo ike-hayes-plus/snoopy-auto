@@ -23,7 +23,7 @@ const MATCH_MODES: { value: UrlBinding['matchMode']; label: string }[] = [
 
 /** 绑定网址：可手填，也可一键填入当前页或从配置网址选择 */
 export function BindingEditor({ value, onChange, label = '绑定网址' }: { value: UrlBinding; onChange(v: UrlBinding): void; label?: string }) {
-  const { config, browser } = useStore();
+  const { view: config, browser } = useStore();
   const urlVars = config.variables.filter((v) => v.kind === 'url');
   const resolved = { ...value, pattern: interpolate(value.pattern, config.variables).text };
   const error = validateBinding(resolved);
@@ -94,13 +94,16 @@ export function FramePathEditor({ value, onChange }: { value: string[]; onChange
 
 /** 选择点击目标（DOM 组件或 Canvas 区域） */
 export function TargetSelect({ value, onChange }: { value: Target; onChange(v: Target): void }) {
-  const { config } = useStore();
+  const { view: config } = useStore();
   const current = value.kind === 'dom' ? `dom:${value.componentId}` : `canvas:${value.regionId}`;
   return (
     <Select
       value={current === 'dom:' || current === 'canvas:' ? '' : current}
       onChange={(e) => {
-        const [kind, id = ''] = e.target.value.split(':');
+        // 包里的条目 id 带「包id:」，只在第一个冒号处分开
+        const at = e.target.value.indexOf(':');
+        const kind = e.target.value.slice(0, at);
+        const id = e.target.value.slice(at + 1);
         onChange(kind === 'canvas' ? { kind: 'canvas', regionId: id } : { kind: 'dom', componentId: id });
       }}
     >
@@ -124,7 +127,7 @@ export function TargetSelect({ value, onChange }: { value: Target; onChange(v: T
 }
 
 export function DomSelect({ value, onChange, emptyLabel = '（请选择 DOM 组件）' }: { value: string; onChange(id: string): void; emptyLabel?: string }) {
-  const { config } = useStore();
+  const { view: config } = useStore();
   return (
     <Select value={value} onChange={(e) => onChange(e.target.value)}>
       <option value="">{emptyLabel}</option>
@@ -183,7 +186,7 @@ export function DataMatchFields<T extends DataMatchValue>({ value, onChange, key
 }
 
 function RegionSelect({ value, onChange }: { value: string; onChange(id: string): void }) {
-  const { config } = useStore();
+  const { view: config } = useStore();
   return (
     <Select value={value} onChange={(e) => onChange(e.target.value)}>
       <option value="">（请选择 Canvas 区域）</option>

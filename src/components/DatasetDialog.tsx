@@ -17,7 +17,8 @@ const cell = (v: unknown) => (v === undefined || v === null ? '' : typeof v === 
 
 export function DatasetDialog({ name }: { name: string }) {
   const { datasets, setDatasetDialog, run } = useStore();
-  const info = datasets.find((d) => d.name === name);
+  // 方案里被包接管的同名数据集也在列表里，读写都去包里，这里取包的那一份
+  const info = datasets.find((d) => d.name === name && !d.shadowedBy);
   const [rows, setRows] = useState<DatasetRow[]>([]);
   const [tab, setTab] = useState<'rows' | 'stats'>('rows');
   const close = () => setDatasetDialog(null);
@@ -66,7 +67,11 @@ export function DatasetDialog({ name }: { name: string }) {
             className="h-7 px-2.5"
             tone="danger"
             disabled={!info?.rows}
-            onClick={() => confirm(`清空数据集「${name}」的全部 ${info?.rows ?? 0} 条记录？不可恢复。`) && void run(() => api().clearDataset(name)).then(close)}
+            onClick={() =>
+              confirm(`清空数据集「${name}」的全部 ${info?.rows ?? 0} 条记录？不可恢复。`) &&
+              (!info?.pack || confirm(`「${name}」属于包「${info.pack.name}」，所有引用这个包的方案共用这份数据，都会被清空。确定？`)) &&
+              void run(() => api().clearDataset(name)).then(close)
+            }
           >
             <Trash2 size={14} />
             清空

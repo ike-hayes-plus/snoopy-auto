@@ -3,19 +3,26 @@
  */
 import type { DatasetStats, StatsQuery } from './dataset-stats';
 import type { ComponentStatuses, OverlayEvent, PickMode } from './overlay';
-import type { AppConfig, BrowserSettings } from './types';
+import type { AppConfig, BrowserSettings, PackInfo } from './types';
 
 export type RunStatus = 'idle' | 'running' | 'paused' | 'stopping';
 export type StepStatus = 'pending' | 'running' | 'done' | 'failed' | 'skipped';
 
-export interface RunnerState {
-  status: RunStatus;
-  flowId?: string;
-  /** 当前轮次，从 1 开始；未运行为 0 */
+/** 调用栈上的一层流程 */
+export interface RunFrame {
+  flowId: string;
+  /** 当前轮次，从 1 开始；还没开始为 0 */
   iteration: number;
   /** 计划总轮次；无限循环为 null */
   totalIterations: number | null;
   currentStepId?: string;
+}
+
+export interface RunnerState {
+  status: RunStatus;
+  /** 调用栈：[0] 为启动的流程，之后是它调用的子流程；空闲时保留最近一次运行的最外层（没有运行过为空） */
+  stack: RunFrame[];
+  /** 各层流程的步骤状态（步骤 id 在合成后的配置里唯一） */
   stepStatuses: Record<string, StepStatus>;
   /** 最近一次运行的失败原因 */
   error?: string;
@@ -46,15 +53,23 @@ export interface DatasetInfo {
   name: string;
   rows: number;
   updatedAt: number;
+  /** 归包所有（引用这个包的方案共用这份数据） */
+  pack?: { id: string; name: string };
+  /** 方案目录里的同名数据集已由这个包接管（读写都去包里） */
+  shadowedBy?: string;
 }
 
-/** 数据集中的一条记录：row 为脚本写入的字段（含 id），at / up 为创建与最后修改时间 */
+/** 数据集中的一条记录：row 为脚本写入的字段（含 id），at / up 为创建与最后修改时间，src 为首次写入的方案 id */
 export interface DatasetRow {
   id: string;
   at: number;
   up: number;
+  src?: string;
   row: Record<string, unknown>;
 }
+
+/** 统计时附在每条记录上的来源方案名（可按它筛选、分组） */
+export const DATASET_SRC_FIELD = '_来源方案';
 
 export interface BrowserState {
   open: boolean;
@@ -66,6 +81,8 @@ export interface BrowserState {
   scale?: number;
   /** 内置浏览器当前实际视口（自适应时随中央区域变化） */
   viewport?: { width: number; height: number };
+  /** 代理（规范化后的地址，直连为 null）与出口检查结果（没检查为空） */
+  network?: { proxy: string | null; exit?: { ip: string; country: string; timezone: string } };
 }
 
 /** 内置浏览器的显示比例：fit 为适应中央区域（最大 100%）；数值超出区域时按适应缩小 */
@@ -96,6 +113,8 @@ export interface LoadConfigResult {
   dataDir: string;
   issue?: string;
   workspace: WorkspaceState;
+  /** 全部包（内置与本地） */
+  packs?: PackInfo[];
 }
 
 export interface SnoopyApi {
@@ -170,6 +189,12 @@ export interface SnoopyApi {
   exportDataset(name: string): Promise<string | null>;
   clearDataset(name: string): Promise<void>;
   onDatasets(cb: (list: DatasetInfo[]) => void): () => void;
+  /** 包：保存本地包、新建、删除（文件改名保留）、复制为本地包（当前方案引用原包时改为引用副本，返回改过的方案配置）、变化推送 */
+  savePack(pack: unknown): Promise<PackInfo>;
+  createPack(id: string, name: string): Promise<PackInfo>;
+  deletePack(id: string): Promise<void>;
+  copyPack(fromId: string, id: string, name?: string): Promise<AppConfig | null>;
+  onPacks(cb: (list: PackInfo[]) => void): () => void;
   closeReady(): void;
 }
 
@@ -221,5 +246,10 @@ export const IPC = {
   datasetStats: 'dataset:stats',
   exportDataset: 'dataset:export',
   clearDataset: 'dataset:clear',
+  savePack: 'pack:save',
+  createPack: 'pack:create',
+  deletePack: 'pack:delete',
+  copyPack: 'pack:copy',
+  evPacks: 'event:packs',
   closeReady: 'app:close-ready',
 } as const;

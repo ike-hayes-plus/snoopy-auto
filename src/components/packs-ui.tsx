@@ -1,0 +1,250 @@
+/**
+ * 包相关的界面小件：包名标记、只读包裹、按变量类型输入取值、给包变量设值。
+ */
+import { AlertTriangle, Copy, Package, Plus, Trash2, X } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
+import type { PackIssue } from '../../shared/packs';
+import { PACK_ID, type AppConfig, type PackInfo, type Variable } from '../../shared/types';
+import { api } from '../lib/api';
+import { newVariable } from '../lib/factory';
+import { useStore } from '../store';
+import { Badge, Button, cx, Field, IconButton, Input, NumberInput, Select, TextArea } from './ui';
+
+/** 条目来自包：带包名的标记 */
+export function PackBadge({ label }: { label: string }) {
+  return (
+    <Badge tone="blue">
+      <Package size={11} />
+      <span className="max-w-[90px] truncate">{label}</span>
+    </Badge>
+  );
+}
+
+/** 包的条目只读：里面的输入控件一律禁用 */
+export function ReadOnly({ on, children }: { on: boolean; children: ReactNode }) {
+  return (
+    <fieldset disabled={on} className="contents">
+      {children}
+    </fieldset>
+  );
+}
+
+/** 从脚本库选择：名称以 prefix 开头的库 */
+export const libraryChoices = (config: AppConfig, prefix: string) =>
+  [...new Set(config.scripts.filter((s) => s.timing === 'library' && s.name.trim().startsWith(prefix)).map((s) => s.name.trim()))].filter(Boolean);
+
+/** 按变量类型输入取值（值一律是字符串） */
+export function VariableValue({
+  variable: v,
+  value,
+  onChange,
+  view,
+  masked,
+  placeholder,
+  label,
+}: {
+  variable: Variable;
+  value: string;
+  onChange(v: string): void;
+  view: AppConfig;
+  masked?: boolean;
+  placeholder?: string;
+  label?: string;
+}) {
+  if (v.kind === 'number') {
+    return (
+      <NumberInput
+        aria-label={label}
+        min={v.min}
+        max={v.max}
+        value={value === '' ? Number.NaN : Number(value)}
+        placeholder={placeholder}
+        onValue={(n) => onChange(Number.isFinite(n) ? String(n) : '')}
+      />
+    );
+  }
+  if (v.kind === 'select' || v.kind === 'library') {
+    const choices = v.kind === 'select' ? (v.options ?? []) : libraryChoices(view, v.prefix ?? '');
+    return (
+      <Select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}>
+        <option value="">{placeholder || '（请选择）'}</option>
+        {value && !choices.includes(value) && <option value={value}>{value}（不在可选项里）</option>}
+        {choices.map((c) => (
+          <option key={c} value={c}>
+            {c}
+          </option>
+        ))}
+      </Select>
+    );
+  }
+  return <Input aria-label={label} type={masked ? 'password' : 'text'} value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} />;
+}
+
+/**
+ * 给包变量设值：值存在方案里的同名变量上（没有就新建一个，类型照包里的声明）。
+ * @param declared 合成结果里的包变量
+ */
+export function setPackVariable(draft: AppConfig, declared: Variable, value: string): void {
+  const name = declared.name.trim();
+  const own = draft.variables.find((v) => v.name.trim() === name);
+  if (own) own.value = value;
+  else draft.variables.push({ ...newVariable(draft), name, kind: declared.kind, value });
+}
+
+/** 合成问题清单：方案名旁边的标记，点开看详情 */
+export function IssuesButton({ issues }: { issues: readonly PackIssue[] }) {
+  const [open, setOpen] = useState(false);
+  if (!issues.length) return null;
+  const errors = issues.filter((i) => i.level === 'error').length;
+  return (
+    <span className="relative">
+      <button type="button" aria-label="包的问题" onClick={() => setOpen((o) => !o)}>
+        <Badge tone={errors ? 'red' : 'amber'}>
+          <AlertTriangle size={11} />
+          {issues.length} 个问题
+        </Badge>
+      </button>
+      {open && (
+        <div className="absolute top-7 left-0 z-40 w-[420px] space-y-1 rounded-md border border-line bg-panel p-2 shadow-xl" onMouseLeave={() => setOpen(false)}>
+          {issues.map((i, k) => (
+            <p key={k} className={cx('text-[12px] leading-snug', i.level === 'error' ? 'text-red-300' : 'text-amber-300')}>
+              {i.level === 'error' ? '错误' : '提示'}：{i.message}
+            </p>
+          ))}
+          <p className="pt-1 text-[11px] text-slate-500">错误会在运行到相关流程前拦下；提示不影响运行。</p>
+        </div>
+      )}
+    </span>
+  );
+}
+
+/** 不重复的本地包 id：在原 id 后加 -local、-local-2… */
+const freeId = (base: string, taken: Set<string>) => {
+  const stem = base.slice(0, 32);
+  for (let n = 1; ; n++) {
+    const id = n === 1 ? `${stem}-local` : `${stem}-local-${n}`;
+    if (!taken.has(id)) return id;
+  }
+};
+
+/** 方案管理里的包：当前方案引用的包（入口框架）、全部包（新建、编辑、删除、复制为本地包） */
+export function PacksManager({ onEdit }: { onEdit(): void }) {
+  const { config, packs, update, editPack, flush, applyScheme, run, runner, editingPack } = useStore();
+  const [newId, setNewId] = useState('');
+  const [newName, setNewName] = useState('');
+  const busy = runner.status !== 'idle';
+  const byId = new Map(packs.map((p) => [p.pack.id, p]));
+  const name = (id: string) => byId.get(id)?.pack.name || id;
+  const unreferenced = packs.filter((p) => !config.packs.some((r) => r.id === p.pack.id));
+  const idIssue = newId && !PACK_ID.test(newId) ? '只能用小写字母、数字和 -，以字母或数字开头' : byId.has(newId) ? '已有这个 id' : null;
+
+  const copy = async (from: PackInfo) => {
+    await flush();
+    const id = freeId(from.pack.id, new Set(packs.map((p) => p.pack.id)));
+    const changed = await run(() => api().copyPack(from.pack.id, id, `${from.pack.name || from.pack.id}（本地）`));
+    // 当前方案引用着原包时，主进程已改为引用副本并保存：重新载入方案
+    if (changed) await applyScheme(() => api().loadConfig());
+  };
+
+  if (editingPack) return <p className="text-[12px] text-slate-500">正在编辑包「{editingPack.pack.name}」，返回方案后再管理包。</p>;
+  return (
+    <div className="space-y-3">
+      <div className="space-y-1.5">
+        <h3 className="text-[13px] font-semibold text-slate-200">当前方案引用的包</h3>
+        {config.packs.length === 0 && <p className="text-[12px] text-slate-500">还没有引用包。引用后，包里的脚本、组件、流程等会出现在各列表里（只读），流程可以用“调用子流程”调用它们。</p>}
+        {config.packs.map((ref, i) => (
+          <div key={ref.id} className="space-y-1 rounded-md border border-line/70 bg-black/15 p-2">
+            <div className="flex items-center gap-2">
+              <PackBadge label={name(ref.id)} />
+              <span className="font-mono text-[11px] text-slate-500">{ref.id}</span>
+              {!byId.has(ref.id) && <Badge tone="red">不存在</Badge>}
+              <IconButton className="ml-auto" title="移除引用" disabled={busy} onClick={() => update((d) => void d.packs.splice(i, 1))}>
+                <X size={14} />
+              </IconButton>
+            </div>
+            <Field label="入口框架" hint="包里的东西在哪个 iframe 里：每行一层选择器，从外到内；留空为顶层页面（平台直接是游戏页面时）。">
+              <TextArea
+                aria-label={`包 ${ref.id} 的入口框架`}
+                defaultValue={ref.framePath.join('\n')}
+                onBlur={(e) => update((d) => void (d.packs[i]!.framePath = e.target.value.split('\n').map((x) => x.trim()).filter(Boolean)))}
+              />
+            </Field>
+          </div>
+        ))}
+        {unreferenced.length > 0 && (
+          <Select aria-label="引用包" value="" disabled={busy} onChange={(e) => e.target.value && update((d) => void d.packs.push({ id: e.target.value, framePath: [] }))}>
+            <option value="">＋ 引用包…</option>
+            {unreferenced.map((p) => (
+              <option key={p.pack.id} value={p.pack.id}>
+                {p.pack.name || p.pack.id}（{p.builtin ? '内置' : '本地'}）
+              </option>
+            ))}
+          </Select>
+        )}
+      </div>
+
+      <div className="space-y-1.5">
+        <h3 className="text-[13px] font-semibold text-slate-200">全部包</h3>
+        {packs.map((p) => (
+          <div key={p.pack.id} className="flex items-center gap-2 rounded-md border border-line/70 bg-black/15 px-2 py-1.5">
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-[13px] text-slate-100">{p.pack.name || p.pack.id}</div>
+              <div className="truncate text-[11px] text-slate-500">
+                <span className="font-mono">{p.pack.id}</span>
+                {p.pack.description && ` · ${p.pack.description}`}
+              </div>
+            </div>
+            <Badge tone={p.builtin ? 'gray' : 'green'}>{p.builtin ? '内置 · 只读' : `本地 · 第 ${p.revision} 版`}</Badge>
+            {!p.builtin && (
+              <Button
+                className="h-7 px-2"
+                disabled={busy}
+                onClick={() => {
+                  void editPack(p.pack.id);
+                  onEdit();
+                }}
+              >
+                编辑
+              </Button>
+            )}
+            <IconButton title="复制为本地包（当前方案引用着它时改为引用副本）" disabled={busy} onClick={() => void copy(p)}>
+              <Copy size={14} />
+            </IconButton>
+            {!p.builtin && (
+              <IconButton
+                title="删除"
+                disabled={busy}
+                onClick={() =>
+                  confirm(`删除本地包「${p.pack.name}」？\n引用它的方案会提示“包不存在”。文件会改名保留在 packs 目录中，可手动找回。`) && void run(() => api().deletePack(p.pack.id))
+                }
+              >
+                <Trash2 size={14} />
+              </IconButton>
+            )}
+          </div>
+        ))}
+        <div className="flex items-start gap-2">
+          <Field label="新包 id" error={idIssue}>
+            <Input aria-label="新包 id" className="w-36 font-mono" placeholder="db-duobao" value={newId} onChange={(e) => setNewId(e.target.value.trim())} />
+          </Field>
+          <Field label="名称">
+            <Input aria-label="新包名称" placeholder="DB 多宝" value={newName} onChange={(e) => setNewName(e.target.value)} />
+          </Field>
+          <Button
+            className="mt-5 shrink-0"
+            disabled={!newId || !!idIssue || !newName.trim()}
+            onClick={async () => {
+              if (await run(() => api().createPack(newId, newName.trim()))) {
+                setNewId('');
+                setNewName('');
+              }
+            }}
+          >
+            <Plus size={14} />
+            新建本地包
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}

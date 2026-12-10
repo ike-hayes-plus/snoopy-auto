@@ -4,17 +4,21 @@
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { join, relative, isAbsolute } from 'node:path';
 import { app, dialog, Notification, powerSaveBlocker, screen, session, shell, WebContentsView, type BrowserWindow } from 'electron';
-import type { BrowserState, DataEntryView, DatasetInfo, LoadConfigResult, LogEntry, LogLevel, RunnerState, ViewArea, ViewZoom, WorkspaceState } from '../shared/ipc';
+import { DATASET_SRC_FIELD, type BrowserState, type DataEntryView, type DatasetInfo, type LoadConfigResult, type LogEntry, type LogLevel, type RunnerState, type ViewArea, type ViewZoom, type WorkspaceState } from '../shared/ipc';
+import { datasetStats, type DatasetStats, type StatsQuery } from '../shared/dataset-stats';
+import { blockingIssues, callTree, composeConfig, datasetOwners, retargetPack, type Composition } from '../shared/packs';
 import type { ComponentStatuses, OverlayEvent, PickMode } from '../shared/overlay';
 import { acceptedClientHints, clientHintHeaders, sendsClientHints, type BrowserIdentity } from '../shared/devices';
-import { createDefaultConfig, type Account, type AppConfig, type UserScript } from '../shared/types';
+import { exitProblem, parseExitInfo, regionOf, resolveNetwork, type ExitInfo, type NetworkPlan, type ProxyConfig, type Region } from '../shared/network';
+import { createDefaultConfig, NETWORK_DATA_KEY, type Account, type AppConfig, type PackInfo, type UserScript } from '../shared/types';
 import { interpolate, resolveAccount, variablesFor } from '../shared/variables';
 import { DialogGuard } from './browser/dialogs';
 import { OverlayController } from './browser/overlay';
 import { ScriptHost } from './browser/scripts';
-import { EmbeddedSession, launchChrome, type BrowserSession } from './browser/sessions';
+import { EmbeddedSession, launchChrome, WEBRTC_PROXY_ONLY, type BrowserSession } from './browser/sessions';
 import { ComputeHost } from './compute/host';
-import { DatasetStore, toCsv } from './datasets';
+import { DatasetRouter, MAX_DATASET_ROWS, toCsv, type Datasets } from './datasets';
+import { PackStore } from './packs';
 import { KeepAliveTimer } from './keep-alive';
 import { FlowRunner } from './runner/flow-runner';
 import { RuntimeData } from './runtime-data';
@@ -31,6 +35,7 @@ export interface ControllerEvents {
   componentStatus(s: ComponentStatuses): void;
   runtimeData(entries: DataEntryView[]): void;
   datasets(list: DatasetInfo[]): void;
+  packs(list: PackInfo[]): void;
 }
 
 const DATA_PUSH_MS = 200;
@@ -76,7 +81,16 @@ export class AppController {
   /** 当前浏览器会话所属的账号（打开时确定，运行中自动换号会改变） */
   private sessionAccountId: string | null = null;
   private effective: { base: AppConfig; account: Account | null; cfg: AppConfig } | null = null;
-  private datasetStore: DatasetStore | null = null;
+  /** 包（打开数据目录时读入）与合成结果的缓存：方案配置与包都没变时是同一个对象 */
+  private packStore: PackStore | null = null;
+  private composed: { base: AppConfig; version: number; comp: Composition } | null = null;
+  /** 当前会话的代理（应答代理认证用）与认证次数 */
+  private proxy: ProxyConfig | null = null;
+  private proxyAuthTries = 0;
+  /** 当前会话的出口检查结果 */
+  private exit: ExitInfo | null = null;
+  /** 持久数据集：按名称分发到方案或包的目录 */
+  private readonly datasetRouter: DatasetRouter;
   private datasetPush: ReturnType<typeof setTimeout> | null = null;
   /** 试运行中的计算脚本 */
   private tryAbort: AbortController | null = null;
@@ -105,6 +119,7 @@ export class AppController {
     private readonly events: ControllerEvents,
   ) {
     const ctl = this;
+    this.datasetRouter = new DatasetRouter(join(dataDir, 'datasets'), () => this.pushDatasets());
     this.runner = new FlowRunner({
       getSession: () => this.session,
       getScriptHost: () => this.scripts,
@@ -112,6 +127,7 @@ export class AppController {
       getData: () => this.runtimeData,
       recoverPage: (reason) => this.recoverPage(reason),
       getConfig: () => this.effectiveConfig(),
+      validate: (flowId) => this.runProblem(flowId),
       getAccountId: () => this.account?.id ?? null,
       switchAccount: (id) => this.replaceSession(id),
       compute: (job, timeoutMs, signal) => this.computeHost.run({ ...job, account: this.account?.name ?? '' }, timeoutMs, signal),
@@ -127,6 +143,14 @@ export class AppController {
       },
     });
     win.on('resize', () => void this.layout());
+    // 内置浏览器的代理认证（外部 Chrome 由 Playwright 应答）：只应答当前会话的代理，账号密码不对时最多试 3 次
+    app.on('login', (event, _wc, _details, authInfo, callback) => {
+      const p = this.proxy;
+      if (!authInfo.isProxy || !p?.username || authInfo.host !== p.host.replace(/^\[|\]$/g, '') || authInfo.port !== p.port) return;
+      event.preventDefault();
+      if (++this.proxyAuthTries > 3) return callback();
+      callback(p.username, p.password);
+    });
   }
 
   log(level: LogEntry['level'], message: string): void {
@@ -149,13 +173,40 @@ export class AppController {
     return resolveAccount(this.config.accounts, chosen);
   }
 
-  /** 按当前账号覆盖变量后的配置（执行器、标记层、会话保持用）；配置与账号不变时返回同一对象 */
+  /** 方案配置与引用的包合成的结果（不含账号覆盖）；方案配置与包都没变时返回同一对象 */
+  composition(): Composition {
+    const version = this.packStore?.version ?? -1;
+    if (this.composed?.base !== this.config || this.composed.version !== version) {
+      const comp = composeConfig(this.config, this.packStore?.list() ?? []);
+      this.composed = { base: this.config, version, comp };
+      this.datasetRouter.setRouting({
+        schemeId: this.workspace?.activeId ?? 'default',
+        owners: datasetOwners(comp.packs),
+        packNames: new Map(comp.packs.map((p) => [p.pack.id, p.pack.name || p.pack.id])),
+      });
+    }
+    return this.composed.comp;
+  }
+
+  /**
+   * 运行时用到的配置（执行器、标记层、脚本、会话保持都用它）：合成包之后按当前账号覆盖变量；
+   * 输入不变时返回同一对象（执行器靠对象引用判断配置有没有变）
+   */
   effectiveConfig(): AppConfig {
+    const base = this.composition().config;
     const account = this.account;
-    if (this.effective?.base !== this.config || this.effective.account !== account) {
-      this.effective = { base: this.config, account, cfg: account ? { ...this.config, variables: variablesFor(this.config.variables, account) } : this.config };
+    if (this.effective?.base !== base || this.effective.account !== account) {
+      this.effective = { base, account, cfg: account ? { ...base, variables: variablesFor(base.variables, account) } : base };
     }
     return this.effective.cfg;
+  }
+
+  /** 运行前校验：调用关系（循环、层数）与本次会执行到的流程上的包问题；没问题返回 undefined */
+  private runProblem(flowId: string): string | undefined {
+    const tree = callTree(this.effectiveConfig(), flowId);
+    if (tree.error) return tree.error;
+    const blocking = blockingIssues(this.composition(), tree.flowIds);
+    return blocking.length ? `包的配置有问题：${blocking.map((i) => i.message).join('；')}` : undefined;
   }
 
   /**
@@ -193,14 +244,17 @@ export class AppController {
     }, DATA_PUSH_MS);
   }
 
-  /** 当前方案的持久数据集（切换方案后指向新方案的目录） */
-  get datasets(): DatasetStore {
-    const dir = join(this.dataDir, 'datasets', this.workspace?.activeId ?? 'default');
-    if (this.datasetStore?.dir !== dir) {
-      this.datasetStore = new DatasetStore(dir, () => this.pushDatasets());
-      this.pushDatasets();
-    }
-    return this.datasetStore;
+  /** 持久数据集：按名称分发到当前方案或被引用的包（路由随方案与包更新） */
+  get datasets(): Datasets & { owner(name: string): string | null } {
+    this.composition();
+    return this.datasetRouter;
+  }
+
+  /** 数据集统计：每条记录附上来源方案名，可按它筛选、分组 */
+  datasetStats(name: string, query: StatsQuery): DatasetStats {
+    const names = new Map(this.ws.state().schemes.map((s) => [s.id, s.name]));
+    const rows = this.datasets.rows(name, MAX_DATASET_ROWS).map((r) => ({ ...r.row, [DATASET_SRC_FIELD]: r.src ? (names.get(r.src) ?? r.src) : '' }));
+    return datasetStats(rows, query);
   }
 
   /** 合并推送数据集变化到界面 */
@@ -235,17 +289,67 @@ export class AppController {
 
   // ───────────── 配置 ─────────────
 
-  /** 首次调用时打开数据目录（必要时迁移旧配置）并加载当前方案；之后返回当前状态 */
+  /** 首次调用时打开数据目录（必要时迁移旧配置）、读入包并加载当前方案；之后返回当前状态 */
   async loadConfig(): Promise<LoadConfigResult> {
     if (!this.workspace) {
       const opened = await Workspace.open(this.dataDir);
+      const packs = await PackStore.open(this.dataDir, () => this.packsChanged());
+      this.packStore = packs.store;
       this.workspace = opened.workspace;
       const r = await opened.workspace.load(opened.workspace.activeId);
       this.config = r.config;
-      this.loadIssue = [opened.issue, r.issue].filter(Boolean).join('\n') || undefined;
+      this.loadIssue = [opened.issue, ...packs.issues, r.issue].filter(Boolean).join('\n') || undefined;
       if (this.loadIssue) this.log('warn', this.loadIssue);
     }
-    return { config: this.config, dataDir: this.dataDir, issue: this.loadIssue, workspace: this.ws.state() };
+    return { config: this.config, dataDir: this.dataDir, issue: this.loadIssue, workspace: this.ws.state(), packs: this.packs.list() };
+  }
+
+  private get packs(): PackStore {
+    if (!this.packStore) throw new Error('配置尚未加载');
+    return this.packStore;
+  }
+
+  /** 有效配置变了（方案保存、包变化）：同步标记层、自动注入、对话框处理、会话保持 */
+  private configChanged(): void {
+    void this.overlay?.sync();
+    void this.scripts?.syncAuto(this.effectiveConfig().scripts);
+    void this.dialogs?.sync();
+    if (this.session) this.keepAlive.sync();
+  }
+
+  private packsChanged(): void {
+    this.events.packs(this.packs.list());
+    this.configChanged();
+    this.pushDatasets();
+  }
+
+  // ───────────── 包 ─────────────
+
+  savePack(input: unknown): Promise<PackInfo> {
+    return this.packs.save(input);
+  }
+
+  createPack(id: string, name: string): Promise<PackInfo> {
+    return this.packs.create(id, name);
+  }
+
+  async deletePack(id: string): Promise<void> {
+    await this.packs.remove(id);
+    this.log('info', `已删除本地包「${id}」（文件改名保留在 packs 目录）`);
+  }
+
+  /**
+   * 复制为本地包；当前方案引用着原包时，改为引用副本（引用字段、账号覆盖、选中的流程一并改指副本）。
+   * 返回改过的方案配置（没改为 null），界面据此更新
+   */
+  async copyPack(fromId: string, id: string, name?: string): Promise<AppConfig | null> {
+    if (this.runner.getState().status !== 'idle') throw new Error('流程运行中，不能改包的引用');
+    const info = await this.packs.copy(fromId, id, name);
+    this.log('info', `已复制为本地包「${info.pack.name}」（${id}）`);
+    if (!this.config.packs.some((p) => p.id === fromId)) return null;
+    await this.saveConfig(retargetPack(this.config, fromId, id));
+    this.log('info', `当前方案改为引用本地包「${info.pack.name}」`);
+    return this.config;
   }
 
   /**
@@ -260,10 +364,7 @@ export class AppController {
     if (this.session && (prev.pageMode !== next.pageMode || prev.viewport.width !== next.viewport.width || prev.viewport.height !== next.viewport.height || prev.responsive !== next.responsive)) {
       await this.layout();
     }
-    void this.overlay?.sync();
-    void this.scripts?.syncAuto(this.config.scripts);
-    void this.dialogs?.sync();
-    if (this.session) this.keepAlive.sync();
+    this.configChanged();
     return this.config;
   }
 
@@ -360,6 +461,7 @@ export class AppController {
       url: page.url(),
       scale: this.session instanceof EmbeddedSession ? this.session.pointerScale : undefined,
       viewport: this.session instanceof EmbeddedSession ? (this.viewSize ?? undefined) : undefined,
+      network: { proxy: this.proxy?.server ?? null, exit: this.exit ?? undefined },
     };
   }
 
@@ -373,19 +475,62 @@ export class AppController {
     await this.startSession(this.account?.id ?? null);
   }
 
-  /** 按账号打开会话并挂上页面级功能，打开起始网址 */
+  /**
+   * 按账号打开会话并挂上页面级功能，打开起始网址。
+   * 网络设置按该账号的变量取值：配好代理与时区语言后打开；需要时先检查出口，失败或地区不符则关掉浏览器并报错，
+   * 不会用错误的出口访问目标网站。
+   */
   private async startSession(accountId: string | null): Promise<void> {
     const settings = this.config.browser;
+    const account = accountId ? resolveAccount(this.config.accounts, accountId) : null;
+    const plan = resolveNetwork(settings.network, variablesFor(this.composition().config.variables, account));
     this.sessionAccountId = accountId;
+    const region = regionOf(plan, null);
+    this.proxy = plan.proxy;
+    this.proxyAuthTries = 0;
+    this.exit = null;
     this.runtimeData ??= new RuntimeData(() => this.pushRuntimeData());
     // 指纹噪声按方案与账号固定：同一账号每次打开结果一致，不同账号各不相同
-    this.session =
-      settings.kind === 'chrome' ? await launchChrome(settings, { seed: partitionFor(this.ws.activeId, accountId) }) : await this.openEmbedded(accountId);
+    const seed = partitionFor(this.ws.activeId, accountId);
+    this.session = settings.kind === 'chrome' ? await launchChrome(settings, { seed, proxy: plan.proxy, region }) : await this.openEmbedded(accountId, plan.proxy, region);
     await this.attachPage(this.session);
-    this.log('info', `浏览器已启动（${settings.kind === 'chrome' ? '外部 Chrome' : '内置浏览器'}，${settings.pageMode === 'h5' ? 'H5' : 'Web'} 模式，${settings.responsive && settings.kind === 'builtin' ? '自适应' : `${settings.viewport.width}×${settings.viewport.height}`}）`);
+    const size = settings.responsive && settings.kind === 'builtin' ? '自适应' : `${settings.viewport.width}×${settings.viewport.height}`;
+    this.log('info', `浏览器已启动（${settings.kind === 'chrome' ? '外部 Chrome' : '内置浏览器'}，${settings.pageMode === 'h5' ? 'H5' : 'Web'} 模式，${size}${plan.proxy ? `，代理 ${plan.proxy.server}` : ''}）`);
     this.emitBrowserState();
+    if (plan.checkUrl) {
+      try {
+        await this.checkExit(plan);
+      } catch (e) {
+        await this.dropSession();
+        throw e;
+      }
+    }
     this.keepAlive.sync();
     if (settings.url.trim()) await this.navigate(settings.url);
+  }
+
+  /** 在页面里（经同一代理）访问查 IP 的地址，记下出口；地区不符或时区跟随出口却查不到时报错 */
+  private async checkExit(plan: NetworkPlan): Promise<void> {
+    const session = this.session!;
+    let exit: ExitInfo;
+    try {
+      const res = await session.page.goto(plan.checkUrl!, { waitUntil: 'domcontentloaded', timeout: 20_000 });
+      if (!res) throw new Error('没有响应');
+      if (!res.ok()) throw new Error(`返回 ${res.status()}${res.status() === 407 ? '（代理账号或密码不对）' : ''}`);
+      exit = parseExitInfo(JSON.parse(await res.text()));
+    } catch (e) {
+      const msg = (e as Error).message.split('\n')[0] ?? '';
+      throw new Error(`出口检查失败：${msg}${plan.proxy && /PROXY|TUNNEL|ERR_/.test(msg) ? '。代理连不上，或账号密码不对' : ''}`);
+    } finally {
+      await session.page.goto('about:blank').catch(() => undefined);
+    }
+    const problem = exitProblem(plan, exit);
+    if (problem) throw new Error(problem);
+    this.exit = exit;
+    this.runtimeData?.set(NETWORK_DATA_KEY, { ok: true, proxy: plan.proxy?.server ?? null, ...exit, at: Date.now() });
+    if (plan.timezone === 'auto') await session.setRegion(regionOf(plan, exit));
+    this.log('info', `出口 IP ${exit.ip}（${exit.country || '未知地区'}${exit.timezone ? `，${exit.timezone}` : ''}）`);
+    this.emitBrowserState();
   }
 
   /**
@@ -404,7 +549,13 @@ export class AppController {
       this.runtimeData?.clear();
       await old.close().catch(() => undefined);
       this.destroyView();
-      await this.startSession(accountId);
+      try {
+        await this.startSession(accountId);
+      } catch (e) {
+        // 没打开成功（如出口检查不通过）：不留下已关闭的旧会话
+        await this.dropSession();
+        throw e;
+      }
     })();
     const done: Promise<void> = task.finally(() => {
       if (this.recovering === done) this.recovering = null;
@@ -431,7 +582,7 @@ export class AppController {
     const page = session.page;
     this.dialogs = await DialogGuard.attach(page, () => this.config.dialogs, (level, message) => this.log(level, message));
     this.scripts = await ScriptHost.attach(page, (level, message) => this.log(level, message), this.runtimeData, () => this.datasets, this.account?.name ?? '');
-    await this.scripts.syncAuto(this.config.scripts);
+    await this.scripts.syncAuto(this.effectiveConfig().scripts);
 
     page.on('framenavigated', (f) => {
       if (f === page.mainFrame()) this.emitBrowserState();
@@ -493,12 +644,19 @@ export class AppController {
     });
   }
 
-  private async openEmbedded(accountId: string | null): Promise<EmbeddedSession> {
+  private async openEmbedded(accountId: string | null, proxy: ProxyConfig | null, region: Region): Promise<EmbeddedSession> {
+    // 代理按存储分区设置（分区在应用运行期间一直存在，不开代理时也要设回直连）；断开旧连接、清掉记住的代理认证，
+    // 之后的请求按新设置走（否则改了代理密码仍沿用旧的）
+    const ses = session.fromPartition(partitionFor(this.ws.activeId, accountId));
+    await ses.setProxy(proxy ? { proxyRules: proxy.server, proxyBypassRules: proxy.bypass } : { mode: 'direct' });
+    await ses.clearAuthCache();
+    await ses.closeAllConnections();
     const view = new WebContentsView({
       // 关闭后台节流：窗口被遮挡或最小化时页面定时器照常运行，长时间循环才不会变慢超时
       webPreferences: { sandbox: true, contextIsolation: true, partition: partitionFor(this.ws.activeId, accountId), backgroundThrottling: false },
     });
     view.setBackgroundColor('#ffffff');
+    view.webContents.setWebRTCIPHandlingPolicy(proxy ? WEBRTC_PROXY_ONLY : 'default');
     // 离开页面确认（beforeunload）总是放行，否则会弹原生框卡住跳转
     view.webContents.on('will-prevent-unload', (e) => e.preventDefault());
     // 被测页 window.open 时在同一视图中打开
@@ -539,6 +697,7 @@ export class AppController {
           forceCrash: () => view.webContents.forcefullyCrashRenderer(),
         },
       });
+      await session.setRegion(region); // 记下，布局时随身份一起应用
       this.session = session;
       await this.layout();
       return session;
@@ -549,12 +708,20 @@ export class AppController {
   }
 
   async closeBrowser(): Promise<void> {
+    if (!this.session) return;
+    if (this.runner.getState().status !== 'idle') await this.runner.stop();
+    await this.dropSession();
+  }
+
+  /** 关掉会话与页面级功能（不停止流程：运行中换号时出口检查失败也走这里，由执行器按失败处理） */
+  private async dropSession(): Promise<void> {
     const session = this.session;
     if (!session) return;
-    if (this.runner.getState().status !== 'idle') await this.runner.stop();
     this.keepAlive.stop();
     this.session = null;
     this.sessionAccountId = null;
+    this.proxy = null;
+    this.exit = null;
     this.overlay?.dispose();
     this.overlay = null;
     this.scripts = null;
@@ -596,7 +763,7 @@ export class AppController {
   /** 在当前页面执行一次脚本（脚本编辑器中的“试运行”） */
   /** 手动执行脚本，返回脚本的返回值；计算脚本按 timeoutMs 限时，可用 stopScript() 中止 */
   async runScript(id: string, timeoutMs = 10_000): Promise<unknown> {
-    const script = this.config.scripts.find((s) => s.id === id);
+    const script = this.effectiveConfig().scripts.find((s) => s.id === id);
     if (!script) throw new Error('脚本不存在，请先保存');
     if (script.timing === 'compute' || script.timing === 'library') {
       this.tryAbort?.abort();

@@ -4,7 +4,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { BrowserState, DataEntryView, DatasetInfo, LoadConfigResult, LogEntry, RunnerState, WorkspaceState } from '../shared/ipc';
 import type { ComponentStatuses, OverlayEvent, PickMode } from '../shared/overlay';
-import type { AppConfig } from '../shared/types';
+import { composeConfig, configToPack, packOf, packToConfig, prefixed, type Composition } from '../shared/packs';
+import type { AppConfig, PackInfo } from '../shared/types';
 import { api, errorText } from './lib/api';
 import { newDom, newRegion, pathOf } from './lib/factory';
 
@@ -34,7 +35,21 @@ const PICK_MODE: Record<PickTarget['kind'], PickMode> = {
 };
 
 interface Store {
+  /** 正在编辑的原始配置：方案的；编辑本地包时是包展开成的配置 */
   config: AppConfig;
+  /** 合成了引用的包之后的配置：列表显示与下拉选项用它（包的条目排在各列表末尾，只读） */
+  view: AppConfig;
+  composition: Composition;
+  /** 全部包（内置与本地） */
+  packs: PackInfo[];
+  /** 条目来自哪个包（view 里不属于 config 的条目）；不是包的条目为 null */
+  packLabel(id: string): string | null;
+  /** 正在编辑的本地包；null 为编辑方案 */
+  editingPack: PackInfo | null;
+  /** 进入 / 退出包的编辑（先保存当前修改） */
+  editPack(id: string | null): Promise<void>;
+  /** 界面里的 id 换成执行器、标记层里的 id（编辑包时，包自己的条目在运行时带「包id:」前缀） */
+  runtimeId(id: string): string;
   dataDir: string;
   update(mutate: (draft: AppConfig) => void): void;
   /** 立即保存（运行流程、打开浏览器前调用） */
@@ -90,10 +105,15 @@ export function useStore(): Store {
 
 export function StoreProvider({ children }: { children: ReactNode }) {
   const [config, setConfig] = useState<AppConfig | null>(null);
+  const [packs, setPacks] = useState<PackInfo[]>([]);
+  const [editingPackId, setEditingPackId] = useState<string | null>(null);
+  /** 编辑包期间保存的方案配置（退出时还原；入口框架从这里取） */
+  const schemeRef = useRef<AppConfig | null>(null);
+  const editingRef = useRef<PackInfo | null>(null);
   const [dataDir, setDataDir] = useState('');
   const [saveError, setSaveError] = useState<string | null>(null);
   const [browser, setBrowser] = useState<BrowserState>({ open: false });
-  const [runner, setRunner] = useState<RunnerState>({ status: 'idle', iteration: 0, totalIterations: null, stepStatuses: {} });
+  const [runner, setRunner] = useState<RunnerState>({ status: 'idle', stack: [], stepStatuses: {} });
   const [logs, setLogs] = useState<UiLog[]>([]);
   const [runtimeData, setRuntimeData] = useState<DataEntryView[]>([]);
   const [datasets, setDatasets] = useState<DatasetInfo[]>([]);
@@ -123,9 +143,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     saveTimer.current = null;
     const snapshot = configRef.current;
     if (!snapshot) return saving.current;
+    const pack = editingRef.current;
     saving.current = saving.current.then(() =>
-      api()
-        .saveConfig(snapshot, workspaceRef.current?.activeId)
+      (pack ? api().savePack(configToPack(snapshot, pack.pack)) : api().saveConfig(snapshot, workspaceRef.current?.activeId))
         .then(() => setSaveError(null))
         .catch((e) => setSaveError(errorText(e))),
     );
@@ -171,7 +191,19 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     (e: OverlayEvent) => {
       const target = pickRef.current;
       if (e.type !== 'regionEdited') setPick(null);
-      const path = pathOf(e.pageUrl);
+      // 编辑包时，采集到的 iframe 路径去掉方案为这个包设的入口框架（包里存相对入口框架的路径）；
+      // 入口框架不为空时不绑定网址（页面网址是平台的，包里不该写死）
+      const pack = editingRef.current;
+      const entry = (pack && schemeRef.current?.packs.find((p) => p.id === pack.pack.id)?.framePath) || [];
+      if ((e.type === 'domPicked' || e.type === 'canvasPicked' || e.type === 'regionDrawn') && entry.length) {
+        const inside = entry.every((x, k) => e.framePath[k] === x);
+        if (!inside) {
+          log('warn', `采集到的元素不在这个包的入口框架（${entry.join(' → ')}）里，没有采用`);
+          return;
+        }
+        e = { ...e, framePath: e.framePath.slice(entry.length), pageUrl: '' };
+      }
+      const path = e.type === 'pickCancelled' || !e.pageUrl ? '' : pathOf(e.pageUrl);
       switch (e.type) {
         case 'domPicked':
           if (target?.kind === 'newDom') {
@@ -179,7 +211,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               const c = newDom(d, {
                 selector: e.selector,
                 framePath: e.framePath,
-                binding: { pattern: path, matchMode: 'exact', ignoreQuery: true },
+                binding: { pattern: path, matchMode: 'exact', ignoreQuery: true, framePath: [] },
               });
               if (e.text) c.name = e.text.slice(0, 16);
               d.domComponents.push(c);
@@ -216,7 +248,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
                 framePath: e.framePath,
                 rect: e.rect,
                 captureSize: e.size,
-                binding: { pattern: path, matchMode: 'exact', ignoreQuery: true },
+                binding: { pattern: path, matchMode: 'exact', ignoreQuery: true, framePath: [] },
               });
               d.canvasRegions.push(r);
               setFocusId(r.id);
@@ -246,6 +278,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const s = api();
     void s.loadConfig().then((r) => {
       setConfig(r.config);
+      setPacks(r.packs ?? []);
       setWorkspace(r.workspace);
       setDataDir(r.dataDir);
       if (r.issue) log('warn', r.issue);
@@ -259,6 +292,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       s.onRunnerState(setRunner),
       s.onRuntimeData(setRuntimeData),
       s.onDatasets(setDatasets),
+      s.onPacks(setPacks),
       s.onBrowserState((b) => {
         setBrowser(b);
         if (!b.open) {
@@ -315,8 +349,44 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const anyDialog = !!scriptDialog || schemeDialog || datasetDialog !== null;
   useEffect(() => api().setViewHidden(anyDialog), [anyDialog]);
 
+  const editPack = useCallback(
+    async (id: string | null) => {
+      await flush();
+      if (id === null) {
+        const scheme = schemeRef.current;
+        editingRef.current = null;
+        schemeRef.current = null;
+        setEditingPackId(null);
+        if (scheme) {
+          configRef.current = scheme;
+          setConfig(scheme);
+        }
+      } else {
+        const info = packs.find((p) => p.pack.id === id);
+        if (!info || info.builtin) return;
+        schemeRef.current ??= configRef.current;
+        editingRef.current = info;
+        setEditingPackId(id);
+        const next = packToConfig(info.pack, schemeRef.current!);
+        configRef.current = next;
+        setConfig(next);
+      }
+      setPick(null);
+      setFocusId(null);
+    },
+    [flush, packs],
+  );
+
+  // 包被别处改了（复制、删除）：跟上最新版本；正在编辑的包被删除时退出编辑
+  const editingPack = editingPackId ? (packs.find((p) => p.pack.id === editingPackId) ?? null) : null;
+  editingRef.current = editingPack;
+  useEffect(() => {
+    if (editingPackId && !editingPack) void editPack(null);
+  }, [editingPackId, editingPack, editPack]);
+
   const applyScheme = useCallback(
     async (fn: () => Promise<LoadConfigResult>) => {
+      await editPack(null);
       await flush();
       const r = await run(fn);
       if (!r) return;
@@ -330,14 +400,34 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       setDatasetDialog(null);
       void api().listDatasets().then(setDatasets);
     },
-    [flush, run],
+    [flush, run, editPack],
   );
+
+  const composition = useMemo(() => (config ? composeConfig(config, packs) : null), [config, packs]);
+  const packLabel = useCallback(
+    (id: string) => {
+      const p = packOf(id);
+      if (!p || !composition?.packs.some((u) => u.pack.id === p)) return null;
+      const info = composition.packs.find((u) => u.pack.id === p)!;
+      return info.pack.name || p;
+    },
+    [composition],
+  );
+  const runtimeId = useCallback((id: string) => (editingPackId && !packOf(id) ? prefixed(editingPackId, id) : id), [editingPackId]);
 
   const value = useMemo<Store | null>(
     () =>
       config &&
+      composition &&
       workspace && {
         config,
+        view: composition.config,
+        composition,
+        packs,
+        packLabel,
+        editingPack,
+        editPack,
+        runtimeId,
         workspace,
         setWorkspace,
         applyScheme,
@@ -368,7 +458,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         closeScripts,
         run,
       },
-    [config, dataDir, update, flush, saveError, browser, runner, logs, log, statuses, pick, startPick, cancelPick, editingRegionId, setEditingRegion, focusId, runtimeData, datasets, datasetDialog, scriptDialog, openScripts, closeScripts, workspace, applyScheme, schemeDialog, run],
+    [config, composition, packs, packLabel, editingPack, editPack, runtimeId, dataDir, update, flush, saveError, browser, runner, logs, log, statuses, pick, startPick, cancelPick, editingRegionId, setEditingRegion, focusId, runtimeData, datasets, datasetDialog, scriptDialog, openScripts, closeScripts, workspace, applyScheme, schemeDialog, run],
   );
 
   if (!value) return <div className="grid h-full place-items-center text-slate-500">正在加载配置…</div>;

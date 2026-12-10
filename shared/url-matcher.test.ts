@@ -6,6 +6,7 @@ const b = (pattern: string, matchMode: UrlBinding['matchMode'], ignoreQuery = tr
   pattern,
   matchMode,
   ignoreQuery,
+  framePath: [],
 });
 
 const URL1 = 'https://M.Game-Promo.h5:443/activity/claim/?user_id=8921#top';

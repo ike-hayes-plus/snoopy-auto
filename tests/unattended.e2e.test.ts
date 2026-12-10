@@ -156,6 +156,90 @@ describe('失效检测与恢复', () => {
   }, 30_000);
 });
 
+describe('等人工处理', () => {
+  // 登录（循环起点之前）期间弹出验证码；规则条件为验证码在页面上
+  const flow = (rule: Record<string, unknown> = {}) => ({
+    id: 'f',
+    name: '值守',
+    steps: [
+      { id: 'login', ...until('(window.logins = (window.logins || 0) + 1, window.loggedIn === true)', { timeoutMs: 0 }) },
+      { id: 'loop', ...until('(window.loops = (window.loops || 0) + 1) > 0') },
+    ],
+    repeat: { mode: 'once', fromStepId: 'loop' },
+    unattended: {
+      enabled: true,
+      checkIntervalMs: 200,
+      retryDelayMs: 0,
+      rules: [{ id: 'r', name: '滑块验证', condition: script('window.captcha === true'), action: 'human', ...rule }],
+    },
+  });
+  const paused = (h: Awaited<ReturnType<typeof harness>>) => until$(async () => h.states.at(-1)?.status === 'paused');
+
+  it('循环起点之前也检测：暂停并通知，处理完（条件不再成立）后从被中断的步骤自动继续', async () => {
+    const h = await harness({ flows: [flow()] });
+    try {
+      await h.session.page.goto(`${fx.host}/index.html`);
+      const run = h.runner.start('f');
+      await until$(() => h.session.page.evaluate('window.logins > 0'));
+      await h.session.page.evaluate('window.captcha = true');
+      await paused(h);
+      expect(h.states.at(-1)?.error).toMatch(/滑块验证.*等待人工处理/);
+      expect(h.notes.some((n) => n.includes('等待人工处理'))).toBe(true);
+      // 人还在处理：即使登录条件已满足也不往下走
+      await h.session.page.evaluate('window.loggedIn = true');
+      await new Promise((r) => setTimeout(r, 600));
+      expect(h.states.at(-1)?.status).toBe('paused');
+      expect(await h.session.page.evaluate('window.loops')).toBeUndefined();
+      await h.session.page.evaluate('window.captcha = false');
+      await run;
+      expect(await h.session.page.evaluate('window.loops')).toBe(1);
+      expect(h.text()).toContain('「滑块验证」已解除，继续执行');
+      expect(h.text()).not.toContain('次恢复');
+      expect(h.states.at(-1)).toMatchObject({ status: 'idle', error: undefined, stepStatuses: { login: 'done', loop: 'done' } });
+    } finally {
+      await h.session.close();
+    }
+  }, 30_000);
+
+  it('点「继续」立即继续；条件仍成立会再次暂停；超时按设置中止', async () => {
+    const h = await harness({ flows: [flow({ humanWaitMs: 1000, onHumanTimeout: 'abort' })] });
+    try {
+      await h.session.page.goto(`${fx.host}/index.html`);
+      await h.session.page.evaluate('window.captcha = true');
+      const run = h.runner.start('f');
+      const done = run.then(
+        () => '',
+        (e: Error) => e.message,
+      );
+      await paused(h);
+      h.runner.resume();
+      await until$(async () => h.text().includes('人工处理后继续执行'));
+      expect(await done).toMatch(/「滑块验证」等待人工处理超时/);
+      expect(h.text()).toMatch(/等待人工处理已超过 1 秒/);
+      expect(h.text().match(/已暂停等待人工处理/g)?.length).toBe(2);
+    } finally {
+      await h.session.close();
+    }
+  }, 30_000);
+
+  it('超时后按“重新执行”从指定步骤恢复；等待中可停止', async () => {
+    const h = await harness({ flows: [flow({ humanWaitMs: 300, onHumanTimeout: 'restart', restartFromStepId: 'login' })] });
+    try {
+      await h.session.page.goto(`${fx.host}/index.html`);
+      await h.session.page.evaluate('window.captcha = true');
+      const run = h.runner.start('f');
+      await until$(async () => /从步骤 1 重新执行（第 1\/3 次恢复）/.test(h.text()));
+      await paused(h);
+      await h.runner.stop();
+      await run;
+      expect(h.text()).toContain('已停止');
+      expect(h.states.at(-1)?.status).toBe('idle');
+    } finally {
+      await h.session.close();
+    }
+  }, 30_000);
+});
+
 describe('滚动', () => {
   it('滚动页面直到条件成立；滚动指定容器', async () => {
     const h = await harness({

@@ -2,7 +2,8 @@ import { mkdtemp, readFile, appendFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { DatasetStore, MAX_DATASET_ROWS, toCsv } from './datasets';
+import { readdirSync } from 'node:fs';
+import { DatasetRouter, DatasetStore, MAX_DATASET_ROWS, toCsv } from './datasets';
 
 const store = async (onChange?: (name: string) => void) => {
   let t = 1_000;
@@ -80,5 +81,48 @@ describe('toCsv', () => {
     expect(lines[0]).toBe('id,创建时间,更新时间,side,note,cards');
     expect(lines[1]).toMatch(/^1,[^,]+,[^,]+,B,"a,""b""",$/);
     expect(lines[2]).toMatch(/^2,[^,]+,[^,]+,,"x\ny","\[1,2\]"$/);
+  });
+});
+
+describe('DatasetRouter', () => {
+  const routing = (schemeId: string, owners: [string, string][] = []) => ({ schemeId, owners: new Map(owners), packNames: new Map([['bac', '百家乐']]) });
+
+  it('包声明的数据集写进包的目录，两个方案共用并记下首次写入的方案；其他照旧按方案', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'snoopy-router-'));
+    let changes = 0;
+    const router = new DatasetRouter(root, () => changes++);
+    router.setRouting(routing('k8', [['开奖', 'bac']]));
+    router.add('开奖', { id: '3:100', winner: '庄' });
+    router.add('投注', { id: 'a:100' });
+    expect(router.owner('开奖')).toBe('bac');
+    expect(readdirSync(join(root, 'pack-bac'))).toEqual(['开奖.jsonl']);
+    expect(readdirSync(join(root, 'k8'))).toEqual(['投注.jsonl']);
+
+    // 另一个平台方案：同一局只留一条（先查再写），投注按方案分开
+    router.setRouting(routing('other', [['开奖', 'bac']]));
+    expect(router.get('开奖', '3:100')).toMatchObject({ src: 'k8', row: { winner: '庄' } });
+    expect(() => router.add('开奖', { id: '3:100' })).toThrow('已有 id');
+    router.add('开奖', { id: '3:101' });
+    expect(router.rows('投注')).toEqual([]);
+    expect(router.rows('开奖').map((r) => [r.id, r.src])).toEqual([
+      ['3:100', 'k8'],
+      ['3:101', 'other'],
+    ]);
+    expect(changes).toBeGreaterThan(0);
+  });
+
+  it('方案目录里的同名数据集由包接管；列表带归属', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'snoopy-router-'));
+    const router = new DatasetRouter(root);
+    router.setRouting(routing('k8'));
+    router.add('开奖', { id: 'old' });
+    router.setRouting(routing('k8', [['开奖', 'bac']]));
+    router.add('开奖', { id: 'new' });
+    expect(router.rows('开奖').map((r) => r.id)).toEqual(['new']);
+    const list = router.list();
+    expect(list.find((d) => d.pack)).toMatchObject({ name: '开奖', rows: 1, pack: { id: 'bac', name: '百家乐' } });
+    expect(list.find((d) => !d.pack)).toMatchObject({ name: '开奖', rows: 1, shadowedBy: '百家乐' });
+    router.clear('开奖');
+    expect(router.list().map((d) => d.shadowedBy ?? 'pack')).toEqual(['百家乐']);
   });
 });

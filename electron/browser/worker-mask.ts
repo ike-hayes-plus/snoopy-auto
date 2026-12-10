@@ -8,6 +8,7 @@
  * 页面与 iframe 只用来继续附加它们创建的 Worker；不在范围内的目标立即放行并断开。
  */
 import type { BrowserIdentity } from '../../shared/devices';
+import { acceptLanguage, type Region } from '../../shared/network';
 import { fingerprintScript, type FingerprintMask } from './fingerprint-mask';
 
 export interface TargetInfo {
@@ -19,6 +20,8 @@ export interface TargetInfo {
 export interface WorkerIdentity {
   identity: BrowserIdentity;
   mask: FingerprintMask;
+  /** 语言随 UA 覆盖一起设置；时区与 Intl 语言由页面上的覆盖带到同进程的 Worker */
+  region: Region;
 }
 
 interface Message {
@@ -73,7 +76,11 @@ export class WorkerMask {
     return mask;
   }
 
-  /** 机型切换后，之后启动的 Worker 按新身份；附加着的页面同步新身份 */
+  get current(): WorkerIdentity {
+    return this.worker;
+  }
+
+  /** 机型或语言切换后，之后启动的 Worker 按新身份；附加着的页面同步新身份 */
   update(worker: WorkerIdentity): void {
     this.worker = worker;
     this.script = workerScript(worker);
@@ -87,8 +94,13 @@ export class WorkerMask {
    * 本会话不设置就会把页面的 platform 重置回真实值
    */
   private setPageIdentity(sessionId: string): Promise<unknown> {
+    return this.send('Emulation.setUserAgentOverride', this.userAgentOverride(), sessionId);
+  }
+
+  private userAgentOverride() {
     const { userAgent, platform, userAgentMetadata } = this.worker.identity;
-    return this.send('Emulation.setUserAgentOverride', { userAgent, platform, userAgentMetadata }, sessionId);
+    const { locale } = this.worker.region;
+    return { userAgent, platform, userAgentMetadata, acceptLanguage: locale ? acceptLanguage(locale) : undefined };
   }
 
   /** 断开后浏览器会放行所有仍在等待的目标 */
@@ -161,8 +173,7 @@ export class WorkerMask {
 
   /** 不支持的目标（个别 Worker 没有 Network 域）忽略 */
   private setWorkerIdentity(sessionId: string): Promise<unknown> {
-    const { userAgent, platform, userAgentMetadata } = this.worker.identity;
-    return this.send('Network.setUserAgentOverride', { userAgent, platform, userAgentMetadata }, sessionId).catch(() => undefined);
+    return this.send('Network.setUserAgentOverride', this.userAgentOverride(), sessionId).catch(() => undefined);
   }
 
   /** 停在第一行脚本前：注入后继续；其他原因（页面里的 debugger 语句等）直接继续 */

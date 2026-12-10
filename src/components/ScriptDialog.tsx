@@ -6,9 +6,10 @@ import { useEffect, useState } from 'react';
 import type { UserScript } from '../../shared/types';
 import { api } from '../lib/api';
 import { newScript } from '../lib/factory';
-import { missingLibraries, SCRIPT_TEMPLATES, type ScriptTemplate } from '../lib/scriptTemplates';
+import { SCRIPT_TEMPLATES, type ScriptTemplate } from '../lib/scriptTemplates';
 import { useStore } from '../store';
 import { Badge, Button, Check, cx, Field, IconButton, Input, Segmented, Select } from './ui';
+import { PackBadge, ReadOnly } from './packs-ui';
 
 const TIMING_BADGE: Record<UserScript['timing'], { tone: 'blue' | 'gray' | 'green' | 'amber'; text: string }> = {
   beforeLoad: { tone: 'blue', text: '加载前' },
@@ -44,21 +45,17 @@ function TemplateSelect({ placeholder, className, onPick }: { placeholder: strin
   );
 }
 
-/** 把模板用到、脚本库中还没有的库一并加入 */
-function addLibraries(d: Parameters<typeof newScript>[0], code: string) {
-  for (const t of missingLibraries(code, d.scripts)) d.scripts.push(newScript(d, { name: t.name, timing: t.timing, code: t.code }));
-}
-
-function CodeEditor({ value, onChange }: { value: string; onChange(v: string): void }) {
+function CodeEditor({ value, onChange, readOnly }: { value: string; onChange(v: string): void; readOnly?: boolean }) {
   return (
     <textarea
       aria-label="脚本代码"
       spellCheck={false}
+      readOnly={readOnly}
       value={value}
       onChange={(e) => onChange(e.target.value)}
       onKeyDown={(e) => {
         // Tab 插入两个空格
-        if (e.key !== 'Tab') return;
+        if (e.key !== 'Tab' || readOnly) return;
         e.preventDefault();
         const el = e.currentTarget;
         const { selectionStart: a, selectionEnd: b } = el;
@@ -72,10 +69,12 @@ function CodeEditor({ value, onChange }: { value: string; onChange(v: string): v
 }
 
 export function ScriptDialog() {
-  const { config, update, flush, closeScripts, scriptDialog, browser, run } = useStore();
-  const [selected, setSelected] = useState<string | undefined>(scriptDialog?.selectedId ?? config.scripts[0]?.id);
+  const { config, view, update, flush, closeScripts, scriptDialog, browser, run, packLabel, runtimeId } = useStore();
+  const [selected, setSelected] = useState<string | undefined>(scriptDialog?.selectedId ?? view.scripts[0]?.id);
+  // 包里的脚本列在后面，只读（可以试运行）
   const index = config.scripts.findIndex((s) => s.id === selected);
-  const script = config.scripts[index];
+  const script = view.scripts.find((s) => s.id === selected);
+  const pack = script ? packLabel(script.id) : null;
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && closeScripts();
@@ -86,7 +85,7 @@ export function ScriptDialog() {
   const set = (mut: (s: UserScript) => void) => update((d) => mut(d.scripts[index]!));
   const inPage = script?.timing === 'beforeLoad' || script?.timing === 'now';
   const usedBy = (id: string) =>
-    config.flows.flatMap((f) => f.steps.filter((s) => (s.type === 'injectScript' || s.type === 'compute') && s.scriptId === id).map(() => f.name));
+    view.flows.flatMap((f) => f.steps.filter((s) => (s.type === 'injectScript' || s.type === 'compute') && s.scriptId === id).map(() => f.name));
 
   const add = (init: Partial<UserScript> = {}) =>
     update((d) => {
@@ -102,11 +101,10 @@ export function ScriptDialog() {
       if (existing) return void setSelected(existing.id);
       const s = newScript(d, { name: t.name ?? t.label, timing: t.timing, code: t.code });
       d.scripts.push(s);
-      addLibraries(d, t.code);
       setSelected(s.id);
     });
 
-  const dupLibrary = script?.timing === 'library' && config.scripts.some((s) => s !== script && s.timing === 'library' && s.name.trim() === script.name.trim());
+  const dupLibrary = script?.timing === 'library' && view.scripts.some((s) => s !== script && s.timing === 'library' && s.name.trim() === script.name.trim());
 
   const remove = () => {
     if (!script) return;
@@ -126,7 +124,7 @@ export function ScriptDialog() {
     setRunning(true);
     setResult(null);
     try {
-      const value = await run(() => api().runScript(script.id, script.timing === 'compute' ? tryTimeout : undefined));
+      const value = await run(() => api().runScript(runtimeId(script.id), script.timing === 'compute' ? tryTimeout : undefined));
       if (script.timing === 'compute' && value !== undefined) setResult({ id: script.id, text: resultText(value) });
     } finally {
       setRunning(false);
@@ -148,7 +146,7 @@ export function ScriptDialog() {
         <div className="flex min-h-0 flex-1">
           <div className="flex w-[240px] shrink-0 flex-col border-r border-line">
             <div className="space-y-1 overflow-y-auto p-2">
-              {config.scripts.map((s) => (
+              {view.scripts.map((s) => (
                 <button
                   key={s.id}
                   type="button"
@@ -157,13 +155,14 @@ export function ScriptDialog() {
                 >
                   <div className="truncate text-[13px]">{s.name || '未命名脚本'}</div>
                   <div className="mt-0.5 flex gap-1">
+                    {packLabel(s.id) && <PackBadge label={packLabel(s.id)!} />}
                     <Badge tone={TIMING_BADGE[s.timing].tone}>{TIMING_BADGE[s.timing].text}</Badge>
                     {s.autoInject && s.timing === 'beforeLoad' && <Badge tone="green">自动</Badge>}
                     {usedBy(s.id).length > 0 && <Badge>{usedBy(s.id).length} 个步骤</Badge>}
                   </div>
                 </button>
               ))}
-              {config.scripts.length === 0 && <p className="px-2 py-3 text-[12px] text-slate-500">还没有脚本，新建一个或从模板开始。</p>}
+              {view.scripts.length === 0 && <p className="px-2 py-3 text-[12px] text-slate-500">还没有脚本，新建一个或从模板开始。</p>}
             </div>
             <div className="mt-auto space-y-1.5 border-t border-line p-2">
               <Button className="w-full" onClick={() => add()}>
@@ -176,6 +175,13 @@ export function ScriptDialog() {
 
           {script ? (
             <div className="flex min-w-0 flex-1 flex-col gap-3 p-4">
+              {pack && (
+                <p className="flex items-center gap-1.5 rounded bg-blue-500/10 px-2 py-1 text-[12px] text-blue-300">
+                  <PackBadge label={pack} />
+                  包里的脚本：只读，可以试运行；要改请去编辑包（内置包先复制为本地包）。
+                </p>
+              )}
+              <ReadOnly on={!!pack}>
               <div className="flex items-end gap-3">
                 <Field label="名称" error={dupLibrary ? '已有同名的库，请改名' : null}>
                   <Input className="w-56" value={script.name} onChange={(e) => set((s) => void (s.name = e.target.value))} />
@@ -206,6 +212,7 @@ export function ScriptDialog() {
                   </div>
                 )}
               </div>
+              </ReadOnly>
               <p className="text-[12px] text-slate-500">
                 {script.timing === 'beforeLoad' && '页面加载前：之后每次打开或刷新页面，都会先于页面自身代码执行（可拦截 WebSocket、fetch）；注入时当前页面也会执行一次。'}
                 {script.timing === 'now' && '立即执行一次：在当前页面执行，可使用 await，return 的值写入执行日志；出错时步骤失败。'}
@@ -227,7 +234,7 @@ export function ScriptDialog() {
                   </>
                 )}
               </p>
-              <CodeEditor value={script.code} onChange={(code) => set((s) => void (s.code = code))} />
+              <CodeEditor value={script.code} readOnly={!!pack} onChange={(code) => set((s) => void (s.code = code))} />
               {result?.id === script.id && (
                 <div className="relative max-h-56 shrink-0 overflow-auto rounded-md border border-line bg-[#0a0f18]">
                   <div className="sticky top-0 flex items-center bg-[#0a0f18] px-3 pt-2 text-[11px] text-slate-500">
@@ -242,6 +249,8 @@ export function ScriptDialog() {
                 </div>
               )}
               <div className="flex items-center gap-2">
+                {!pack && (
+                <>
                 <TemplateSelect
                   className="w-44"
                   placeholder="插入模板…"
@@ -250,7 +259,6 @@ export function ScriptDialog() {
                     update((d) => {
                       const s = d.scripts[index]!;
                       Object.assign(s, { code: t.code, timing: t.timing }, t.timing === 'library' && t.name ? { name: t.name } : {});
-                      addLibraries(d, t.code);
                     });
                   }}
                 />
@@ -258,6 +266,8 @@ export function ScriptDialog() {
                   <Trash2 size={14} />
                   删除脚本
                 </Button>
+                </>
+                )}
                 {script.timing === 'compute' && (
                   <Select aria-label="试运行超时" className="ml-auto w-28" value={tryTimeout} onChange={(e) => setTryTimeout(Number(e.target.value))}>
                     {[10, 60, 300, 1800].map((s) => (

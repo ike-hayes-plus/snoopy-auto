@@ -8,7 +8,7 @@ import type { Step, Target } from '../../shared/types';
 import type { DataEntry } from '../runtime-data';
 import { fail, ok, poll, sleep, type Probe, type RunContext, type StepComputeJob } from './context';
 import { PopupGuard, popupEnabled } from './popup-guard';
-import { checkCondition, checkDataValue, clickAt, domLocator, findDom, locateTarget, resolveText } from './targets';
+import { checkCondition, checkDataValue, clickAt, domLocator, findDom, locateTarget, resolveFrame, resolveText } from './targets';
 
 const ACTION_POLL_MS = 200;
 /** 等待数据更新：匹配由写入事件触发，这里只决定发现匹配后的响应延迟 */
@@ -162,7 +162,10 @@ export async function executeStep(ctx: RunContext, step: Step, guard: PopupGuard
         if (container) {
           await domLocator(ctx, container).evaluate((el, d) => el.scrollBy(0, d), step.distance, { timeout: step.timeoutMs });
         } else {
-          await ctx.page.evaluate((d) => (document.scrollingElement ?? document.documentElement).scrollBy(0, d), step.distance);
+          // 不指定容器：滚动页面；包里的流程滚动入口框架
+          const frame = step.framePath.length ? await resolveFrame(ctx.page, step.framePath) : ctx.page.mainFrame();
+          if (!frame) throw new Error(`要滚动的框架（${step.framePath.join(' → ')}）还没有出现`);
+          await frame.evaluate((d) => (document.scrollingElement ?? document.documentElement).scrollBy(0, d), step.distance);
         }
       };
       if (!step.until) return scrollOnce();
@@ -179,6 +182,9 @@ export async function executeStep(ctx: RunContext, step: Step, guard: PopupGuard
         await sleep(ctx, step.intervalMs);
       }
     }
+
+    case 'runFlow':
+      throw new Error('调用子流程由执行器处理，不应在这里执行');
 
     case 'pressKey':
       if (!step.key.trim()) throw new Error('未设置按键');

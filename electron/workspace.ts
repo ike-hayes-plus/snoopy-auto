@@ -15,7 +15,7 @@ import { access, readdir, readFile, rename } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { z } from 'zod';
 import type { LoadResult } from './config-store';
-import { LEGACY_CONFIG_FILE, loadConfigFile, saveConfigFile, writeJsonAtomic } from './config-store';
+import { loadConfigFile, saveConfigFile, writeJsonAtomic } from './config-store';
 import type { SchemeMeta, WorkspaceState } from '../shared/ipc';
 import { AppConfigSchema, createDefaultConfig, type AppConfig } from '../shared/types';
 
@@ -32,7 +32,7 @@ const IndexSchema = z.object({
 });
 type Index = z.infer<typeof IndexSchema>;
 
-const ExportSchema = z.object({ format: z.literal(EXPORT_FORMAT), version: z.literal(1), name: z.string(), config: z.unknown() });
+const ExportSchema = z.object({ format: z.literal(EXPORT_FORMAT), version: z.literal(1), name: z.string(), config: AppConfigSchema });
 
 const newId = () => randomBytes(6).toString('hex');
 const stamp = () => new Date().toISOString().replace(/[:.]/g, '-');
@@ -73,21 +73,12 @@ export class Workspace {
       }
     }
 
-    // 首次使用多方案：迁移旧 config.json
-    const legacy = join(dataDir, LEGACY_CONFIG_FILE);
+    // 首次使用：建一个空白的默认方案
     const id = newId();
-    let issue: string | undefined;
-    let config = createDefaultConfig();
-    if (await exists(legacy)) {
-      const r = await loadConfigFile(legacy);
-      config = r.config;
-      issue = r.issue;
-    }
     const ws = new Workspace(dataDir, { version: 1, activeId: id, schemes: [{ id, name: '默认方案' }] });
-    await saveConfigFile(ws.file(id), config);
+    await saveConfigFile(ws.file(id), createDefaultConfig());
     await ws.persist();
-    if (await exists(legacy)) await rename(legacy, join(dataDir, 'config.migrated.json'));
-    return { workspace: ws, issue };
+    return { workspace: ws };
   }
 
   private static async rebuild(dataDir: string): Promise<Workspace> {
@@ -177,7 +168,7 @@ export class Workspace {
     await writeJsonAtomic(path, { format: EXPORT_FORMAT, version: 1, name, config });
   }
 
-  /** 导入为新方案；支持导出格式与裸配置 JSON */
+  /** 导入为新方案（导出的方案文件） */
   async importFrom(path: string): Promise<SchemeMeta> {
     let json: unknown;
     try {
@@ -185,11 +176,9 @@ export class Workspace {
     } catch (e) {
       throw new Error(`无法读取方案文件：${(e as Error).message}`);
     }
-    const wrapped = ExportSchema.safeParse(json);
-    const parsed = AppConfigSchema.safeParse(wrapped.success ? wrapped.data.config : json);
+    const parsed = ExportSchema.safeParse(json);
     if (!parsed.success) throw new Error(`方案文件格式不符：\n${z.prettifyError(parsed.error)}`);
-    const name = wrapped.success ? wrapped.data.name : basename(path).replace(/(\.snoopy)?\.json$/i, '');
-    return this.create(name || '导入的方案', parsed.data);
+    return this.create(parsed.data.name || basename(path).replace(/(\.snoopy)?\.json$/i, '') || '导入的方案', parsed.data.config);
   }
 
   private uniqueName(name: string, exceptId?: string): string {

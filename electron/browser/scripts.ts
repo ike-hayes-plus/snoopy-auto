@@ -19,7 +19,8 @@ import type { Disposable, Frame, Page } from 'playwright-core';
 import { z } from 'zod';
 import type { LogLevel } from '../../shared/ipc';
 import type { UserScript } from '../../shared/types';
-import { MAX_LIST, type DatasetStore } from '../datasets';
+import { MAX_LIST, type Datasets } from '../datasets';
+import { resolveFrame } from '../runner/targets';
 import type { RuntimeData } from '../runtime-data';
 import { RAW_PIXELS } from './fingerprint-mask';
 
@@ -97,8 +98,13 @@ ${s.code}
 })()`;
 }
 
-function framesFor(page: Page, s: UserScript): Frame[] {
-  return s.scope === 'top' ? [page.mainFrame()] : page.frames();
+/** 脚本在哪些框架里执行：所有框架；或指定的那一层（包里的脚本为入口框架，空为顶层页面） */
+async function framesFor(page: Page, s: UserScript): Promise<Frame[]> {
+  if (s.scope === 'all') return page.frames();
+  if (!s.framePath.length) return [page.mainFrame()];
+  const frame = await resolveFrame(page, s.framePath);
+  if (!frame) throw new Error(`脚本「${s.name}」所在的框架（${s.framePath.join(' → ')}）还没有出现`);
+  return [frame];
 }
 
 /** ms = 0 不限时 */
@@ -129,7 +135,7 @@ export class ScriptHost {
     page: Page,
     onLog: (level: LogLevel, message: string) => void,
     data: RuntimeData | null = null,
-    getDatasets: () => DatasetStore | null = () => null,
+    getDatasets: () => Datasets | null = () => null,
     account = '',
   ): Promise<ScriptHost> {
     const host = new ScriptHost(page, onLog, account);
@@ -142,7 +148,7 @@ export class ScriptHost {
     return host;
   }
 
-  private datasetCall(store: DatasetStore | null, payload: unknown): unknown {
+  private datasetCall(store: Datasets | null, payload: unknown): unknown {
     const p = DatasetCallSchema.safeParse(payload);
     if (!p.success) throw new Error('数据集调用参数不正确');
     const call = p.data;
@@ -204,7 +210,8 @@ export class ScriptHost {
     const label = `执行脚本「${s.name}」`;
 
     if (s.timing === 'now') {
-      const results = await withTimeout(Promise.all(framesFor(this.page, s).map((f) => f.evaluate(evalCode(s, this.account)))), timeoutMs, label);
+      const frames = await framesFor(this.page, s);
+      const results = await withTimeout(Promise.all(frames.map((f) => f.evaluate(evalCode(s, this.account)))), timeoutMs, label);
       return s.scope === 'top' ? results[0] : results;
     }
 
@@ -219,8 +226,9 @@ export class ScriptHost {
       prev.auto = false; // 流程步骤显式应用后不再随自动注入设置移除
     }
     // 当前文档也执行一次（同版本不会重复执行）
+    const frames = await framesFor(this.page, s).catch(() => [] as Frame[]);
     await withTimeout(
-      Promise.all(framesFor(this.page, s).map((f) => f.evaluate(code).catch(() => undefined))),
+      Promise.all(frames.map((f) => f.evaluate(code).catch(() => undefined))),
       timeoutMs,
       label,
     );

@@ -1,0 +1,55 @@
+<!doctype html>
+<html>
+<!-- 模拟厂商台桌页：进桌后按固定节奏发牌，通过 window.onTable(消息) 推送（由厂商包的页面脚本接收）。
+     测试控制：remind() 弹出不下注提醒、kick() 移出桌台（之后 1 秒内重新进桌也要等到那时才恢复推送）、stall(true) 停止推送 -->
+<body>
+  <div id="lobby"><button id="enter" style="width:120px;height:40px">进桌</button></div>
+  <div id="table" hidden><span id="status"></span></div>
+  <div id="reminder" hidden style="position:fixed;top:40px;left:20px;background:#ffd;padding:12px">多局未下注 <button class="close">知道了</button></div>
+  <script>
+    const SHOES = __ROUNDS__;
+    const HALF = 300; // 每局：下注 300ms，开奖 300ms
+    const seq = SHOES.flatMap((s) => s.rounds.map((r, i) => ({ ...r, shoe: s.shoe, index: i + 1, roundId: `${s.shoe}-${i + 1}` })));
+    const t0 = Date.now();
+    let seated = false, stalled = false, seat = 0, last = -1, kickedAt = 0;
+    const $ = (id) => document.getElementById(id);
+    const send = (msg) => {
+      if (!seated || stalled) return;
+      window.lastMsg = Date.now();
+      window.onTable?.(msg);
+    };
+    const current = () => Math.floor((Date.now() - t0) / HALF);
+    setInterval(() => {
+      const k = current();
+      if (k === last) return;
+      last = k;
+      const r = seq[Math.floor(k / 2)];
+      if (!r) return;
+      $('status').textContent = `${r.roundId} ${k % 2 ? '开奖' : '下注'}`;
+      if (k % 2 === 0) send({ type: 'newRound', shoe: r.shoe, roundId: r.roundId, index: r.index });
+      else send({ type: 'settle', roundId: r.roundId, result: r.result, cards: r.cards, bankerPoint: r.bankerPoint, playerPair: r.playerPair, bankerPair: r.bankerPair });
+    }, 20);
+    const sit = () => {
+      seated = true;
+      seat++;
+      const k = current();
+      const r = seq[Math.floor(k / 2)];
+      send({ type: 'tableInfo', tableId: 'T1', tableName: '1 号桌', seat: `${t0}-${seat}`, shoe: r?.shoe, index: r?.index, roundId: r?.roundId, partial: k % 2 === 1 });
+    };
+    $('enter').addEventListener('click', () => {
+      $('lobby').hidden = true;
+      $('table').hidden = false;
+      setTimeout(sit, Math.max(0, kickedAt + 1000 - Date.now()));
+    });
+    document.querySelector('#reminder .close').addEventListener('click', () => ($('reminder').hidden = true));
+    window.remind = () => ($('reminder').hidden = false);
+    window.kick = () => {
+      seated = false;
+      kickedAt = Date.now();
+      $('lobby').hidden = false;
+      $('table').hidden = true;
+    };
+    window.stall = (on) => (stalled = on);
+  </script>
+</body>
+</html>

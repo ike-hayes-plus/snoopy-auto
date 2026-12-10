@@ -11,6 +11,8 @@ import { newCondition, newFlow, newRecoveryRule, newScript, newStep, uid } from 
 import { useStore, type UiLog } from '../store';
 import { ConditionEditor, DataMatchFields, DomSelect, TargetSelect } from './editors';
 import { Badge, Button, Check, cx, Field, IconButton, Input, NumberInput, Select, Toggle } from './ui';
+import { PackBadge, ReadOnly } from './packs-ui';
+import { PackPanels } from './PackPanel';
 
 const STEP_BADGE: Record<StepStatus, { tone: 'green' | 'amber' | 'red' | 'gray'; text: string }> = {
   done: { tone: 'green', text: '已完成' },
@@ -97,6 +99,7 @@ function StepEditor({ step, onChange }: { step: Step; onChange(s: Step): void })
         </>
       )}
       {step.type === 'injectScript' && <ScriptStepFields step={step} onChange={onChange} />}
+      {step.type === 'runFlow' && <RunFlowFields step={step} onChange={onChange} />}
       {step.type === 'compute' && <ComputeStepFields step={step} onChange={onChange} />}
       {step.type === 'clickPlan' && (
         <>
@@ -189,8 +192,32 @@ function StepEditor({ step, onChange }: { step: Step; onChange(s: Step): void })
   );
 }
 
+/** 调用子流程：从方案与包的流程里选（不能选自己所在的流程） */
+function RunFlowFields({ step, onChange }: { step: Extract<Step, { type: 'runFlow' }>; onChange(s: Step): void }) {
+  const { view, packLabel } = useStore();
+  const own = view.flows.find((f) => f.steps.some((s) => s.id === step.id));
+  const flows = view.flows.filter((f) => f !== own);
+  return (
+    <Field label="子流程" hint="子流程按自己的循环设置跑完后，本步骤完成；子流程运行期间，外层流程的失效规则照样检测。调用最多嵌套 3 层">
+      <Select aria-label="子流程" value={step.flowId} onChange={(e) => onChange({ ...step, flowId: e.target.value })}>
+        <option value="">（请选择流程）</option>
+        {step.flowId && !flows.some((f) => f.id === step.flowId) && <option value={step.flowId}>（流程不存在）</option>}
+        {flows.map((f) => {
+          const pack = packLabel(f.id);
+          return (
+            <option key={f.id} value={f.id}>
+              {f.name || '未命名流程'}
+              {pack ? `（包「${pack}」）` : ''}
+            </option>
+          );
+        })}
+      </Select>
+    </Field>
+  );
+}
+
 function ComputeStepFields({ step, onChange }: { step: Extract<Step, { type: 'compute' }>; onChange(s: Step): void }) {
-  const { config, update, openScripts } = useStore();
+  const { view: config, update, openScripts } = useStore();
   const scripts = config.scripts.filter((s) => s.timing === 'compute');
   const script = scripts.find((s) => s.id === step.scriptId);
   return (
@@ -232,7 +259,7 @@ function ComputeStepFields({ step, onChange }: { step: Extract<Step, { type: 'co
 }
 
 function ScriptStepFields({ step, onChange }: { step: Extract<Step, { type: 'injectScript' }>; onChange(s: Step): void }) {
-  const { config, update, openScripts } = useStore();
+  const { view: config, update, openScripts } = useStore();
   const script = config.scripts.find((s) => s.id === step.scriptId);
   return (
     <Field
@@ -365,6 +392,7 @@ function UnattendedEditor({ flow, onChange }: { flow: Flow; onChange(f: Flow): v
           <p className="text-[11.5px] leading-snug text-slate-500">
             失效规则在执行到{loopStart > 0 ? `循环起点（步骤 ${loopStart + 1}）及之后` : '任意'}步骤时于后台检测，条件成立即中断当前步骤，等待后从指定步骤重新执行。
             {loopStart <= 0 && ' 建议先设置循环起点，避免登录过程中误判。'}
+            “等人工处理”的规则（如登录时的滑块验证码）在任意步骤都检测：暂停并通知，处理完（条件不再成立）后自动从被中断的步骤继续。
           </p>
           {u.rules.map((rule, i) => (
             <div key={rule.id} className="space-y-1.5 rounded-md border border-line/70 bg-black/15 p-2">
@@ -383,16 +411,37 @@ function UnattendedEditor({ flow, onChange }: { flow: Flow; onChange(f: Flow): v
                   <Select aria-label="恢复动作" value={rule.action} onChange={(e) => setRule(i, { action: e.target.value as typeof rule.action })}>
                     <option value="restart">重新执行</option>
                     <option value="nextAccount">换下一个账号</option>
+                    <option value="human">等人工处理</option>
+                    <option value="escalate">交给上层（子流程用）</option>
                   </Select>
                 </Field>
-                <Field label="从此步骤开始">
-                  <Select aria-label="恢复起点" value={flow.steps.some((s) => s.id === rule.restartFromStepId) ? rule.restartFromStepId : ''} onChange={(e) => setRule(i, { restartFromStepId: e.target.value })}>
-                    <option value="">步骤 1（从头执行）</option>
-                    {stepOptions}
-                  </Select>
-                </Field>
+                {rule.action === 'human' && (
+                  <Field label="最长等待（分钟，0 一直等）">
+                    <NumberInput aria-label="最长等待" min={0} step={1} value={minutes(rule.humanWaitMs)} onValue={(v) => setRule(i, { humanWaitMs: Math.max(0, Math.round(v * 60_000)) })} />
+                  </Field>
+                )}
+                {rule.action === 'human' && rule.humanWaitMs > 0 && (
+                  <Field label="超时后">
+                    <Select aria-label="超时后" value={rule.onHumanTimeout} onChange={(e) => setRule(i, { onHumanTimeout: e.target.value as typeof rule.onHumanTimeout })}>
+                      <option value="abort">中止运行</option>
+                      <option value="restart">重新执行</option>
+                      <option value="nextAccount">换下一个账号</option>
+                    </Select>
+                  </Field>
+                )}
+                {rule.action === 'escalate' && <p className="self-end text-[11px] text-slate-500">本流程就此结束，调用它的步骤按失败处理；作为最外层运行时中止。</p>}
+                {(rule.action === 'restart' || rule.action === 'nextAccount' || (rule.action === 'human' && rule.humanWaitMs > 0 && rule.onHumanTimeout !== 'abort')) && (
+                  <Field label="从此步骤开始">
+                    <Select aria-label="恢复起点" value={flow.steps.some((s) => s.id === rule.restartFromStepId) ? rule.restartFromStepId : ''} onChange={(e) => setRule(i, { restartFromStepId: e.target.value })}>
+                      <option value="">步骤 1（从头执行）</option>
+                      {stepOptions}
+                    </Select>
+                  </Field>
+                )}
               </div>
-              {rule.action === 'nextAccount' && !u.autoSwitchAccount && <p className="text-[11.5px] text-amber-300">未开启下方“允许自动换号”，命中时按重新执行处理。</p>}
+              {(rule.action === 'nextAccount' || (rule.action === 'human' && rule.humanWaitMs > 0 && rule.onHumanTimeout === 'nextAccount')) && !u.autoSwitchAccount && (
+                <p className="text-[11.5px] text-amber-300">未开启下方“允许自动换号”，{rule.action === 'human' ? '超时' : '命中'}时按重新执行处理。</p>
+              )}
             </div>
           ))}
           <Button className="w-full" onClick={() => set({ rules: [...u.rules, newRecoveryRule()] })}>
@@ -430,15 +479,17 @@ function UnattendedEditor({ flow, onChange }: { flow: Flow; onChange(f: Flow): v
 }
 
 function FlowSection() {
-  const { config, update, runner } = useStore();
-  const flow = config.flows.find((f) => f.id === config.activeFlowId) ?? config.flows[0];
-  const flowIndex = flow ? config.flows.indexOf(flow) : -1;
+  const { config, view, update, runner, packLabel, runtimeId } = useStore();
+  const flow = view.flows.find((f) => f.id === config.activeFlowId) ?? view.flows[0];
+  // 包的流程只读（可以试运行、复制为方案的流程）
+  const flowIndex = flow ? config.flows.findIndex((f) => f.id === flow.id) : -1;
+  const pack = flow ? packLabel(flow.id) : null;
   const [expanded, setExpanded] = useState<string | null>(null);
   const [renaming, setRenaming] = useState(false);
   const [dragFrom, setDragFrom] = useState<number | null>(null);
   const [dragOver, setDragOver] = useState<number | null>(null);
   const idle = runner.status === 'idle';
-  const statuses = runner.flowId === flow?.id ? runner.stepStatuses : {};
+  const statuses = flow && runner.stack.some((f) => f.flowId === runtimeId(flow.id)) ? runner.stepStatuses : {};
 
   const setFlow = (mut: (f: Flow) => void) => update((d) => mut(d.flows[flowIndex]!));
   const addFlow = () =>
@@ -448,6 +499,7 @@ function FlowSection() {
       d.activeFlowId = f.id;
     });
   const addStep = (type: StepType) =>
+    !pack &&
     update((d) => {
       const s = newStep(type, d);
       if (!d.flows.length) {
@@ -472,6 +524,7 @@ function FlowSection() {
         <Select
           className="h-7 w-[128px] border-blue-500/40 bg-blue-500/10 text-blue-200"
           value=""
+          disabled={!!pack}
           onChange={(e) => e.target.value && addStep(e.target.value as StepType)}
         >
           <option value="">＋ 添加步骤</option>
@@ -489,9 +542,9 @@ function FlowSection() {
         ) : (
           <Select value={flow?.id ?? ''} disabled={!idle} onChange={(e) => update((d) => void (d.activeFlowId = e.target.value))}>
             {!flow && <option value="">（暂无流程）</option>}
-            {config.flows.map((f) => (
+            {view.flows.map((f) => (
               <option key={f.id} value={f.id}>
-                {f.name || '未命名流程'}（{f.steps.length} 步）
+                {f.name || '未命名流程'}（{f.steps.length} 步）{packLabel(f.id) ? ` · 包「${packLabel(f.id)}」` : ''}
               </option>
             ))}
           </Select>
@@ -499,17 +552,30 @@ function FlowSection() {
         <IconButton title="新建流程" disabled={!idle} onClick={addFlow}>
           <Plus size={15} />
         </IconButton>
-        <IconButton title="重命名流程" disabled={!flow} onClick={() => setRenaming(true)}>
+        <IconButton title="重命名流程" disabled={!flow || !!pack} onClick={() => setRenaming(true)}>
           <Pencil size={14} />
         </IconButton>
         <IconButton
-          title="复制流程"
+          title={pack ? '复制为方案的流程' : '复制流程'}
           disabled={!flow || !idle}
           onClick={() =>
             update((d) => {
-              const src = d.flows[flowIndex]!;
-              const copy: Flow = { ...structuredClone(src), id: uid(), name: `${src.name} 副本`, steps: src.steps.map((s) => ({ ...structuredClone(s), id: uid() })) };
-              d.flows.splice(flowIndex + 1, 0, copy);
+              const src = flow!;
+              const ids = new Map(src.steps.map((s) => [s.id, uid()]));
+              // 步骤 id 换新；循环起点、失效规则的恢复起点跟着换（复制包的流程时，其中引用包条目的地方保持带前缀，照样指向包）
+              const step = (id: string) => ids.get(id) ?? id;
+              const copy: Flow = {
+                ...structuredClone(src),
+                id: uid(),
+                name: `${src.name} 副本`,
+                steps: src.steps.map((s) => ({ ...structuredClone(s), id: ids.get(s.id)! })),
+                repeat: { ...structuredClone(src.repeat), fromStepId: step(src.repeat.fromStepId) },
+                unattended: {
+                  ...structuredClone(src.unattended),
+                  rules: src.unattended.rules.map((r) => ({ ...structuredClone(r), id: uid(), restartFromStepId: step(r.restartFromStepId) })),
+                },
+              };
+              d.flows.splice(flowIndex < 0 ? d.flows.length : flowIndex + 1, 0, copy);
               d.activeFlowId = copy.id;
             })
           }
@@ -518,7 +584,7 @@ function FlowSection() {
         </IconButton>
         <IconButton
           title="删除流程"
-          disabled={!flow || !idle}
+          disabled={!flow || !idle || !!pack}
           onClick={() =>
             confirm(`删除流程「${flow!.name}」？`) &&
             update((d) => {
@@ -533,11 +599,19 @@ function FlowSection() {
 
       {/* 循环与无人值守设置随步骤一起滚动：展开后可能很高，放在滚动区外会溢出到下方日志区底下 */}
       <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-4 pb-3">
+        {pack && (
+          <p className="flex items-center gap-1.5 rounded bg-blue-500/10 px-2 py-1 text-[11.5px] text-blue-300">
+            <PackBadge label={pack} />
+            包里的流程：只读，可以试运行；要改就复制为方案的流程，或去编辑包。
+          </p>
+        )}
         {flow && (
-          <div className="pb-0.5">
-            <RepeatEditor flow={flow} onChange={(f) => setFlow((x) => void (x.repeat = f.repeat))} />
-            <UnattendedEditor flow={flow} onChange={(f) => setFlow((x) => void (x.unattended = f.unattended))} />
-          </div>
+          <ReadOnly on={!!pack}>
+            <div className="pb-0.5">
+              <RepeatEditor flow={flow} onChange={(f) => setFlow((x) => void (x.repeat = f.repeat))} />
+              <UnattendedEditor flow={flow} onChange={(f) => setFlow((x) => void (x.unattended = f.unattended))} />
+            </div>
+          </ReadOnly>
         )}
         {!flow && (
           <Button className="w-full" onClick={addFlow}>
@@ -547,8 +621,8 @@ function FlowSection() {
         )}
         {flow?.steps.length === 0 && <p className="py-4 text-center text-[12px] text-slate-500">点击右上角“添加步骤”开始编排</p>}
         {flow?.steps.map((step, i) => {
-          const status = statuses[step.id];
-          const isRunning = runner.currentStepId === step.id && runner.status !== 'idle';
+          const status = statuses[runtimeId(step.id)];
+          const isRunning = runner.status !== 'idle' && runner.stack.some((f) => f.currentStepId === runtimeId(step.id));
           const open = expanded === step.id;
           return (
             <div
@@ -572,7 +646,7 @@ function FlowSection() {
             >
               <div className="flex min-h-12 items-center gap-1.5 py-1.5 pr-2 pl-1">
                 <span
-                  draggable={idle}
+                  draggable={idle && !pack}
                   onDragStart={() => setDragFrom(i)}
                   onDragEnd={() => {
                     setDragFrom(null);
@@ -588,7 +662,7 @@ function FlowSection() {
                     {i + 1}. {step.name || STEP_TYPE_LABEL[step.type]}
                   </div>
                   <div className="truncate text-[11px] text-slate-500">
-                    {describeStep(config, step)}
+                    {describeStep(view, step)}
                     {step.runIf && ' · 有执行条件'}
                     {step.observed && ' · 受观察模式控制'}
                     {step.onceKey.trim() && ' · 每键一次'}
@@ -601,17 +675,19 @@ function FlowSection() {
                     {STEP_BADGE[status].text}
                   </Badge>
                 )}
-                <Toggle checked={step.enabled} label="启用步骤" onChange={(v) => setFlow((f) => void (f.steps[i]!.enabled = v))} />
-                <IconButton title="编辑" onClick={() => setExpanded(open ? null : step.id)}>
+                <Toggle checked={step.enabled} disabled={!!pack} label="启用步骤" onChange={(v) => setFlow((f) => void (f.steps[i]!.enabled = v))} />
+                <IconButton title={pack ? '查看' : '编辑'} onClick={() => setExpanded(open ? null : step.id)}>
                   <Pencil size={14} />
                 </IconButton>
-                <IconButton title="删除" disabled={!idle} onClick={() => setFlow((f) => void f.steps.splice(i, 1))}>
+                <IconButton title="删除" disabled={!idle || !!pack} onClick={() => setFlow((f) => void f.steps.splice(i, 1))}>
                   <Trash2 size={14} />
                 </IconButton>
               </div>
               {open && (
                 <div className="border-t border-line px-3 py-2.5">
-                  <StepEditor step={step} onChange={(s) => setFlow((f) => void (f.steps[i] = s))} />
+                  <ReadOnly on={!!pack}>
+                    <StepEditor step={step} onChange={(s) => setFlow((f) => void (f.steps[i] = s))} />
+                  </ReadOnly>
                 </div>
               )}
             </div>
@@ -674,12 +750,16 @@ function DatasetList() {
     <div className="space-y-1 px-3 pb-3">
       {datasets.map((d) => (
         <button
-          key={d.name}
+          key={`${d.name}:${d.shadowedBy ?? d.pack?.id ?? ''}`}
           type="button"
+          disabled={!!d.shadowedBy}
+          title={d.shadowedBy ? `方案里的这份数据集已由包「${d.shadowedBy}」接管，读写都去包里；文件仍保留在方案目录` : d.pack ? '所有引用这个包的方案共用这份数据' : undefined}
           onClick={() => setDatasetDialog(d.name)}
-          className="flex w-full items-center gap-2 rounded-md border border-line/60 bg-black/15 px-2.5 py-1.5 text-left text-[12px] hover:border-blue-500/50"
+          className="flex w-full items-center gap-2 rounded-md border border-line/60 bg-black/15 px-2.5 py-1.5 text-left text-[12px] hover:border-blue-500/50 disabled:opacity-50 disabled:hover:border-line/60"
         >
           <span className="truncate font-mono font-medium text-slate-100">{d.name}</span>
+          {d.pack && <PackBadge label={d.pack.name} />}
+          {d.shadowedBy && <Badge tone="amber">已由包接管</Badge>}
           <span className="text-slate-400">{d.rows} 条</span>
           <span className="ml-auto text-slate-500">{new Date(d.updatedAt).toLocaleString('zh-CN', { hour12: false })}</span>
         </button>
@@ -779,9 +859,41 @@ const LogRow = memo(function LogRow({ log: l }: { log: UiLog }) {
 });
 
 export function RightPanel() {
+  // 引用的包声明了操作面板时，流程编排旁多一个“面板”标签页
+  const { composition } = useStore();
+  const hasPanel = composition.packs.some((u) => u.pack.panel);
+  const [tab, setTab] = useState<'flow' | 'panel'>('flow');
+  const current = hasPanel ? tab : 'flow';
   return (
     <aside className="flex w-[380px] shrink-0 flex-col border-l border-line bg-panel">
-      <FlowSection />
+      {hasPanel && (
+        <div className="flex gap-3 border-b border-line px-4 pt-2.5 pb-2" role="tablist">
+          {(
+            [
+              ['flow', '流程'],
+              ['panel', '面板'],
+            ] as const
+          ).map(([k, label]) => (
+            <button
+              key={k}
+              type="button"
+              role="tab"
+              aria-selected={current === k}
+              onClick={() => setTab(k)}
+              className={cx('text-[13px] font-semibold', current === k ? 'text-slate-100' : 'text-slate-500 hover:text-slate-300')}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+      {current === 'flow' ? (
+        <FlowSection />
+      ) : (
+        <section className="flex min-h-0 flex-1 flex-col border-b border-line pt-3">
+          <PackPanels />
+        </section>
+      )}
       <LogSection />
     </aside>
   );

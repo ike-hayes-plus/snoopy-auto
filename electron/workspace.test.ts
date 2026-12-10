@@ -8,14 +8,13 @@ import { Workspace } from './workspace';
 const tempDir = () => mkdtemp(join(tmpdir(), 'snoopy-ws-'));
 
 describe('多方案存储', () => {
-  it('首次启动：旧 config.json 迁移为默认方案，原文件保留', async () => {
+  it('首次启动：建一个空白的默认方案', async () => {
     const dir = await tempDir();
-    await writeFile(join(dir, 'config.json'), JSON.stringify({ variables: [{ id: 'v', name: 'host', value: 'http://a' }] }));
     const { workspace: ws, issue } = await Workspace.open(dir);
     expect(issue).toBeUndefined();
     expect(ws.state().schemes).toEqual([{ id: ws.activeId, name: '默认方案' }]);
-    expect((await ws.load(ws.activeId)).config.variables[0]?.value).toBe('http://a');
-    expect((await readdir(dir)).sort()).toEqual(['app.json', 'config.migrated.json', 'schemes']);
+    expect((await ws.load(ws.activeId)).config.variables).toEqual([]);
+    expect((await readdir(dir)).sort()).toEqual(['app.json', 'schemes']);
     // 再次打开直接读索引
     const again = await Workspace.open(dir);
     expect(again.workspace.state()).toEqual(ws.state());
@@ -68,10 +67,9 @@ describe('多方案存储', () => {
     const cfg = (await ws.load(imported.id)).config;
     expect(cfg.variables.map((v) => v.value)).toEqual(['user', '']);
 
+    // 只接受导出的方案文件
     const raw = join(dir, '裸配置.json');
     await writeFile(raw, JSON.stringify(AppConfigSchema.parse({})));
-    expect((await ws.importFrom(raw)).name).toBe('裸配置');
-    await writeFile(raw, '{"browser":{"viewport":{"width":-1}}}');
     await expect(ws.importFrom(raw)).rejects.toThrow(/格式不符/);
   });
 

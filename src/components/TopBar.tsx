@@ -1,14 +1,16 @@
 /**
  * 顶部栏：浏览器 / H5 / 分辨率 / 网址 / 开关 / 运行控制与状态。
  */
-import { Eye, UserRound, FileCode2, FolderOpen, Layers, Monitor, Pause, Play, Power, ShieldCheck, Square, StepForward, X, ZoomIn } from 'lucide-react';
+import { Eye, UserRound, FileCode2, FolderOpen, Globe, Layers, Monitor, Pause, Play, Power, ShieldCheck, Square, StepForward, X, ZoomIn } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { DEVICE_PRESETS } from '../../shared/devices';
 import { VIEW_ZOOMS, type ViewZoom } from '../../shared/ipc';
 import type { BrowserSettings } from '../../shared/types';
 import { resolveAccount } from '../../shared/variables';
 import { api } from '../lib/api';
+import { IssuesButton, PackBadge } from './packs-ui';
 import { useStore } from '../store';
+import { NetworkDialog } from './NetworkDialog';
 import { Button, cx, Input, NumberInput, Segmented, Select, Toggle } from './ui';
 
 const PICK_HINT = {
@@ -36,17 +38,21 @@ export function TopBar() {
     localStorage.setItem(ZOOM_KEY, String(zoom));
     api().setViewZoom(zoom);
   }, [zoom]);
-  const readyRegion = config.canvasRegions.find((r) => statuses[r.id] === 'ready');
+  const readyRegion = store.view.canvasRegions.find((r) => statuses[store.runtimeId(r.id)] === 'ready');
   const hasVisibleMarker = Object.values(statuses).includes('ready');
   const embedded = browser.open && browser.kind === 'builtin';
   // 选了固定比例但中央区域放不下，实际被缩小
   const shrunk = embedded && !isResponsive(config.browser) && typeof zoom === 'number' && (browser.scale ?? 1) < zoom - 0.005;
   const settings = config.browser;
-  const activeFlow = config.flows.find((f) => f.id === config.activeFlowId) ?? config.flows[0];
+  const activeFlow = store.view.flows.find((f) => f.id === config.activeFlowId) ?? store.view.flows[0];
   const idle = runner.status === 'idle';
   const presetKey = `${settings.viewport.width}x${settings.viewport.height}`;
   const isPreset = DEVICE_PRESETS.some((p) => `${p.w}x${p.h}` === presetKey);
   const [custom, setCustom] = useState(!isPreset);
+  const [networkOpen, setNetworkOpen] = useState(false);
+  const exit = browser.network?.exit;
+  // 开着时显示实际出口，关着时显示设置
+  const networkLabel = browser.open ? (exit ? `${exit.country || '?'} ${exit.ip}` : browser.network?.proxy ? '代理' : '直连') : settings.network.proxy.trim() ? '代理' : '直连';
   // 浏览器开着时显示会话实际所属的账号（打开时还没有账号则为空）
   const currentAccountId = browser.open ? (browser.accountId ?? '') : (resolveAccount(config.accounts, config.activeAccountId)?.id ?? '');
 
@@ -68,13 +74,13 @@ export function TopBar() {
     if (!activeFlow) return store.log('warn', '请先在右侧新建流程');
     await flush();
     if (!browser.open) await run(() => api().openBrowser());
-    await run(() => api().runFlow(activeFlow.id));
+    await run(() => api().runFlow(store.runtimeId(activeFlow.id)));
   };
 
   const step = async () => {
     if (!activeFlow) return;
     await flush();
-    await run(() => api().step(activeFlow.id));
+    await run(() => api().step(store.runtimeId(activeFlow.id)));
   };
 
   const statusText = {
@@ -84,8 +90,10 @@ export function TopBar() {
     paused: runner.error ? '等待人工处理' : '已暂停',
     stopping: '正在停止',
   }[runner.status];
-  const round = runner.status !== 'idle' && runner.iteration > 0 && runner.totalIterations !== 1
-    ? `（第 ${runner.iteration}${runner.totalIterations ? `/${runner.totalIterations}` : ''} 轮）`
+  // 各层流程的轮次（只跑一轮的层不显示）：（第 3 轮 › 子流程第 12 轮）
+  const rounds = runner.status === 'idle' ? [] : runner.stack.filter((f) => f.iteration > 0 && f.totalIterations !== 1);
+  const round = rounds.length
+    ? `（${rounds.map((f) => `${runner.stack.indexOf(f) > 0 ? '子流程' : ''}第 ${f.iteration}${f.totalIterations ? `/${f.totalIterations}` : ''} 轮`).join(' › ')}）`
     : '';
 
   return (
@@ -220,7 +228,7 @@ export function TopBar() {
             aria-label="当前方案"
             className="h-7 w-[168px] py-0"
             value={store.workspace.activeId}
-            disabled={!idle}
+            disabled={!idle || !!store.editingPack}
             title={idle ? '切换方案' : '流程运行中，不能切换方案'}
             onChange={(e) => {
               const id = e.target.value;
@@ -236,6 +244,16 @@ export function TopBar() {
           <Button className="h-7 px-2" onClick={() => store.setSchemeDialog(true)}>
             管理
           </Button>
+          <IssuesButton issues={store.composition.issues} />
+          {store.editingPack && (
+            <span className="flex items-center gap-1.5 rounded border border-blue-500/50 bg-blue-500/10 px-2 py-0.5 text-[12px] text-blue-200">
+              <PackBadge label={store.editingPack.pack.name || store.editingPack.pack.id} />
+              正在编辑包
+              <Button className="h-6 px-2" onClick={() => void store.editPack(null)}>
+                返回方案
+              </Button>
+            </span>
+          )}
           <Button
             className="h-7 px-2"
             disabled={!idle}
@@ -246,6 +264,15 @@ export function TopBar() {
           >
             清除网站数据
           </Button>
+          <Button
+            className="h-7 px-2"
+            title={browser.open ? `当前浏览器：${browser.network?.proxy ? `代理 ${browser.network.proxy}` : '直连'}${exit ? `，出口 ${exit.ip}（${exit.country || '未知地区'}${exit.timezone ? `，${exit.timezone}` : ''}）` : ''}` : '代理、出口检查、时区与语言'}
+            onClick={() => setNetworkOpen(true)}
+          >
+            <Globe size={14} className={browser.open && browser.network?.proxy ? 'text-green-400' : 'text-slate-400'} />
+            <span className="max-w-[160px] truncate">{networkLabel}</span>
+          </Button>
+          {networkOpen && <NetworkDialog onClose={() => setNetworkOpen(false)} />}
           {config.accounts.length > 0 && (
             <>
               <UserRound size={14} className="ml-2 text-slate-400" />
@@ -298,7 +325,7 @@ export function TopBar() {
         <span className="h-4 w-px bg-line" />
         <Button className="h-7 px-2.5" onClick={() => store.openScripts()}>
           <FileCode2 size={14} className="text-blue-400" />
-          脚本{config.scripts.length > 0 && <span className="text-slate-500">（{config.scripts.length}）</span>}
+          脚本{store.view.scripts.length > 0 && <span className="text-slate-500">（{store.view.scripts.length}）</span>}
         </Button>
         {saveError && (
           <span className="truncate text-[12px] text-red-400" title={saveError}>

@@ -1,22 +1,7 @@
 /**
- * 脚本模板。“通用”演示工具本身的能力；“场景示例”是为某类使用场景准备的可改示例（不属于工具功能），
- * 代码放在 templates/ 下的独立文件里，测试直接运行同一份代码。
+ * 脚本模板：演示工具本身的能力。某类场景的现成脚本放在包里（builtin-packs/），由方案引用。
  */
 import type { UserScript } from '../../shared/types';
-import adapter from './templates/adapter.js?raw';
-import backtest from './templates/backtest.js?raw';
-import chips from './templates/chips.js?raw';
-import kelly from './templates/kelly.js?raw';
-import payout from './templates/payout.js?raw';
-import probability from './templates/probability.js?raw';
-import roads from './templates/roads.js?raw';
-import settle from './templates/settle.js?raw';
-import signals from './templates/signals.js?raw';
-import stats from './templates/stats.js?raw';
-import strategyLib from './templates/strategy-lib.js?raw';
-import strategy from './templates/strategy.js?raw';
-import tableWs from './templates/table-ws.js?raw';
-
 export interface ScriptTemplate {
   label: string;
   group: string;
@@ -25,8 +10,6 @@ export interface ScriptTemplate {
   name?: string;
   code: string;
 }
-
-const BACCARAT = '场景示例 · 百家乐';
 
 const GENERAL: Omit<ScriptTemplate, 'group'>[] = [
   {
@@ -144,42 +127,4 @@ return decide({ plan, reason: \`第 \${round.id} 局\` });
   },
 ];
 
-export const SCRIPT_TEMPLATES: ScriptTemplate[] = [
-  ...GENERAL.map((t) => ({ ...t, group: '通用' })),
-  ...(
-    [
-      { label: '页面：WebSocket 写入台桌数据', timing: 'beforeLoad', name: '台桌数据', code: tableWs },
-      { label: '库：台桌适配（统一数据格式）', timing: 'library', name: '台桌适配', code: adapter },
-      { label: '库：派彩规则（赔率、结算）', timing: 'library', name: '派彩规则', code: payout },
-      { label: '库：胜率（按牌靴精确计算）', timing: 'library', name: '胜率', code: probability },
-      { label: '库：凯利（建议注码）', timing: 'library', name: '凯利', code: kelly },
-      { label: '库：筹码（金额取整、拆分）', timing: 'library', name: '筹码', code: chips },
-      { label: '库：路单（大路、下三路、问路）', timing: 'library', name: '路单', code: roads },
-      { label: '库：形态（跟龙、单跳、跟庄跟闲）', timing: 'library', name: '形态', code: signals },
-      { label: '库：策略（选边与注码，实盘与回测共用）', timing: 'library', name: '策略', code: strategyLib },
-      { label: '库：统计（胜率、回撤、连赢连输）', timing: 'library', name: '统计', code: stats },
-      { label: '计算：下注决策', timing: 'compute', name: '下注决策', code: strategy },
-      { label: '计算：开奖结算', timing: 'compute', name: '开奖结算', code: settle },
-      { label: '计算：回测（模拟发牌或开奖记录）', timing: 'compute', name: '回测', code: backtest },
-    ] satisfies Omit<ScriptTemplate, 'group'>[]
-  ).map((t) => ({ ...t, group: BACCARAT })),
-];
-
-const LIB_REF = /\blib\(\s*(['"`])(.+?)\1\s*\)/g;
-
-/** 代码（及其引用的库，逐层）用到、脚本库中还没有、有对应模板的库 */
-export function missingLibraries(code: string, scripts: Pick<UserScript, 'name' | 'timing'>[]): ScriptTemplate[] {
-  const have = new Set(scripts.filter((s) => s.timing === 'library').map((s) => s.name.trim()));
-  const out: ScriptTemplate[] = [];
-  const queue = [code];
-  for (let c = queue.pop(); c !== undefined; c = queue.pop()) {
-    for (const m of c.matchAll(LIB_REF)) {
-      const t = SCRIPT_TEMPLATES.find((t) => t.timing === 'library' && t.name === m[2]);
-      if (!t || have.has(t.name!)) continue;
-      have.add(t.name!);
-      out.push(t);
-      queue.push(t.code);
-    }
-  }
-  return out;
-}
+export const SCRIPT_TEMPLATES: ScriptTemplate[] = GENERAL.map((t) => ({ ...t, group: '通用' }));

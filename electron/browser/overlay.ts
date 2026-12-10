@@ -198,14 +198,18 @@ export class OverlayController {
     const page = this.page;
     if (page.isClosed()) return;
     const cfg = this.getConfig();
-    const url = page.url();
-    const bound = (b: UrlBinding) => matchUrl(url, { ...b, pattern: interpolate(b.pattern, cfg.variables).text });
-
     const frames = new Map<string, Promise<Frame | null>>();
     const frameOf = (path: string[]) => {
       const key = JSON.stringify(path);
       if (!frames.has(key)) frames.set(key, resolveFrame(page, path).catch(() => null));
       return frames.get(key)!;
+    };
+    // 绑定按指定那一层框架的网址判断（空为顶层页面）；框架不在时视为不在该页面
+    const bound = async (b: UrlBinding) => {
+      const pattern = interpolate(b.pattern, cfg.variables).text;
+      if (!pattern) return true;
+      const frame = b.framePath.length ? await frameOf(b.framePath) : page.mainFrame();
+      return !!frame && matchUrl(frame.url(), { ...b, pattern });
     };
 
     const status: ComponentStatuses = {};
@@ -217,7 +221,7 @@ export class OverlayController {
     };
 
     for (const r of cfg.canvasRegions) {
-      if (!bound(r.binding)) {
+      if (!(await bound(r.binding))) {
         status[r.id] = 'otherPage';
         continue;
       }
@@ -236,7 +240,7 @@ export class OverlayController {
       });
     }
     for (const d of cfg.domComponents) {
-      if (!bound(d.binding)) {
+      if (!(await bound(d.binding))) {
         status[d.id] = 'otherPage';
         continue;
       }

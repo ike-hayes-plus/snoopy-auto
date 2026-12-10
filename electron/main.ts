@@ -71,6 +71,7 @@ async function createWindow(): Promise<void> {
     componentStatus: (s) => send(IPC.evComponentStatus, s),
     runtimeData: (entries) => send(IPC.evRuntimeData, entries),
     datasets: (list) => send(IPC.evDatasets, list),
+    packs: (list) => send(IPC.evPacks, list),
   });
   registerIpc(win, ctl, isAppUrl);
   await ctl.loadConfig();

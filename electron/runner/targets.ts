@@ -110,13 +110,17 @@ export function checkDataValue(ctx: RunContext, m: DataMatch, value: unknown): {
   }
 }
 
-function checkBinding(ctx: Env, binding: UrlBinding): Probe {
+/** 页面绑定：按绑定指定的那一层框架的网址判断（空为顶层页面）；框架还没出现时不匹配 */
+async function checkBinding(ctx: Env, binding: UrlBinding): Promise<Probe> {
   const pattern = resolveText(ctx, binding.pattern);
   if (!pattern.ok) return pattern;
-  const url = ctx.page.url();
+  if (!pattern.value) return ok(undefined);
+  const frame = binding.framePath.length ? await resolveFrame(ctx.page, binding.framePath) : ctx.page.mainFrame();
+  if (!frame) return fail(`绑定网址所在的框架（${binding.framePath.join(' → ')}）还没有出现`);
+  const url = frame.url();
   return matchUrl(url, { ...binding, pattern: pattern.value })
     ? ok(undefined)
-    : fail(`当前页面 ${url} 不匹配绑定网址 ${pattern.value}`);
+    : fail(`当前${binding.framePath.length ? '框架' : '页面'} ${url} 不匹配绑定网址 ${pattern.value}`);
 }
 
 export class ConfigError extends Error {}
@@ -150,7 +154,7 @@ export async function locateTarget(ctx: RunContext, target: Target): Promise<Pro
   try {
     if (target.kind === 'dom') {
       const c = findDom(ctx, target.componentId);
-      const bound = checkBinding(ctx, c.binding);
+      const bound = await checkBinding(ctx, c.binding);
       if (!bound.ok) return bound;
       const loc = domLocator(ctx, c);
       if ((await loc.count()) === 0) return fail('未找到元素');
@@ -164,7 +168,7 @@ export async function locateTarget(ctx: RunContext, target: Target): Promise<Pro
     }
 
     const r = findRegion(ctx, target.regionId);
-    const bound = checkBinding(ctx, r.binding);
+    const bound = await checkBinding(ctx, r.binding);
     if (!bound.ok) return bound;
     const loc = canvasLocator(ctx, r);
     if ((await loc.count()) === 0) return fail('未找到宿主 canvas');
@@ -190,7 +194,7 @@ export async function locateTarget(ctx: RunContext, target: Target): Promise<Pro
 
 /** 区域截图（PNG）。截图时隐藏标记层；四周各内缩少许，避开区域边缘的抗锯齿与描边 */
 export async function regionShot(env: Env, r: CanvasRegion): Promise<Probe<Buffer>> {
-  const bound = checkBinding(env, r.binding);
+  const bound = await checkBinding(env, r.binding);
   if (!bound.ok) return bound;
   const loc = canvasLocator(env, r);
   if ((await loc.count()) === 0) return fail('未找到宿主 canvas');
@@ -237,14 +241,14 @@ async function evaluateRaw(ctx: RunContext, c: Condition): Promise<{ value: bool
   switch (c.kind) {
     case 'domVisible': {
       const comp = findDom(ctx, c.componentId);
-      const bound = checkBinding(ctx, comp.binding);
+      const bound = await checkBinding(ctx, comp.binding);
       if (!bound.ok) return { value: false, detail: bound.reason };
       const visible = await domLocator(ctx, comp).isVisible();
       return { value: visible, detail: visible ? '元素可见' : '元素不可见' };
     }
     case 'domText': {
       const comp = findDom(ctx, c.componentId);
-      const bound = checkBinding(ctx, comp.binding);
+      const bound = await checkBinding(ctx, comp.binding);
       if (!bound.ok) return { value: false, detail: bound.reason };
       const loc = domLocator(ctx, comp);
       if ((await loc.count()) === 0) return { value: false, detail: '未找到元素' };
@@ -260,12 +264,12 @@ async function evaluateRaw(ctx: RunContext, c: Condition): Promise<{ value: bool
       return { value, detail: `当前文本「${text.slice(0, 40)}」` };
     }
     case 'urlMatch': {
-      const bound = checkBinding(ctx, c.binding);
+      const bound = await checkBinding(ctx, c.binding);
       return { value: bound.ok, detail: bound.ok ? '网址匹配' : bound.reason };
     }
     case 'canvasReady': {
       const r = findRegion(ctx, c.regionId);
-      const bound = checkBinding(ctx, r.binding);
+      const bound = await checkBinding(ctx, r.binding);
       if (!bound.ok) return { value: false, detail: bound.reason };
       const loc = canvasLocator(ctx, r);
       if ((await loc.count()) === 0) return { value: false, detail: '未找到宿主 canvas' };

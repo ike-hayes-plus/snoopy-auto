@@ -1,4 +1,4 @@
-// 库「派彩规则」：结果与投注的约定、赔率、结算。各台子赔率不同，按实际修改 RULES
+// 库「派彩规则」：结果与投注的约定、赔率、结算。和、对子的赔率因台而异，用变量「和赔率」「对子赔率」调整（rules(vars)）
 // 结果：'B' 庄、'P' 闲、'T' 和；投注区：B 庄、P 闲、T 和、BP 庄对、PP 闲对
 // 开奖详情 outcome：{ result: 'B' | 'P' | 'T', bankerPair, playerPair, bankerPoint }，也可只写 'B'
 
@@ -57,3 +57,14 @@ exports.bet = (area, probs, rules = exports.RULES) => {
   }
   return { area, p, q, push: 1 - p - q, b, ev: p * b - q };
 };
+
+const num = (x, d) => (x === undefined || x === '' || !Number.isFinite(Number(x)) ? d : Number(x));
+
+/** 按变量调整赔率（变量可不建）：和赔率、对子赔率 */
+exports.rules = (vars = {}) => {
+  const r = exports.RULES;
+  return { ...r, T: num(vars.和赔率, r.T), BP: num(vars.对子赔率, r.BP), PP: num(vars.对子赔率, r.PP) };
+};
+
+/** 五个投注区每注 1 元的期望净收益；probs 来自库「胜率」的 exact() */
+exports.evs = (probs, rules = exports.RULES) => Object.fromEntries(['B', 'P', 'T', 'BP', 'PP'].map((a) => [a, exports.bet(a, probs, rules).ev]));

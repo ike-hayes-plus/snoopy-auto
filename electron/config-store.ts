@@ -12,9 +12,6 @@ import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import { AppConfigSchema, createDefaultConfig, type AppConfig } from '../shared/types';
 
-/** 旧版单一配置文件（多方案之前），启动时迁移为“默认方案” */
-export const LEGACY_CONFIG_FILE = 'config.json';
-
 /**
  * 数据目录：开发时为 <项目>/userData；打包后为 ~/.snoopy-auto。
  * 由调用方传入 app.isPackaged 等，便于脱离 Electron 测试。

@@ -44,16 +44,22 @@ function attachEcho(server: Server): void {
 
 export interface FixtureServers {
   host: string;
+  /** 厂商台桌页 vendor.html 发的牌：[{ shoe, rounds: [{ result, cards, bankerPoint, playerPair, bankerPair }] }] */
+  setVendorShoes(shoes: unknown): void;
   close(): Promise<void>;
 }
 
 export async function startFixtures(): Promise<FixtureServers> {
-  const game = await listen('localhost', async (p) => (p === '/game.html' ? readFile(join(dir, 'game.html'), 'utf8') : null));
+  let shoes = '[]';
+  const vendor = async () => (await readFile(join(dir, 'vendor.html'), 'utf8')).replace('__ROUNDS__', shoes);
+  const game = await listen('localhost', async (p) => (p === '/game.html' ? readFile(join(dir, 'game.html'), 'utf8') : p === '/vendor.html' ? vendor() : null));
   const gameOrigin = `http://localhost:${(game.address() as AddressInfo).port}`;
   let wsUrl = '';
   const main = await listen('127.0.0.1', async (p) => {
     if (p === '/index.html') return (await readFile(join(dir, 'index.html'), 'utf8')).replace('__GAME_ORIGIN__', gameOrigin);
     if (p === '/ws.html') return (await readFile(join(dir, 'ws.html'), 'utf8')).replace('__WS_URL__', wsUrl);
+    if (p === '/vendor.html') return vendor();
+    if (p === '/platform.html') return (await readFile(join(dir, 'platform.html'), 'utf8')).replace('__GAME_ORIGIN__', gameOrigin);
     return null;
   });
   attachEcho(main);
@@ -61,6 +67,7 @@ export async function startFixtures(): Promise<FixtureServers> {
   const close = (s: Server) => new Promise<void>((r) => s.close(() => r()));
   return {
     host: `http://127.0.0.1:${(main.address() as AddressInfo).port}`,
+    setVendorShoes: (v) => void (shoes = JSON.stringify(v)),
     close: async () => {
       main.closeAllConnections();
       game.closeAllConnections();

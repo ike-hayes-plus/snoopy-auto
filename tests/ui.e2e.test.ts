@@ -1,7 +1,7 @@
 /**
  * 界面端到端：预置配置启动应用，经界面打开内置浏览器、运行流程、采集回填。需先 pnpm build。
  */
-import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import electronPath from 'electron';
@@ -23,7 +23,9 @@ beforeAll(async () => {
   const config = demoConfig(fx.host);
   config.browser.url = '{{host}}/index.html';
   config.activeFlowId = 'main';
-  await writeFile(join(dataDir, 'config.json'), JSON.stringify(config));
+  await mkdir(join(dataDir, 'schemes'));
+  await writeFile(join(dataDir, 'schemes', 'demo01.json'), JSON.stringify(config));
+  await writeFile(join(dataDir, 'app.json'), JSON.stringify({ version: 1, activeId: 'demo01', schemes: [{ id: 'demo01', name: '默认方案' }] }));
   app = await _electron.launch({
     executablePath: electronPath as unknown as string,
     args: [join(import.meta.dirname, '..')],
@@ -61,7 +63,7 @@ const viewPage = async () => {
   throw new Error('未找到内嵌页面');
 };
 
-/** 当前方案的配置文件（旧 config.json 启动时已迁移为默认方案） */
+/** 当前方案的配置文件 */
 const savedConfig = async (): Promise<AppConfig> => {
   const index = JSON.parse(await readFile(join(dataDir, 'app.json'), 'utf8')) as { activeId: string };
   return JSON.parse(await readFile(join(dataDir, 'schemes', `${index.activeId}.json`), 'utf8'));
@@ -302,15 +304,26 @@ it('库与计算脚本：在隔离进程中试运行；死循环超时后结束�
   await ui.getByText('已停止').last().waitFor({ timeout: 10_000 });
   await dlg.getByRole('button', { name: '试运行' }).waitFor();
 
-  // 场景示例：从模板新建计算脚本，用到的库自动加入（已有的不重复）
-  await dlg.getByLabel('从模板新建…').selectOption({ label: '计算：下注决策' });
-  const list = dlg.locator('button div.truncate');
-  for (const name of ['下注决策', '台桌适配', '派彩规则', '胜率', '凯利', '筹码', '形态']) await expect.poll(() => list.getByText(name, { exact: true }).count()).toBe(1);
-  await dlg.getByLabel('从模板新建…').selectOption({ label: '计算：开奖结算' });
-  await expect.poll(() => list.getByText('台桌适配', { exact: true }).count()).toBe(1);
-  await dlg.getByRole('button', { name: '试运行' }).click();
-  await ui.getByText('计算脚本「开奖结算」决定不执行：还没有开奖结果').waitFor({ timeout: 10_000 });
   await dlg.getByRole('button', { name: '完成' }).click();
+
+  // 引用内置包：包里的脚本列在后面，带包名标记、只读，可以试运行（库按名称在合成后的配置里找）
+  await ui.getByRole('button', { name: '管理' }).click();
+  await ui.getByLabel('引用包').selectOption({ label: '百家乐（内置）' });
+  await ui.getByTitle('关闭（Esc）').click();
+  await ui.getByRole('button', { name: /^脚本/ }).click();
+  const list = dlg.locator('button div.truncate');
+  for (const name of ['台桌', '胜率', '牌靴', '开奖记录', '期望扫描']) await expect.poll(() => list.getByText(name, { exact: true }).count()).toBe(1);
+  await list.getByText('开奖记录', { exact: true }).click();
+  await dlg.getByText('包里的脚本：只读').waitFor();
+  expect(await dlg.getByLabel('脚本代码').getAttribute('readonly')).not.toBeNull();
+  await expect.poll(() => dlg.getByRole('button', { name: '删除脚本' }).count()).toBe(0);
+  await dlg.getByRole('button', { name: '试运行' }).click();
+  await ui.getByText('计算脚本「开奖记录」决定不执行：还没有开奖结果').waitFor({ timeout: 10_000 });
+  await dlg.getByRole('button', { name: '完成' }).click();
+  await ui.getByRole('button', { name: '管理' }).click();
+  await ui.getByTitle('移除引用').click();
+  await ui.getByTitle('关闭（Esc）').click();
+  await expect.poll(async () => (await savedConfig()).packs).toEqual([]);
 }, 60_000);
 
 it('方案：新建空白方案并切换，切回后配置还在；重命名、导出（不含密码）与导入', async () => {

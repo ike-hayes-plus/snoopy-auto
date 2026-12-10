@@ -10,10 +10,11 @@
  */
 import { chromium, type Browser, type BrowserContext, type CDPSession, type Disposable, type Page } from 'playwright-core';
 import { desktopIdentity, mobileProfile, type BrowserIdentity, type DesktopOs } from '../../shared/devices';
+import { acceptLanguage, type ProxyConfig, type Region } from '../../shared/network';
 import type { BrowserSettings } from '../../shared/types';
 import { createServer } from 'node:net';
 import { fingerprintSeed, maskFingerprint, type FingerprintMask } from './fingerprint-mask';
-import { WorkerMask } from './worker-mask';
+import { WorkerMask, type WorkerIdentity } from './worker-mask';
 
 /** 关闭 Chromium 的自动化标记（navigator.webdriver），两种浏览器共用 */
 export const HIDE_AUTOMATION = ['disable-blink-features', 'AutomationControlled'] as const;
@@ -26,13 +27,29 @@ function hostOs(): DesktopOs {
   return process.platform === 'darwin' ? 'macOS' : process.platform === 'win32' ? 'Windows' : 'Linux';
 }
 
-/** 把身份应用到页面：UA、navigator.platform、Client Hints 一起设置（显卡另由 maskGpu 注入） */
-function setIdentity(cdp: CDPSession, identity: BrowserIdentity) {
+/** 开代理时 WebRTC 只走代理（不走代理的 UDP 一律禁止），否则会绕过代理暴露本机 IP */
+export const WEBRTC_PROXY_ONLY = 'disable_non_proxied_udp';
+
+/**
+ * 把身份应用到页面：UA、navigator.platform、Client Hints 一起设置（显卡另由 maskGpu 注入）；
+ * 设了语言时 Accept-Language 与 navigator.languages 也在这里一起覆盖
+ */
+function setIdentity(cdp: CDPSession, identity: BrowserIdentity, region: Region) {
   return cdp.send('Emulation.setUserAgentOverride', {
     userAgent: identity.userAgent,
     platform: identity.platform,
     userAgentMetadata: identity.userAgentMetadata,
+    acceptLanguage: region.locale ? acceptLanguage(region.locale) : undefined,
   });
+}
+
+/**
+ * 时区与 Intl 语言：在页面上设置，同一渲染进程里的专用 Worker、共享 Worker、Service Worker 随之生效
+ * （这两项覆盖按进程生效，在 Worker 会话上再设会报“已有覆盖”）。未设置的项恢复跟随系统
+ */
+async function applyRegion(cdp: CDPSession, region: Region): Promise<void> {
+  await cdp.send('Emulation.setTimezoneOverride', { timezoneId: region.timezone ?? '' });
+  await cdp.send('Emulation.setLocaleOverride', region.locale ? { locale: region.locale } : {});
 }
 
 export interface BrowserSession {
@@ -49,6 +66,8 @@ export interface BrowserSession {
   kill(): Promise<void>;
   /** 换上新页面并打开 url；之后 page 为新对象，页面上挂的监听、注入都需重新挂 */
   recover(url: string): Promise<void>;
+  /** 设置报给页面的时区与语言（页面与 Worker 一起，换页、恢复后保持） */
+  setRegion(region: Region): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -71,17 +90,29 @@ async function gotoIfNeeded(page: Page, url: string): Promise<void> {
  * 端口只监听 127.0.0.1、没有认证，与内置浏览器的调试端口一样，本机其他程序可以连上；浏览器关闭即释放。
  * 取空闲端口到 Chrome 监听之间端口可能被占（Chrome 不报错，只是不监听），连不上时换端口重试。
  */
-export async function launchChrome(settings: BrowserSettings, opts: { headless?: boolean; seed?: string } = {}): Promise<BrowserSession> {
+export async function launchChrome(
+  settings: BrowserSettings,
+  opts: { headless?: boolean; seed?: string; proxy?: ProxyConfig | null; region?: Region } = {},
+): Promise<BrowserSession> {
+  const proxy = opts.proxy;
   for (let attempt = 1; ; attempt++) {
     const port = await freePort();
     const browser = await chromium.launch({
       channel: 'chrome',
       headless: opts.headless ?? false,
-      args: [`--${HIDE_AUTOMATION[0]}=${HIDE_AUTOMATION[1]}`, `--remote-debugging-port=${port}`],
+      args: [
+        `--${HIDE_AUTOMATION[0]}=${HIDE_AUTOMATION[1]}`,
+        `--remote-debugging-port=${port}`,
+        ...(proxy ? [`--webrtc-ip-handling-policy=${WEBRTC_PROXY_ONLY}`] : []),
+      ],
+      // 代理认证由 Playwright 应答；代理连不上时请求失败，不会改用直连
+      proxy: proxy
+        ? { server: proxy.server, bypass: proxy.bypass || undefined, username: proxy.username || undefined, password: proxy.password || undefined }
+        : undefined,
     });
     const endpoint = `http://127.0.0.1:${port}`;
     if (attempt >= 3 || (await fetch(`${endpoint}/json/version`).then((r) => r.ok, () => false))) {
-      return openChrome(browser, endpoint, settings, opts.seed ?? '').catch(async (e: unknown) => {
+      return openChrome(browser, endpoint, settings, opts.seed ?? '', opts.region ?? {}).catch(async (e: unknown) => {
         await browser.close().catch(() => undefined);
         throw e;
       });
@@ -90,7 +121,7 @@ export async function launchChrome(settings: BrowserSettings, opts: { headless?:
   }
 }
 
-async function openChrome(browser: Browser, endpoint: string, settings: BrowserSettings, seed: string): Promise<BrowserSession> {
+async function openChrome(browser: Browser, endpoint: string, settings: BrowserSettings, seed: string, region: Region): Promise<BrowserSession> {
   const h5 = settings.pageMode === 'h5';
   // 外部 Chrome 不支持自适应，按固定视口选机型；Web 模式沿用 Chrome 自己的 UA，系统版本与显卡报固定值
   const device = h5 ? mobileProfile({ ...settings, responsive: false }, browser.version()) : null;
@@ -104,8 +135,8 @@ async function openChrome(browser: Browser, endpoint: string, settings: BrowserS
   });
   const mask: FingerprintMask = { gpu: identity.gpu, seed: fingerprintSeed(seed) };
   await context.addInitScript(maskFingerprint, mask);
-  const workers = await WorkerMask.connect(endpoint, () => true, { identity, mask });
-  return ChromeSession.open(browser, workers, context, identity, h5);
+  const workers = await WorkerMask.connect(endpoint, () => true, { identity, mask, region });
+  return ChromeSession.open(browser, workers, context, identity, h5, region);
 }
 
 /** 取一个本机空闲端口 */
@@ -133,39 +164,52 @@ class ChromeSession implements BrowserSession {
   readonly kind = 'chrome' as const;
   readonly pointerScale = 1;
   crashed = false;
-  /** 已应用身份的页面；CDP 会话需一直挂着，断开后覆盖即失效 */
-  private readonly prepared = new WeakMap<Page, Promise<void>>();
+  /** 已应用身份的页面与它的 CDP 会话；会话需一直挂着，断开后覆盖即失效 */
+  private readonly prepared = new WeakMap<Page, Promise<CDPSession>>();
 
   private constructor(
     private readonly browser: Browser,
     private readonly workers: WorkerMask,
     private readonly identity: BrowserIdentity,
     private readonly mobile: boolean,
+    private region: Region,
     public page: Page,
   ) {
     this.watch();
   }
 
-  static async open(browser: Browser, workers: WorkerMask, context: BrowserContext, identity: BrowserIdentity, mobile: boolean): Promise<ChromeSession> {
+  static async open(browser: Browser, workers: WorkerMask, context: BrowserContext, identity: BrowserIdentity, mobile: boolean, region: Region): Promise<ChromeSession> {
     const page = await context.newPage();
-    const session = new ChromeSession(browser, workers, identity, mobile, page);
+    const session = new ChromeSession(browser, workers, identity, mobile, region, page);
     // 被测页 window.open 打开的新页面同样要模拟
     context.on('page', (p) => void session.prepare(p).catch(() => undefined));
     await session.prepare(page);
     return session;
   }
 
-  private prepare(page: Page): Promise<void> {
+  private prepare(page: Page): Promise<CDPSession> {
     let ready = this.prepared.get(page);
     if (!ready) {
       ready = (async () => {
         const cdp = await page.context().newCDPSession(page);
-        await setIdentity(cdp, this.identity);
+        await setIdentity(cdp, this.identity, this.region);
+        await applyRegion(cdp, this.region);
         if (this.mobile) await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: MOBILE_TOUCH_POINTS });
+        return cdp;
       })();
       this.prepared.set(page, ready);
     }
     return ready;
+  }
+
+  async setRegion(region: Region): Promise<void> {
+    this.region = region;
+    this.workers.update({ ...this.workers.current, region });
+    for (const page of this.page.context().pages()) {
+      const cdp = await this.prepare(page);
+      await setIdentity(cdp, this.identity, region);
+      await applyRegion(cdp, region);
+    }
   }
 
   private watch(): void {
@@ -248,6 +292,8 @@ export class EmbeddedSession implements BrowserSession {
   private fingerprint: { key: string; handle: Promise<Disposable> } | null = null;
   /** Worker 的身份与指纹，首次 emulate 时连接 */
   private workers: Promise<WorkerMask> | null = null;
+  /** 报给页面的时区与语言 */
+  private region: Region = {};
 
   private constructor(
     private readonly target: EmbeddedTarget,
@@ -314,7 +360,9 @@ export class EmbeddedSession implements BrowserSession {
     this.h5 = h5;
     await this.applyMouseAsTouch();
     const identity = device ?? desktopIdentity(this.target.userAgent, this.target.chromeVersion, hostOs());
-    await setIdentity(this.cdp, identity);
+    const region = this.region;
+    await setIdentity(this.cdp, identity, region);
+    await applyRegion(this.cdp, region);
     this.target.view.setClientHints(identity);
     // 布局变化会反复调用 emulate，指纹不变时不重复注入；新注入从下一次加载文档起生效
     const mask: FingerprintMask = { gpu: identity.gpu, seed: fingerprintSeed(this.target.seed) };
@@ -336,12 +384,18 @@ export class EmbeddedSession implements BrowserSession {
     } else {
       await this.fingerprint.handle;
     }
-    this.workers ??= this.connectWorkers({ identity, mask });
-    (await this.workers).update({ identity, mask });
+    this.workers ??= this.connectWorkers({ identity, mask, region });
+    (await this.workers).update({ identity, mask, region });
+  }
+
+  /** 时区与语言随身份一起应用；还没开始模拟时（视图未布局）等首次 emulate 时应用 */
+  async setRegion(region: Region): Promise<void> {
+    this.region = region;
+    if (this.emulation) await this.emulate(this.emulation.settings, this.emulation.scale);
   }
 
   /** 只接管本视图存储分区（浏览器上下文）里的 Worker，应用自己的界面与计算窗口不受影响 */
-  private async connectWorkers(worker: { identity: BrowserIdentity; mask: FingerprintMask }): Promise<WorkerMask> {
+  private async connectWorkers(worker: WorkerIdentity): Promise<WorkerMask> {
     const { targetInfo } = await this.cdp.send('Target.getTargetInfo');
     const contextId = targetInfo.browserContextId;
     return WorkerMask.connect(this.target.cdpEndpoint, (t) => t.browserContextId === contextId, worker).catch((e: unknown) => {

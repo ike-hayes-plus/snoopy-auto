@@ -4,7 +4,7 @@
 import { DATA_OP_LABEL, type DataOp } from './data-match';
 import type { AppConfig, Condition, Step, StepType, Target } from './types';
 
-type Lookup = Pick<AppConfig, 'domComponents' | 'canvasRegions'> & Partial<Pick<AppConfig, 'scripts'>>;
+type Lookup = Pick<AppConfig, 'domComponents' | 'canvasRegions'> & Partial<Pick<AppConfig, 'scripts' | 'flows'>>;
 
 export const STEP_TYPE_LABEL: Record<StepType, string> = {
   navigate: '打开网页',
@@ -21,6 +21,7 @@ export const STEP_TYPE_LABEL: Record<StepType, string> = {
   scroll: '滚动',
   compute: '运行计算脚本',
   clickPlan: '执行点击计划',
+  runFlow: '调用子流程',
 };
 
 /** 运行数据比较的描述：round.status 等于 open */
@@ -114,6 +115,10 @@ export function describeStep(cfg: Lookup, step: Step): string {
     case 'injectScript': {
       if (!step.scriptId) return '注入脚本（未选择）';
       return `注入脚本「${cfg.scripts?.find((s) => s.id === step.scriptId)?.name || '已删除'}」`;
+    }
+    case 'runFlow': {
+      if (!step.flowId) return '调用子流程（未选择）';
+      return `调用子流程「${cfg.flows?.find((f) => f.id === step.flowId)?.name || '已删除'}」`;
     }
   }
 }

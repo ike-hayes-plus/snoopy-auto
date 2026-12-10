@@ -7,6 +7,7 @@ import type { SchemeMeta } from '../../shared/ipc';
 import { api } from '../lib/api';
 import { useStore } from '../store';
 import { Badge, Button, cx, IconButton, Input } from './ui';
+import { PacksManager } from './packs-ui';
 
 function SchemeRow({ scheme }: { scheme: SchemeMeta }) {
   const { workspace, setWorkspace, applyScheme, setSchemeDialog, runner, run } = useStore();
@@ -79,7 +80,7 @@ export function SchemeDialog() {
 
   return (
     <div className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-8" onMouseDown={(e) => e.target === e.currentTarget && close()}>
-      <div className="flex max-h-[640px] w-full max-w-[560px] flex-col overflow-hidden rounded-lg border border-line bg-panel shadow-2xl">
+      <div className="flex max-h-[760px] h-full w-full max-w-[640px] flex-col overflow-hidden rounded-lg border border-line bg-panel shadow-2xl">
         <div className="flex items-center gap-2 border-b border-line px-4 py-3">
           <FolderOpen size={16} className="text-blue-400" />
           <h2 className="text-[15px] font-semibold text-slate-100">方案</h2>
@@ -90,10 +91,15 @@ export function SchemeDialog() {
         <p className="px-4 pt-3 text-[12px] leading-relaxed text-slate-500">
           每个方案是一个被测项目的完整配置（浏览器、变量、组件、弹窗规则、脚本、流程）。内置浏览器的登录状态按方案隔离；切换方案会关闭浏览器并清空运行数据。
         </p>
-        <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto px-4 py-3">
-          {workspace.schemes.map((s) => (
-            <SchemeRow key={s.id} scheme={s} />
-          ))}
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+          <div className="space-y-1.5">
+            {workspace.schemes.map((s) => (
+              <SchemeRow key={s.id} scheme={s} />
+            ))}
+          </div>
+          <div className="mt-4 border-t border-line pt-3">
+            <PacksManager onEdit={close} />
+          </div>
         </div>
         <div className="flex items-center gap-2 border-t border-line px-4 py-3">
           <Input aria-label="新方案名称" placeholder="新方案名称" value={newName} onChange={(e) => setNewName(e.target.value)} />

@@ -1,11 +1,8 @@
-// 场景示例：开奖后结算（记录开奖结果，按派彩规则补上本局投注的输赢）。只是示例，按自己的规则改
-// 流程：等待数据更新 table（或条件“data.table.status == result”）→ 运行计算脚本
-const t = lib('台桌适配').read(data);
+// 计算「投注结算」：开奖后按派彩规则补上本局投注的输赢（开奖记录由「百家乐」包的「开奖记录」负责）
+// 流程：等待 table 开奖 → 运行计算脚本「开奖记录」→ 运行计算脚本「投注结算」
+// 注意：这里按开奖结果推算盈亏，纸面和实盘得到的是同一个数；实盘要用余额变化或平台的下注确认核对（第二期）
+const t = lib('台桌').read(data);
 if (!t || !t.outcome) return skip('还没有开奖结果');
-
-// 开奖记录（统计、回测用；靴号与开出的牌供回测按牌靴计算），同一局只记一次
-const draws = dataset('开奖');
-if (!(await draws.get(t.round))) await draws.add({ id: t.round, shoe: t.shoe, ...t.outcome, totals: t.totals });
 
 const bets = dataset('投注');
 const id = `${account || '默认'}:${t.round}`;

@@ -1,4 +1,4 @@
-// 场景示例：下注决策（实盘）。检查阶段与倒计时 → 库「策略」决策 → 记录 → 点击计划
+// 计算「下注决策」（实盘）：检查阶段与倒计时 → 库「策略」决策 → 记录 → 点击计划
 // 流程：运行计算脚本（存为 decision）→ 执行点击计划（受观察模式控制）；步骤“每个键只执行一次”可填 {{data.table.roundId}}
 // 变量（可不建）：凯利倍数、单注上限、固定注码、最短倒计时（秒，默认 3）
 // 注意：整靴时庄、闲期望都为负，凯利注码为 0，即不下注；只有牌靴组成有利时才会给出注码
@@ -8,7 +8,7 @@ const AREA = { B: '庄', P: '闲' };
 const chipName = (c) => `筹码${c}`;
 
 const minCountdown = Number(vars.最短倒计时 || 3);
-const t = lib('台桌适配').read(data);
+const t = lib('台桌').read(data);
 if (!t) return skip('没有台桌数据');
 if (t.phase !== 'betting') return skip('不在下注阶段');
 if (t.countdown !== null && t.countdown < minCountdown) return skip(`剩余 ${t.countdown.toFixed(1)} 秒，来不及下注`);
