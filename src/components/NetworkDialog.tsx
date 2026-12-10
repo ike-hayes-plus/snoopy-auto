@@ -1,13 +1,12 @@
 /**
  * 网络设置：左边列出“直连”和存下的代理，点哪个就用哪个，右边显示它的设置（直连没有可设置的项，显示为空且不可编辑）。
  * 选择在下次打开浏览器时生效（顶栏的切换在空闲时自动重开浏览器，这里有“重新打开浏览器”按钮）。
- * 代理的各项都可用 {{变量}}：账号覆盖变量，就能让每个账号走自己的代理。
+ * 代理的账号密码等都直接存在代理里。
  */
-import { Copy, Globe, Plus, RotateCw, Trash2, X } from 'lucide-react';
-import { useEffect, useMemo } from 'react';
+import { Copy, Eye, EyeOff, Globe, Plus, RotateCw, Trash2, X } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import { proxyLabel, resolveNetwork, resolveProxy } from '../../shared/network';
 import type { ProxyProfile } from '../../shared/types';
-import { resolveAccount, variablesFor } from '../../shared/variables';
 import { api } from '../lib/api';
 import { newProxy } from '../lib/factory';
 import { useStore } from '../store';
@@ -18,19 +17,15 @@ const EMPTY: ProxyProfile = { id: '', name: '', proxy: '', username: '', passwor
 
 export function NetworkDialog({ onClose }: { onClose(): void }) {
   const { config, update, flush, browser, runner, run } = useStore();
+  const [showPass, setShowPass] = useState(false);
   const net = config.browser.network;
   const idle = runner.status === 'idle';
   const selected = net.proxies.find((p) => p.id === net.activeProxyId) ?? null;
   const missing = !!net.activeProxyId && !selected;
 
-  // 按当前账号的变量即时校验，和打开浏览器时的取值一致
-  const variables = useMemo(() => {
-    const account = resolveAccount(config.accounts, browser.open ? browser.accountId : config.activeAccountId);
-    return account ? variablesFor(config.variables, account) : config.variables;
-  }, [config.accounts, config.variables, config.activeAccountId, browser.open, browser.accountId]);
   const problemOf = (p: ProxyProfile) => {
     try {
-      resolveProxy(p, net.ipCheckUrl, variables);
+      resolveProxy(p, net.ipCheckUrl);
       return null;
     } catch (e) {
       return (e as Error).message.replace(/^代理「[^」]*」：/, '');
@@ -38,11 +33,11 @@ export function NetworkDialog({ onClose }: { onClose(): void }) {
   };
   const active = useMemo(() => {
     try {
-      return { error: null, plan: resolveNetwork(net, variables) };
+      return { error: null, plan: resolveNetwork(net) };
     } catch (e) {
       return { error: (e as Error).message, plan: null };
     }
-  }, [net, variables]);
+  }, [net]);
 
   const choose = (id: string) => update((d) => void (d.browser.network.activeProxyId = id));
   const set = (patch: Partial<ProxyProfile>) => {
@@ -136,7 +131,7 @@ export function NetworkDialog({ onClose }: { onClose(): void }) {
             <p className="text-[12px] leading-relaxed text-slate-500">
               {off
                 ? '直连：不走代理，不检查出口，时区与语言跟随系统，没有可设置的项。'
-                : '代理连不上时页面打不开，不会改用直连；开代理时 WebRTC 只走代理。各项都可用 {{变量}}，在账号里覆盖变量就能让每个账号走自己的代理。'}
+                : '代理连不上时页面打不开，不会改用直连；开代理时 WebRTC 只走代理。'}
             </p>
             <fieldset disabled={off} className={cx('space-y-3', off && 'opacity-50')}>
               <Field label="名称">
@@ -149,8 +144,13 @@ export function NetworkDialog({ onClose }: { onClose(): void }) {
                 <Field label="账号" hint="SOCKS 代理不支持账号密码">
                   <Input value={f.username} onChange={(e) => set({ username: e.target.value })} />
                 </Field>
-                <Field label="密码" hint="建议填 {{变量}}，引用“密码”类变量">
-                  <Input type="password" value={f.password} onChange={(e) => set({ password: e.target.value })} />
+                <Field label="密码" hint="导出方案时可选择不含密码">
+                  <div className="flex gap-1">
+                    <Input type={showPass ? 'text' : 'password'} value={f.password} onChange={(e) => set({ password: e.target.value })} />
+                    <IconButton title={showPass ? '隐藏密码' : '显示密码'} onClick={() => setShowPass((v) => !v)}>
+                      {showPass ? <EyeOff size={14} /> : <Eye size={14} />}
+                    </IconButton>
+                  </div>
                 </Field>
               </div>
               <Field label="不走代理的地址" hint="逗号分隔，如 *.example.com；本机地址总是直连">

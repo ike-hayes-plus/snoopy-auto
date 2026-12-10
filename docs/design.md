@@ -35,8 +35,8 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
 ## 2.1 网络与代理
 
 - 设置在 `browser.network`（`shared/types.ts`）：代理列表 `proxies`（每个代理带地址、账号密码、不走代理的地址，以及与它的出口对应的期望地区、时区、语言）、当前选择 `activeProxyId`（空为直连）、共用的出口检查地址。切换只改 `activeProxyId`，代理的设置都留着；顶栏切换时浏览器开着且空闲就按新设置重开，否则下次打开生效。
-- 解析与校验在 `shared/network.ts`：`resolveNetwork` 取当前选择，按打开的账号的变量取值，得到代理、出口检查地址、期望地区、时区与语言；格式不对直接拒绝打开，说明带代理名称。直连不检查出口、时区与语言跟随系统（`DIRECT`）。选中的代理已被删除时报错，不悄悄改成直连。
-- 导出方案不含密码时，直接写在代理里的密码也去掉（只引用 `{{变量}}` 的保留，变量本身按密码类变量处理）。
+- 解析与校验在 `shared/network.ts`：`resolveNetwork` 取当前选择并校验，得到代理、出口检查地址、期望地区、时区与语言；格式不对直接拒绝打开，说明带代理名称。直连不检查出口、时区与语言跟随系统（`DIRECT`）。选中的代理已被删除时报错，不悄悄改成直连。
+- 代理的各项（含账号密码）直接存在代理里，不引用变量。导出方案不含密码时去掉每个代理的密码。
 - **代理**：内置浏览器按存储分区 `session.setProxy`（不开代理时显式设回 `direct`，因为分区在应用运行期间一直存在），随后 `clearAuthCache` 与 `closeAllConnections`，改了代理或密码立即生效。代理认证由主进程 `app.on('login')` 应答，只应答当前会话代理的主机端口，最多 3 次。外部 Chrome 用 Playwright 的 `launch({ proxy })`。Chromium 不支持带认证的 SOCKS，校验时拒绝。
 - **WebRTC**：开代理时策略为 `disable_non_proxied_udp`（内置浏览器 `setWebRTCIPHandlingPolicy`，Chrome 启动参数 `--webrtc-ip-handling-policy`；`--force-` 前缀的参数在当前 Chrome 上无效），不会经 STUN 暴露真实 IP。
 - **出口检查**（`AppController.checkExit`）：会话打开后、访问目标网址前，在页面里经同一代理访问检查地址，`parseExitInfo` 兼容 ipinfo.io、ip-api.com、ipapi.co 的字段。失败、地区不符、时区跟随出口却查不到时关掉会话并抛错（fail closed）；运行中换号时同样按换号失败处理。结果进 `BrowserState.network` 与运行数据 `network`。

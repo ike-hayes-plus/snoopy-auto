@@ -4,8 +4,7 @@
  * 时区与语言要和出口 IP 对得上（IP 在马尼拉、时区却是上海，是常见的风控信号），
  * 所以时区可以跟随出口检查的结果；语言按设置，同时决定 navigator.language 与 Accept-Language。
  */
-import type { NetworkSettings, ProxyProfile, Variable } from './types';
-import { interpolate } from './variables';
+import type { NetworkSettings, ProxyProfile } from './types';
 
 export type ProxyScheme = 'http' | 'https' | 'socks4' | 'socks5';
 
@@ -80,9 +79,6 @@ export function isValidLanguage(tag: string): boolean {
   }
 }
 
-/** 代理密码直接写在代理里（不是只引用 {{变量}}）：导出方案时按密码处理 */
-export const hasLiteralPassword = (p: ProxyProfile) => !!p.password.trim() && !/^(\s*\{\{[^{}]+\}\})+\s*$/.test(p.password);
-
 /** 直连：不检查出口，时区与语言跟随系统 */
 export const DIRECT: NetworkPlan = { proxy: null, checkUrl: null, expect: [], timezone: '', language: '' };
 
@@ -97,39 +93,32 @@ export function activeProxy(settings: NetworkSettings): ProxyProfile | null {
   return p;
 }
 
-/** 当前选择（某个代理或直连）按变量取值并校验；变量未定义或格式不对时抛出说明 */
-export function resolveNetwork(settings: NetworkSettings, variables: readonly Variable[]): NetworkPlan {
+/** 校验当前选择（某个代理或直连）；格式不对时抛出说明 */
+export function resolveNetwork(settings: NetworkSettings): NetworkPlan {
   const p = activeProxy(settings);
-  return p ? resolveProxy(p, settings.ipCheckUrl, variables) : DIRECT;
+  return p ? resolveProxy(p, settings.ipCheckUrl) : DIRECT;
 }
 
-/** 一个代理按变量取值并校验；出错时说明带上代理的名称 */
-export function resolveProxy(profile: ProxyProfile, ipCheckUrl: string, variables: readonly Variable[]): NetworkPlan {
+/** 校验一个代理；出错时说明带上代理的名称 */
+export function resolveProxy(profile: ProxyProfile, ipCheckUrl: string): NetworkPlan {
   try {
-    return resolve(profile, ipCheckUrl, variables);
+    return resolve(profile, ipCheckUrl);
   } catch (e) {
     throw new Error(`代理「${proxyLabel(profile)}」：${(e as Error).message}`);
   }
 }
 
-function resolve(profile: ProxyProfile, ipCheckUrl: string, variables: readonly Variable[]): NetworkPlan {
-  const missing = new Set<string>();
-  const fill = (s: string) => {
-    const r = interpolate(s, variables);
-    r.missing.forEach((m) => missing.add(m));
-    return r.text.trim();
-  };
+function resolve(profile: ProxyProfile, ipCheckUrl: string): NetworkPlan {
   const v = {
-    proxy: fill(profile.proxy),
-    username: fill(profile.username),
-    password: fill(profile.password),
-    bypass: fill(profile.bypass),
-    checkUrl: fill(ipCheckUrl),
-    expect: fill(profile.expectCountry),
-    timezone: fill(profile.timezone),
-    language: fill(profile.language),
+    proxy: profile.proxy.trim(),
+    username: profile.username.trim(),
+    password: profile.password.trim(),
+    bypass: profile.bypass.trim(),
+    checkUrl: ipCheckUrl.trim(),
+    expect: profile.expectCountry.trim(),
+    timezone: profile.timezone.trim(),
+    language: profile.language.trim(),
   };
-  if (missing.size) throw new Error(`变量未定义：${[...missing].join('、')}`);
 
   if (!v.proxy) throw new Error('没有填代理地址');
   const p = parseProxy(v.proxy);

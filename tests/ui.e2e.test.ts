@@ -340,7 +340,7 @@ it('网络：存多个代理，顶栏切换代理或直连，选择保存在方�
   await dlg.getByLabel(/^期望地区/).fill('IN');
   await dlg.getByRole('button', { name: '复制' }).click();
   await dlg.getByLabel(/^名称/).fill('印度移动 2');
-  await dlg.getByLabel(/^密码/).fill('{{代理密码}}');
+  await dlg.getByLabel(/^密码/).fill('pw-second');
   // 新建、复制都会选中新的那个；点哪个就用哪个、显示哪个的设置
   expect(await dlg.getByRole('radio', { checked: true }).textContent()).toMatch(/^印度移动 2/);
   await dlg.getByRole('radio', { name: /^印度移动\s*http/ }).click();
@@ -359,7 +359,7 @@ it('网络：存多个代理，顶栏切换代理或直连，选择保存在方�
   const net = (await savedConfig()).browser.network;
   expect(net.proxies.map((p) => [p.name, p.proxy, p.username, p.password, p.expectCountry, p.timezone])).toEqual([
     ['印度移动', 'http://127.0.0.1:9', 'user-sid-1', 'pw-literal', 'IN', 'auto'],
-    ['印度移动 2', 'http://127.0.0.1:9', 'user-sid-1', '{{代理密码}}', 'IN', 'auto'],
+    ['印度移动 2', 'http://127.0.0.1:9', 'user-sid-1', 'pw-second', 'IN', 'auto'],
   ]);
   expect(net.activeProxyId).toBe(net.proxies[1]!.id);
   expect(await pick.inputValue()).toBe(net.proxies[1]!.id);
@@ -408,9 +408,10 @@ it('方案：新建空白方案并切换，切回后配置还在；重命名、�
   const exported = await readFile(file, 'utf8');
   expect(exported).toContain('"format": "snoopy-scheme"');
   expect(exported).not.toContain('"value": "secret"');
-  // 直接写在代理里的密码不导出，引用变量的保留
+  // 代理密码不导出，账号保留
   expect(exported).not.toContain('pw-literal');
-  expect(exported).toContain('"password": "{{代理密码}}"');
+  expect(exported).not.toContain('pw-second');
+  expect(exported).toContain('"username": "user-sid-1"');
   await ui.getByRole('button', { name: '导入', exact: true }).click();
   await ui.getByText('已导入方案「登录领奖 (2)」').waitFor();
   expect(await nameInputs.count()).toBe(3);

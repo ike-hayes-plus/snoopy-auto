@@ -168,7 +168,6 @@ describe('内置浏览器', () => {
         );
       },
       AppConfigSchema.parse({
-        variables: [{ id: 'v1', name: '代理密码', value: 'p@ss', kind: 'secret' }],
         browser: { kind: 'builtin', pageMode: 'web', url, network },
       }),
     );
@@ -176,7 +175,7 @@ describe('内置浏览器', () => {
 
   it('经代理访问：认证、出口检查、时区跟随出口、语言、WebRTC 不走代理外', async () => {
     const before = proxy.reports.length;
-    const error = await open(network({ proxy: proxy.url, username: 'alice', password: '{{代理密码}}', expectCountry: 'PH', timezone: 'auto', language: 'en-PH' }));
+    const error = await open(network({ proxy: proxy.url, username: 'alice', password: 'p@ss', expectCountry: 'PH', timezone: 'auto', language: 'en-PH' }));
     expect(error).toBe('');
     expect(proxy.challenged).toBeGreaterThan(0); // 先被要求认证，再带上账号密码
     expect((await state()).network).toEqual({ proxy: proxy.url, name: '测试代理', exit: { ip: EXIT.ip, country: 'PH', timezone: 'Asia/Manila' } });

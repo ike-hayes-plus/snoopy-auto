@@ -9,7 +9,7 @@ import { datasetStats, type DatasetStats, type StatsQuery } from '../shared/data
 import { blockingIssues, callTree, composeConfig, datasetOwners, retargetPack, type Composition } from '../shared/packs';
 import type { ComponentStatuses, OverlayEvent, PickMode } from '../shared/overlay';
 import { acceptedClientHints, clientHintHeaders, sendsClientHints, type BrowserIdentity } from '../shared/devices';
-import { activeProxy, exitProblem, hasLiteralPassword, parseExitInfo, proxyLabel, regionOf, resolveNetwork, type ExitInfo, type NetworkPlan, type ProxyConfig, type Region } from '../shared/network';
+import { activeProxy, exitProblem, parseExitInfo, proxyLabel, regionOf, resolveNetwork, type ExitInfo, type NetworkPlan, type ProxyConfig, type Region } from '../shared/network';
 import { createDefaultConfig, NETWORK_DATA_KEY, type Account, type AppConfig, type PackInfo, type UserScript } from '../shared/types';
 import { interpolate, resolveAccount, variablesFor } from '../shared/variables';
 import { DialogGuard } from './browser/dialogs';
@@ -442,7 +442,7 @@ export class AppController {
     if (
       config.variables.some((v) => v.kind === 'secret' && v.value) ||
       config.accounts.some((a) => Object.entries(a.values).some(([k, v]) => secretIds.has(k) && v)) ||
-      config.browser.network.proxies.some(hasLiteralPassword)
+      config.browser.network.proxies.some((p) => p.password)
     ) {
       const answer = await dialog.showMessageBox(this.win, {
         type: 'question',
@@ -495,7 +495,7 @@ export class AppController {
 
   /**
    * 按账号打开会话并挂上页面级功能，打开起始网址。
-   * 网络设置按该账号的变量取值：配好代理与时区语言后打开；需要时先检查出口，失败或地区不符则关掉浏览器并报错，
+   * 按网络设置配好代理与时区语言后打开；需要时先检查出口，失败或地区不符则关掉浏览器并报错，
    * 不会用错误的出口访问目标网站。
    */
   private async startSession(accountId: string | null): Promise<void> {
@@ -509,8 +509,7 @@ export class AppController {
 
   private async openSession(accountId: string | null): Promise<void> {
     const settings = this.config.browser;
-    const account = accountId ? resolveAccount(this.config.accounts, accountId) : null;
-    const plan = resolveNetwork(settings.network, variablesFor(this.composition().config.variables, account));
+    const plan = resolveNetwork(settings.network);
     const profile = activeProxy(settings.network);
     this.sessionAccountId = accountId;
     const region = regionOf(plan, null);
