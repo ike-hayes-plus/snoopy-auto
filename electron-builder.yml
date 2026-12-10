@@ -35,8 +35,9 @@ mac:
   identity: '-'
   # hardened runtime 只在正式签名 + 公证时需要；ad-hoc 签名下开启可能导致启动失败
   hardenedRuntime: false
+# 文件名不带版本号：README 的下载链接用 releases/latest/download/<文件名>，始终指向最新版
 dmg:
-  artifactName: ${productName}-${version}-mac-${arch}.${ext}
+  artifactName: ${productName}-mac-${arch}.${ext}
 
 win:
   target:
@@ -47,6 +48,6 @@ win:
 nsis:
   oneClick: false
   allowToChangeInstallationDirectory: true
-  artifactName: ${productName}-${version}-win-setup.${ext}
+  artifactName: ${productName}-win-setup.${ext}
 portable:
-  artifactName: ${productName}-${version}-win-portable.${ext}
+  artifactName: ${productName}-win-portable.${ext}

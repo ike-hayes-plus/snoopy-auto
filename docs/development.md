@@ -42,7 +42,7 @@
    git push origin main v0.2.0
    ```
 
-3. 等 Release 工作流完成后，到 GitHub 的 Releases 页面检查草稿里的 dmg 和 exe，确认无误后点击发布。
+3. 等 Release 工作流完成后，到 GitHub 的 Releases 页面检查草稿里的 dmg 和 exe，确认无误后点击发布。发布后 README 的下载链接（`releases/latest/download/…`）自动指向这个版本；草稿状态时链接仍指向上一个已发布的版本。
 
 ## 端到端测试
 
