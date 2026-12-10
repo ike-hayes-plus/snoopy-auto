@@ -1,5 +1,5 @@
 # 发布：推送 v* 标签（须与 package.json 的 version 一致）后，在 macOS 与 Windows 上打包，
-# 上传到同名的草稿 Release；检查无误后在 GitHub 上手动发布。
+# 上传到同名的草稿 Release；两个平台都成功后写上更新内容并自动发布（设为最新版）。任一平台失败则停在草稿。
 name: Release
 
 on:
@@ -53,3 +53,30 @@ jobs:
       - run: pnpm exec electron-builder ${{ matrix.target }} --publish always
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # 两个平台的安装包都上传后才发布：README 的下载链接（releases/latest/download/…）随即指向这个版本
+  publish:
+    needs: package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: 写更新内容并发布
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # 更新内容：上一个版本标签以来的提交标题（去掉“发布 x.y.z”这类版本号提交）
+          prev=$(git describe --tags --abbrev=0 --match 'v*' "${GITHUB_REF_NAME}^" 2>/dev/null || true)
+          range=${prev:+$prev..}$GITHUB_REF_NAME
+          notes=$(git log --no-merges --pretty='- %s' "$range" | grep -v -E '^- 发布 [0-9]' || true)
+          {
+            echo "## 更新内容"
+            echo
+            echo "${notes:-- 无}"
+            echo
+            echo "## 下载"
+            echo
+            echo "按电脑选择下面的安装包：Mac Apple 芯片选 mac-arm64.dmg，Intel 芯片选 mac-x64.dmg；Windows 选 win-setup.exe（安装版）或 win-portable.exe（免安装）。首次打开的系统提示见 [README](https://github.com/${GITHUB_REPOSITORY}#下载)。"
+          } > notes.md
+          gh release edit "$GITHUB_REF_NAME" --notes-file notes.md --draft=false --latest

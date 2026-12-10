@@ -30,7 +30,7 @@
 ## CI 与发布
 
 - **CI**（`.github/workflows/ci.yml`）：推送 main 或提 PR 时，在 macOS 与 Windows 上运行类型检查、单元测试和端到端测试。
-- **发布**（`.github/workflows/release.yml`）：推送 `v*` 标签后，在 macOS 与 Windows 上打包，上传到同名的草稿 Release。
+- **发布**（`.github/workflows/release.yml`）：推送 `v*` 标签后，在 macOS 与 Windows 上打包，上传到同名的草稿 Release；两个平台都成功后写上更新内容（上个版本以来的提交标题）并自动发布。
 
 ### 发布新版本
 
@@ -42,7 +42,7 @@
    git push origin main v0.2.0
    ```
 
-3. 等 Release 工作流完成后，到 GitHub 的 Releases 页面检查草稿里的 dmg 和 exe，确认无误后点击发布。发布后 README 的下载链接（`releases/latest/download/…`）自动指向这个版本；草稿状态时链接仍指向上一个已发布的版本。
+3. 等 Release 工作流完成即发布完毕，README 的下载链接（`releases/latest/download/…`）自动指向这个版本。任一平台打包失败时停在草稿、不发布：修好后删掉远程标签再重新推送同名标签即可（已上传的同名安装包会被覆盖）。
 
 ## 端到端测试
 

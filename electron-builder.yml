@@ -1,7 +1,7 @@
 # 打包配置：pnpm dist:mac / pnpm dist:win，产物在 release/
 appId: com.snoopyauto.app
 productName: snoopy-auto
-# 发布：推送 v* 标签后由 GitHub Actions 打包并上传到草稿 Release（见 .github/workflows/release.yml）
+# 发布：推送 v* 标签后由 GitHub Actions 打包并上传到草稿 Release，两个平台都成功后工作流自动发布（见 .github/workflows/release.yml）
 publish:
   provider: github
   releaseType: draft
