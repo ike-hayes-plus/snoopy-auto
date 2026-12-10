@@ -30,7 +30,7 @@
 ## CI 与发布
 
 - **CI**（`.github/workflows/ci.yml`）：推送 main 或提 PR 时，在 macOS 与 Windows 上运行类型检查、单元测试和端到端测试。
-- **发布**（`.github/workflows/release.yml`）：推送 `v*` 标签后，在 macOS 与 Windows 上打包，上传到同名的草稿 Release；两个平台都成功后写上更新内容（上个版本以来的提交标题）并自动发布。
+- **发布**（`.github/workflows/release.yml`）：推送 `v*` 标签后，在 macOS 与 Windows 上打包，上传到同名的草稿 Release；两个平台都成功后写上更新内容（上个版本以来的提交标题）并自动发布，再删掉比它旧的草稿（只删 Release，标签保留）。
 
 ### 发布新版本
 

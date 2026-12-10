@@ -80,3 +80,15 @@ jobs:
             echo "按电脑选择下面的安装包：Mac Apple 芯片选 mac-arm64.dmg，Intel 芯片选 mac-x64.dmg；Windows 选 win-setup.exe（安装版）或 win-portable.exe（免安装）。首次打开的系统提示见 [README](https://github.com/${GITHUB_REPOSITORY}#下载)。"
           } > notes.md
           gh release edit "$GITHUB_REF_NAME" --notes-file notes.md --draft=false --latest
+      # 比这个版本旧的草稿（打包失败留下的，发了新版就没用了）删掉；只删 Release，标签保留
+      - name: 删除旧草稿
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cur=${GITHUB_REF_NAME#v}
+          gh release list --limit 100 --json tagName,isDraft -q '.[] | select(.isDraft) | .tagName' | while read -r t; do
+            v=${t#v}
+            if [ "$v" != "$cur" ] && [ "$(printf '%s\n%s\n' "$v" "$cur" | sort -V | head -1)" = "$v" ]; then
+              gh release delete "$t" --yes && echo "已删除旧草稿 $t"
+            fi
+          done
