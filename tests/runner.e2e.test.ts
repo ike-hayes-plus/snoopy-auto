@@ -9,7 +9,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { LogEntry, RunnerState } from '../shared/ipc';
 import { FlowSchema, StepSchema, type AppConfig, type Flow } from '../shared/types';
 import { launchChrome, type BrowserSession } from '../electron/browser/sessions';
-import { FlowRunner } from '../electron/runner/flow-runner';
+import { FlowRunner, type FlowRunnerDeps } from '../electron/runner/flow-runner';
 import { startFixtures, type FixtureServers } from './fixtures/server';
 import { demoConfig } from './fixtures/demo-config';
 
@@ -19,7 +19,7 @@ beforeAll(async () => {
 });
 afterAll(() => fx.close());
 
-async function harness(config: AppConfig) {
+async function harness(config: AppConfig, extra: Partial<FlowRunnerDeps> = {}) {
   const session: BrowserSession = await launchChrome(config.browser, { headless: true });
   const logs: LogEntry[] = [];
   const states: RunnerState[] = [];
@@ -30,6 +30,7 @@ async function harness(config: AppConfig) {
     screenshotDir: await mkdtemp(join(tmpdir(), 'snoopy-shot-')),
     onLog: (e) => logs.push(e),
     onState: (s) => states.push(s),
+    ...extra,
   });
   return {
     session,
@@ -149,6 +150,40 @@ describe('循环、暂停、单步、失败策略', () => {
       await h.runner.stop();
       expect(h.runner.getState().status).toBe('idle');
       expect(h.text()).toContain('已停止');
+    } finally {
+      await h.session.close();
+    }
+  }, 30_000);
+
+  it('失败暂停：通知并等待人工处理，继续后从失败的步骤重新执行', async () => {
+    const base = demoConfig(fx.host);
+    const notices: string[] = [];
+    const flow = FlowSchema.parse({
+      id: 'p', name: '人工', repeat: { mode: 'once', times: 1, intervalMs: 0 },
+      steps: [
+        { id: 'p1', type: 'assert', timeoutMs: 300, onFailure: { policy: 'pause' }, condition: { kind: 'script', expression: 'window.fixed === true' } },
+        { id: 'p2', type: 'assert', timeoutMs: 300, condition: { kind: 'script', expression: 'true' } },
+      ],
+    });
+    const h = await harness({ ...base, flows: [flow] }, { notify: (t, b) => notices.push(`${t}：${b}`) });
+    try {
+      await h.session.page.goto(`${fx.host}/index.html`);
+      const run = h.runner.start('p');
+      await expect.poll(() => h.runner.getState().status, { timeout: 5000 }).toBe('paused');
+      expect(h.runner.getState()).toMatchObject({ stepStatuses: { p1: 'failed', p2: 'pending' }, error: expect.stringMatching(/等待人工处理/) });
+      expect(notices).toEqual([expect.stringMatching(/^流程「人工」等待人工处理：步骤 1/)]);
+
+      // 未处理就继续：再次失败、再次暂停
+      h.runner.resume();
+      await expect.poll(() => notices.length, { timeout: 5000 }).toBe(2);
+      expect(h.runner.getState().status).toBe('paused');
+
+      // 人工处理后继续：从本步重新执行并跑完
+      await h.session.page.evaluate('window.fixed = true');
+      h.runner.resume();
+      await run;
+      expect(h.runner.getState()).toMatchObject({ status: 'idle', error: undefined, stepStatuses: { p1: 'done', p2: 'done' } });
+      expect(h.text()).toContain('重新执行');
     } finally {
       await h.session.close();
     }

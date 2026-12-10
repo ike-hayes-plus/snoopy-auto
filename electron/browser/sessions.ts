@@ -8,11 +8,32 @@
  * Playwright 的 Page 一旦崩溃就永久不可用（reload / goto 都会失败），恢复时换成新的 Page：
  * 外部 Chrome 在同一上下文新开页面（保留登录状态）；内嵌视图重新加载后重新连接。
  */
-import { chromium, type Browser, type CDPSession, type Page } from 'playwright-core';
+import { chromium, type Browser, type BrowserContext, type CDPSession, type Disposable, type Page } from 'playwright-core';
+import { desktopIdentity, mobileProfile, type BrowserIdentity, type DesktopOs } from '../../shared/devices';
 import type { BrowserSettings } from '../../shared/types';
+import { createServer } from 'node:net';
+import { fingerprintSeed, maskFingerprint, type FingerprintMask } from './fingerprint-mask';
+import { WorkerMask } from './worker-mask';
 
-export const IPHONE_UA =
-  'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
+/** 关闭 Chromium 的自动化标记（navigator.webdriver），两种浏览器共用 */
+export const HIDE_AUTOMATION = ['disable-blink-features', 'AutomationControlled'] as const;
+
+/** H5 触摸点数：与真机一致（Playwright hasTouch 只给 1） */
+const MOBILE_TOUCH_POINTS = 5;
+
+/** 本机系统种类（已体现在浏览器 UA 里，桌面身份沿用） */
+function hostOs(): DesktopOs {
+  return process.platform === 'darwin' ? 'macOS' : process.platform === 'win32' ? 'Windows' : 'Linux';
+}
+
+/** 把身份应用到页面：UA、navigator.platform、Client Hints 一起设置（显卡另由 maskGpu 注入） */
+function setIdentity(cdp: CDPSession, identity: BrowserIdentity) {
+  return cdp.send('Emulation.setUserAgentOverride', {
+    userAgent: identity.userAgent,
+    platform: identity.platform,
+    userAgentMetadata: identity.userAgentMetadata,
+  });
+}
 
 export interface BrowserSession {
   readonly kind: BrowserSettings['kind'];
@@ -42,30 +63,109 @@ async function gotoIfNeeded(page: Page, url: string): Promise<void> {
 
 // ───────────────────────── 外部 Chrome ─────────────────────────
 
-/** Playwright 启动 Chrome 时默认已关闭后台定时器节流与遮挡降频 */
-export async function launchChrome(settings: BrowserSettings, opts: { headless?: boolean } = {}): Promise<BrowserSession> {
+/**
+ * Playwright 启动 Chrome 时默认已关闭后台定时器节流与遮挡降频。
+ * seed 为指纹噪声种子的来源（按账号固定）。
+ *
+ * 另开本机调试端口供 WorkerMask 接管 Worker（Playwright 的 CDP 会话不能向扁平模式的子会话发命令）。
+ * 端口只监听 127.0.0.1、没有认证，与内置浏览器的调试端口一样，本机其他程序可以连上；浏览器关闭即释放。
+ * 取空闲端口到 Chrome 监听之间端口可能被占（Chrome 不报错，只是不监听），连不上时换端口重试。
+ */
+export async function launchChrome(settings: BrowserSettings, opts: { headless?: boolean; seed?: string } = {}): Promise<BrowserSession> {
+  for (let attempt = 1; ; attempt++) {
+    const port = await freePort();
+    const browser = await chromium.launch({
+      channel: 'chrome',
+      headless: opts.headless ?? false,
+      args: [`--${HIDE_AUTOMATION[0]}=${HIDE_AUTOMATION[1]}`, `--remote-debugging-port=${port}`],
+    });
+    const endpoint = `http://127.0.0.1:${port}`;
+    if (attempt >= 3 || (await fetch(`${endpoint}/json/version`).then((r) => r.ok, () => false))) {
+      return openChrome(browser, endpoint, settings, opts.seed ?? '').catch(async (e: unknown) => {
+        await browser.close().catch(() => undefined);
+        throw e;
+      });
+    }
+    await browser.close().catch(() => undefined);
+  }
+}
+
+async function openChrome(browser: Browser, endpoint: string, settings: BrowserSettings, seed: string): Promise<BrowserSession> {
   const h5 = settings.pageMode === 'h5';
-  const browser = await chromium.launch({ channel: 'chrome', headless: opts.headless ?? false });
+  // 外部 Chrome 不支持自适应，按固定视口选机型；Web 模式沿用 Chrome 自己的 UA，系统版本与显卡报固定值
+  const device = h5 ? mobileProfile({ ...settings, responsive: false }, browser.version()) : null;
+  const identity = device ?? desktopIdentity(await browserUserAgent(browser), browser.version(), hostOs());
+  // 不传 userAgent：Playwright 会按 UA 自行推算 Client Hints（iPhone 也报 Google Chrome），身份由 ChromeSession 逐页设置
   const context = await browser.newContext({
     viewport: settings.viewport,
     isMobile: h5,
     hasTouch: h5,
-    deviceScaleFactor: h5 ? 3 : 1,
-    userAgent: h5 ? IPHONE_UA : undefined,
+    deviceScaleFactor: device?.deviceScaleFactor ?? 1,
   });
-  return new ChromeSession(browser, await context.newPage());
+  const mask: FingerprintMask = { gpu: identity.gpu, seed: fingerprintSeed(seed) };
+  await context.addInitScript(maskFingerprint, mask);
+  const workers = await WorkerMask.connect(endpoint, () => true, { identity, mask });
+  return ChromeSession.open(browser, workers, context, identity, h5);
+}
+
+/** 取一个本机空闲端口 */
+function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const srv = createServer();
+    srv.once('error', reject);
+    srv.listen(0, '127.0.0.1', () => {
+      const { port } = srv.address() as { port: number };
+      srv.close(() => resolve(port));
+    });
+  });
+}
+
+async function browserUserAgent(browser: Browser): Promise<string> {
+  const cdp = await browser.newBrowserCDPSession();
+  try {
+    return (await cdp.send('Browser.getVersion')).userAgent;
+  } finally {
+    await cdp.detach().catch(() => undefined);
+  }
 }
 
 class ChromeSession implements BrowserSession {
   readonly kind = 'chrome' as const;
   readonly pointerScale = 1;
   crashed = false;
+  /** 已应用身份的页面；CDP 会话需一直挂着，断开后覆盖即失效 */
+  private readonly prepared = new WeakMap<Page, Promise<void>>();
 
-  constructor(
+  private constructor(
     private readonly browser: Browser,
+    private readonly workers: WorkerMask,
+    private readonly identity: BrowserIdentity,
+    private readonly mobile: boolean,
     public page: Page,
   ) {
     this.watch();
+  }
+
+  static async open(browser: Browser, workers: WorkerMask, context: BrowserContext, identity: BrowserIdentity, mobile: boolean): Promise<ChromeSession> {
+    const page = await context.newPage();
+    const session = new ChromeSession(browser, workers, identity, mobile, page);
+    // 被测页 window.open 打开的新页面同样要模拟
+    context.on('page', (p) => void session.prepare(p).catch(() => undefined));
+    await session.prepare(page);
+    return session;
+  }
+
+  private prepare(page: Page): Promise<void> {
+    let ready = this.prepared.get(page);
+    if (!ready) {
+      ready = (async () => {
+        const cdp = await page.context().newCDPSession(page);
+        await setIdentity(cdp, this.identity);
+        if (this.mobile) await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: MOBILE_TOUCH_POINTS });
+      })();
+      this.prepared.set(page, ready);
+    }
+    return ready;
   }
 
   private watch(): void {
@@ -84,6 +184,7 @@ class ChromeSession implements BrowserSession {
   async recover(url: string): Promise<void> {
     const old = this.page;
     this.page = await old.context().newPage();
+    await this.prepare(this.page);
     this.crashed = false;
     this.watch();
     await old.close({ runBeforeUnload: false }).catch(() => undefined);
@@ -91,6 +192,7 @@ class ChromeSession implements BrowserSession {
   }
 
   close(): Promise<void> {
+    this.workers.close();
     return this.browser.close();
   }
 }
@@ -101,10 +203,17 @@ export interface EmbeddedTarget {
   /** 内嵌视图 webContents 的 CDP targetId */
   targetId: string;
   cdpEndpoint: string;
-  /** 非 H5 模式恢复用的 UA */
-  defaultUserAgent: string;
-  /** 主进程操作内嵌视图：崩溃后重新加载、卡死时强制结束渲染进程 */
-  view: { reload(): Promise<void>; forceCrash(): void };
+  /** 内核版本（如 156.0.8078.129） */
+  chromeVersion: string;
+  /** 视口自带的 UA（已去掉 Electron 与应用名），非 H5 模式据此生成桌面身份 */
+  userAgent: string;
+  /** 指纹噪声种子的来源（按账号固定） */
+  seed: string;
+  /**
+   * 主进程操作内嵌视图：崩溃后重新加载、卡死时强制结束渲染进程；
+   * 按身份设置请求附带的 Client Hints 请求头（Electron 不会按身份自动发送，也不响应 Accept-CH）
+   */
+  view: { reload(): Promise<void>; forceCrash(): void; setClientHints(identity: BrowserIdentity): void };
 }
 
 interface Connection {
@@ -132,6 +241,13 @@ export class EmbeddedSession implements BrowserSession {
   private h5 = false;
   private mouseAsTouch = true;
   private emulation: { settings: BrowserSettings; scale: number } | null = null;
+  /**
+   * 当前页面注入的指纹改写；身份变化时替换。handle 在发起注入时就同步记下：
+   * 布局变化会并发调用 emulate，晚到的调用据此跳过或排在前一次之后，不会重复注入
+   */
+  private fingerprint: { key: string; handle: Promise<Disposable> } | null = null;
+  /** Worker 的身份与指纹，首次 emulate 时连接 */
+  private workers: Promise<WorkerMask> | null = null;
 
   private constructor(
     private readonly target: EmbeddedTarget,
@@ -167,8 +283,9 @@ export class EmbeddedSession implements BrowserSession {
   async recover(url: string): Promise<void> {
     const old = this.conn;
     await this.target.view.reload();
-    // 旧连接里的 Page 已标记崩溃，重新连接拿到新的 Page
+    // 旧连接里的 Page 已标记崩溃，重新连接拿到新的 Page（注入随旧 Page 失效，emulate 时重新注入）
     this.conn = await connectTarget(this.target);
+    this.fingerprint = null;
     this.crashed = false;
     this.watch();
     await old.browser.close().catch(() => undefined);
@@ -181,19 +298,56 @@ export class EmbeddedSession implements BrowserSession {
     this.emulation = { settings, scale };
     const h5 = settings.pageMode === 'h5';
     const { width, height } = settings.viewport;
+    const device = h5 ? mobileProfile(settings, this.target.chromeVersion) : null;
     await this.cdp.send('Emulation.setDeviceMetricsOverride', {
       width,
       height,
-      deviceScaleFactor: h5 ? 3 : 0,
+      deviceScaleFactor: device?.deviceScaleFactor ?? 0,
       mobile: h5,
       scale,
+      // 手机竖屏时屏幕方向也要是竖屏，否则与尺寸矛盾
+      screenOrientation: h5 ? (height >= width ? { type: 'portraitPrimary', angle: 0 } : { type: 'landscapePrimary', angle: 90 }) : undefined,
     });
     this.pointerScale = scale;
-    await this.cdp.send('Emulation.setTouchEmulationEnabled', { enabled: h5, maxTouchPoints: h5 ? 5 : undefined });
+    await this.cdp.send('Emulation.setTouchEmulationEnabled', { enabled: h5, maxTouchPoints: h5 ? MOBILE_TOUCH_POINTS : undefined });
     // 让用户在内嵌视图里的鼠标操作也按触摸处理（与 DevTools 设备模式一致）
     this.h5 = h5;
     await this.applyMouseAsTouch();
-    await this.cdp.send('Emulation.setUserAgentOverride', { userAgent: h5 ? IPHONE_UA : this.target.defaultUserAgent });
+    const identity = device ?? desktopIdentity(this.target.userAgent, this.target.chromeVersion, hostOs());
+    await setIdentity(this.cdp, identity);
+    this.target.view.setClientHints(identity);
+    // 布局变化会反复调用 emulate，指纹不变时不重复注入；新注入从下一次加载文档起生效
+    const mask: FingerprintMask = { gpu: identity.gpu, seed: fingerprintSeed(this.target.seed) };
+    const key = JSON.stringify(mask);
+    if (this.fingerprint?.key !== key) {
+      const prev = this.fingerprint?.handle;
+      const page = this.page;
+      const handle = (async () => {
+        await prev?.then((h) => h.dispose()).catch(() => undefined);
+        return page.addInitScript(maskFingerprint, mask);
+      })();
+      const entry = { key, handle };
+      this.fingerprint = entry;
+      // 注入失败时清掉记录，下次 emulate 重试
+      await handle.catch((e: unknown) => {
+        if (this.fingerprint === entry) this.fingerprint = null;
+        throw e;
+      });
+    } else {
+      await this.fingerprint.handle;
+    }
+    this.workers ??= this.connectWorkers({ identity, mask });
+    (await this.workers).update({ identity, mask });
+  }
+
+  /** 只接管本视图存储分区（浏览器上下文）里的 Worker，应用自己的界面与计算窗口不受影响 */
+  private async connectWorkers(worker: { identity: BrowserIdentity; mask: FingerprintMask }): Promise<WorkerMask> {
+    const { targetInfo } = await this.cdp.send('Target.getTargetInfo');
+    const contextId = targetInfo.browserContextId;
+    return WorkerMask.connect(this.target.cdpEndpoint, (t) => t.browserContextId === contextId, worker).catch((e: unknown) => {
+      this.workers = null;
+      throw e;
+    });
   }
 
   /** H5 模式下是否把用户的鼠标操作模拟成触摸；采集/编辑标记时需关闭 */
@@ -208,6 +362,7 @@ export class EmbeddedSession implements BrowserSession {
 
   /** 只断开 Playwright 连接；内嵌视图由主进程销毁 */
   async close(): Promise<void> {
+    void this.workers?.then((w) => w.close()).catch(() => undefined);
     await this.cdp.detach().catch(() => undefined);
     await this.conn.browser.close().catch(() => undefined);
   }

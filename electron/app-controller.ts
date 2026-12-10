@@ -3,9 +3,10 @@
  */
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { join, relative, isAbsolute } from 'node:path';
-import { app, dialog, Notification, powerSaveBlocker, shell, WebContentsView, type BrowserWindow } from 'electron';
-import type { BrowserState, DataEntryView, DatasetInfo, LoadConfigResult, LogEntry, LogLevel, RunnerState, ViewArea, WorkspaceState } from '../shared/ipc';
+import { app, dialog, Notification, powerSaveBlocker, screen, session, shell, WebContentsView, type BrowserWindow } from 'electron';
+import type { BrowserState, DataEntryView, DatasetInfo, LoadConfigResult, LogEntry, LogLevel, RunnerState, ViewArea, ViewZoom, WorkspaceState } from '../shared/ipc';
 import type { ComponentStatuses, OverlayEvent, PickMode } from '../shared/overlay';
+import { acceptedClientHints, clientHintHeaders, sendsClientHints, type BrowserIdentity } from '../shared/devices';
 import { createDefaultConfig, type Account, type AppConfig, type UserScript } from '../shared/types';
 import { interpolate, resolveAccount, variablesFor } from '../shared/variables';
 import { DialogGuard } from './browser/dialogs';
@@ -52,6 +53,14 @@ export class AppController {
   private sleepBlocker: number | null = null;
   private view: WebContentsView | null = null;
   private viewArea: ViewArea | null = null;
+  /** 启动后是否已按视口调整过窗口大小 */
+  private windowFitted = false;
+  /** 显示比例（界面偏好，不存入方案） */
+  private viewZoom: ViewZoom = 'fit';
+  /** 内置浏览器当前实际视口 */
+  private viewSize: { width: number; height: number } | null = null;
+  /** 内置浏览器各会话分区里，各来源用 Accept-CH 要求的高熵 Client Hints */
+  private readonly acceptedHints = new WeakMap<Electron.Session, Map<string, Set<string>>>();
   readonly runner: FlowRunner;
   /** 会话保持：浏览器打开期间按配置定时执行 */
   readonly keepAlive = new KeepAliveTimer({
@@ -149,6 +158,21 @@ export class AppController {
     return this.effective.cfg;
   }
 
+  /**
+   * 清除内置浏览器中当前方案（及当前账号）的网站数据：Cookie、本地存储、缓存等，登录状态会丢失。
+   * 网站把错误状态存在本地（如缓存了失效的资源地址）导致页面打不开时使用；浏览器开着则清除后重新加载。
+   */
+  async clearBrowserData(): Promise<void> {
+    if (this.runner.getState().status !== 'idle') throw new Error('流程运行中，不能清除浏览器数据');
+    const account = this.account;
+    const s = session.fromPartition(partitionFor(this.ws.activeId, account?.id ?? null));
+    await s.clearStorageData();
+    await s.clearCache();
+    const scheme = this.ws.state().schemes.find((x) => x.id === this.ws.activeId)?.name ?? '';
+    this.log('info', `已清除内置浏览器数据（方案「${scheme}」${account ? `、账号「${account.name || '未命名账号'}」` : ''}）：Cookie、本地存储与缓存`);
+    if (this.view) this.view.webContents.reload();
+  }
+
   /** 界面切换账号：浏览器开着则换成该账号的会话（运行中不可切换） */
   async switchAccount(id: string): Promise<void> {
     if (this.runner.getState().status !== 'idle') throw new Error('流程运行中，不能切换账号');
@@ -233,7 +257,7 @@ export class AppController {
     const prev = this.config.browser;
     this.config = await this.ws.save(this.ws.activeId, input);
     const next = this.config.browser;
-    if (this.session && (prev.pageMode !== next.pageMode || prev.viewport.width !== next.viewport.width || prev.viewport.height !== next.viewport.height)) {
+    if (this.session && (prev.pageMode !== next.pageMode || prev.viewport.width !== next.viewport.width || prev.viewport.height !== next.viewport.height || prev.responsive !== next.responsive)) {
       await this.layout();
     }
     void this.overlay?.sync();
@@ -335,6 +359,7 @@ export class AppController {
       kind: this.session!.kind,
       url: page.url(),
       scale: this.session instanceof EmbeddedSession ? this.session.pointerScale : undefined,
+      viewport: this.session instanceof EmbeddedSession ? (this.viewSize ?? undefined) : undefined,
     };
   }
 
@@ -353,9 +378,11 @@ export class AppController {
     const settings = this.config.browser;
     this.sessionAccountId = accountId;
     this.runtimeData ??= new RuntimeData(() => this.pushRuntimeData());
-    this.session = settings.kind === 'chrome' ? await launchChrome(settings) : await this.openEmbedded(accountId);
+    // 指纹噪声按方案与账号固定：同一账号每次打开结果一致，不同账号各不相同
+    this.session =
+      settings.kind === 'chrome' ? await launchChrome(settings, { seed: partitionFor(this.ws.activeId, accountId) }) : await this.openEmbedded(accountId);
     await this.attachPage(this.session);
-    this.log('info', `浏览器已启动（${settings.kind === 'chrome' ? '外部 Chrome' : '内置浏览器'}，${settings.pageMode === 'h5' ? 'H5' : 'Web'} 模式，${settings.viewport.width}×${settings.viewport.height}）`);
+    this.log('info', `浏览器已启动（${settings.kind === 'chrome' ? '外部 Chrome' : '内置浏览器'}，${settings.pageMode === 'h5' ? 'H5' : 'Web'} 模式，${settings.responsive && settings.kind === 'builtin' ? '自适应' : `${settings.viewport.width}×${settings.viewport.height}`}）`);
     this.emitBrowserState();
     this.keepAlive.sync();
     if (settings.url.trim()) await this.navigate(settings.url);
@@ -438,6 +465,34 @@ export class AppController {
     return this.recovering;
   }
 
+  /**
+   * 内置浏览器按身份发送 Client Hints（Electron 不会自动发送）。与 Chrome 一样：低熵的三项对安全来源的每个请求都发；
+   * 页面主文档的响应用 Accept-CH 要过的高熵项，之后对该来源的请求才发（按会话分区记住，没有 Accept-CH 时沿用上次）。
+   * 不处理 Critical-CH 的重发：带着要求的请求头重新请求第一次导航。
+   */
+  private setClientHints(view: WebContentsView, identity: BrowserIdentity): void {
+    const s = view.webContents.session;
+    if (!identity.userAgentMetadata) {
+      s.webRequest.onBeforeSendHeaders(null);
+      s.webRequest.onHeadersReceived(null);
+      return;
+    }
+    let accepted = this.acceptedHints.get(s);
+    if (!accepted) this.acceptedHints.set(s, (accepted = new Map()));
+    const byOrigin = accepted;
+    s.webRequest.onBeforeSendHeaders((d, cb) => {
+      if (!sendsClientHints(d.url)) return cb({ requestHeaders: d.requestHeaders });
+      cb({ requestHeaders: { ...d.requestHeaders, ...clientHintHeaders(identity, byOrigin.get(new URL(d.url).origin)) } });
+    });
+    s.webRequest.onHeadersReceived((d, cb) => {
+      if (d.resourceType === 'mainFrame' && sendsClientHints(d.url)) {
+        const header = Object.entries(d.responseHeaders ?? {}).find(([k]) => k.toLowerCase() === 'accept-ch')?.[1];
+        if (header) byOrigin.set(new URL(d.url).origin, acceptedClientHints(header.join(',')));
+      }
+      cb({});
+    });
+  }
+
   private async openEmbedded(accountId: string | null): Promise<EmbeddedSession> {
     const view = new WebContentsView({
       // 关闭后台节流：窗口被遮挡或最小化时页面定时器照常运行，长时间循环才不会变慢超时
@@ -464,8 +519,11 @@ export class AppController {
       const session = await EmbeddedSession.connect({
         targetId: targetInfo.targetId,
         cdpEndpoint: await devToolsEndpoint(),
-        defaultUserAgent: view.webContents.getUserAgent().replace(/\s*Electron\/\S+/, '').replace(/\s*snoopy-auto\/\S+/, ''),
+        chromeVersion: process.versions.chrome,
+        userAgent: view.webContents.getUserAgent().replace(/\s*Electron\/\S+/, '').replace(/\s*snoopy-auto\/\S+/, ''),
+        seed: partitionFor(this.ws.activeId, accountId),
         view: {
+          setClientHints: (identity) => this.setClientHints(view, identity),
           reload: () =>
             new Promise<void>((resolve) => {
               const wc = view.webContents;
@@ -614,25 +672,66 @@ export class AppController {
     this.view?.setVisible(!hidden);
   }
 
-  setViewArea(area: ViewArea): void {
-    this.viewArea = area;
+  setViewZoom(zoom: ViewZoom): void {
+    this.viewZoom = zoom;
     void this.layout();
   }
 
-  /** 按视口尺寸等比缩放并居中放入中央区域 */
+  setViewArea(area: ViewArea): void {
+    this.viewArea = area;
+    if (!this.windowFitted) {
+      this.windowFitted = true;
+      // 界面挂载即上报区域，可能早于配置加载完成
+      void this.loadConfig()
+        .then(() => this.fitWindowToViewport(area))
+        .catch(() => undefined);
+    }
+    void this.layout();
+  }
+
+  /**
+   * 启动后第一次拿到中央区域尺寸时：屏幕放得下就把窗口放大到能按 100% 显示当前视口。
+   * 只放大、只调整一次（之后用户自己调整窗口不再干预）；最大化 / 全屏时不动。
+   */
+  private fitWindowToViewport(area: ViewArea): void {
+    const win = this.win;
+    if (win.isDestroyed() || win.isMaximized() || win.isFullScreen() || this.config.browser.responsive) return;
+    const { width: vw, height: vh } = this.config.browser.viewport;
+    const dw = Math.max(0, Math.ceil(vw - area.width));
+    const dh = Math.max(0, Math.ceil(vh - area.height));
+    if (!dw && !dh) return;
+    const b = win.getBounds();
+    const work = screen.getDisplayMatching(b).workArea;
+    const width = Math.min(b.width + dw, work.width);
+    const height = Math.min(b.height + dh, work.height);
+    // 以原窗口中心向外扩，并收在工作区内
+    const x = Math.max(work.x, Math.min(b.x - Math.round((width - b.width) / 2), work.x + work.width - width));
+    const y = Math.max(work.y, Math.min(b.y - Math.round((height - b.height) / 2), work.y + work.height - height));
+    win.setBounds({ x, y, width, height });
+  }
+
+  /**
+   * 放置内置浏览器：自适应时视口等于中央区域、不缩放；否则按显示比例缩放后居中，
+   * 超出区域时缩小到刚好放下（原生视图不能被区域裁剪，放大溢出会盖住两侧面板）。
+   */
   private async layout(): Promise<void> {
     if (!this.view || !(this.session instanceof EmbeddedSession)) return;
     const [winW, winH] = this.win.getContentSize() as [number, number];
     const area = this.viewArea ?? { x: 0, y: 0, width: winW, height: winH };
-    const { width: vw, height: vh } = this.config.browser.viewport;
-    const scale = Math.min(area.width / vw, area.height / vh, 1);
+    const settings = this.config.browser;
+    const responsive = settings.responsive;
+    const vw = responsive ? Math.max(1, Math.floor(area.width)) : settings.viewport.width;
+    const vh = responsive ? Math.max(1, Math.floor(area.height)) : settings.viewport.height;
+    const fit = Math.min(area.width / vw, area.height / vh);
+    const scale = responsive ? 1 : Math.min(this.viewZoom === 'fit' ? 1 : this.viewZoom, fit);
+    this.viewSize = { width: vw, height: vh };
     this.view.setBounds({
       x: Math.round(area.x + (area.width - vw * scale) / 2),
       y: Math.round(area.y + (area.height - vh * scale) / 2),
       width: Math.round(vw * scale),
       height: Math.round(vh * scale),
     });
-    await this.session.emulate(this.config.browser, scale).catch((e) => this.log('warn', `视口模拟失败：${(e as Error).message}`));
+    await this.session.emulate({ ...settings, viewport: { width: vw, height: vh } }, scale).catch((e) => this.log('warn', `视口模拟失败：${(e as Error).message}`));
     this.emitBrowserState();
   }
 }

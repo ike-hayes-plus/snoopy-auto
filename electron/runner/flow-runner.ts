@@ -192,11 +192,11 @@ export class FlowRunner {
     }
   }
 
-  pause(): void {
+  pause(quiet = false): void {
     if (this.state.status !== 'running') return;
     this.pauseGate = deferred();
     this.setState({ status: 'paused' });
-    this.log('info', '已暂停');
+    if (!quiet) this.log('info', '已暂停');
   }
 
   resume(): void {
@@ -383,9 +383,27 @@ export class FlowRunner {
           this.log('warn', `${label} 失败，已跳过：${reason}`);
           return;
         }
+        if (policy === 'pause') {
+          await this.waitForHuman(ctx, label, reason);
+          this.setStepStatus(step.id, 'running');
+          this.log('info', `${label} 重新执行`);
+          continue;
+        }
         throw new AbortRun(`${label} 失败：${reason}`);
       }
     }
+  }
+
+  /** 失败暂停：通知并等待人工处理，点「继续」（或单步）后返回；停止则抛 StopError */
+  private async waitForHuman(ctx: RunContext, label: string, reason: string): Promise<void> {
+    const message = `${label} 失败：${reason}`;
+    this.log('warn', `${message}。已暂停，请在页面上处理后点「继续」从本步重新执行，或点「停止」结束`);
+    this.pause(true);
+    this.setState({ error: `${message}（已暂停，等待人工处理）` });
+    const flow = this.deps.getConfig().flows.find((f) => f.id === this.state.flowId);
+    this.deps.notify?.(`流程「${flow?.name || flow?.id || ''}」等待人工处理`, message);
+    await ctx.waitIfPaused();
+    this.setState({ error: undefined });
   }
 
   /**

@@ -56,6 +56,7 @@ export function registerIpc(win: BrowserWindow, ctl: AppController, isAppUrl: (u
   handle(IPC.deleteRuntimeData, (key: unknown) => void ctl.runtimeData?.delete(z.string().parse(key)));
   handle(IPC.clearRuntimeData, () => ctl.runtimeData?.clear());
   handle(IPC.switchAccount, (id: unknown) => ctl.switchAccount(z.string().parse(id)));
+  handle(IPC.clearBrowserData, () => ctl.clearBrowserData());
   handle(IPC.listDatasets, () => ctl.datasets.list());
   handle(IPC.datasetRows, (name: unknown, limit: unknown) => ctl.datasets.rows(z.string().parse(name), z.number().int().min(1).max(MAX_LIST).parse(limit)));
   handle(IPC.datasetStats, (name: unknown, query: unknown) =>
@@ -69,6 +70,9 @@ export function registerIpc(win: BrowserWindow, ctl: AppController, isAppUrl: (u
   });
   ipcMain.on(IPC.setViewArea, (e, area: unknown) => {
     if (fromUi(e)) ctl.setViewArea(Area.parse(area));
+  });
+  ipcMain.on(IPC.setViewZoom, (e, zoom: unknown) => {
+    if (fromUi(e)) ctl.setViewZoom(z.union([z.literal('fit'), z.number().min(0.1).max(4)]).parse(zoom));
   });
 
   // 运行在后台进行，结果通过状态/日志事件推送，这里只等待启动校验

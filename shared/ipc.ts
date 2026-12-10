@@ -64,7 +64,13 @@ export interface BrowserState {
   url?: string;
   /** 内置浏览器的显示缩放比例 */
   scale?: number;
+  /** 内置浏览器当前实际视口（自适应时随中央区域变化） */
+  viewport?: { width: number; height: number };
 }
+
+/** 内置浏览器的显示比例：fit 为适应中央区域（最大 100%）；数值超出区域时按适应缩小 */
+export type ViewZoom = 'fit' | number;
+export const VIEW_ZOOMS = [0.5, 0.75, 1, 1.25, 1.5] as const;
 
 /** 中央视口在窗口内的区域（CSS 像素），内嵌页面按比例缩放居中放入 */
 export interface ViewArea {
@@ -110,6 +116,7 @@ export interface SnoopyApi {
   closeBrowser(): Promise<void>;
   navigate(url: string): Promise<void>;
   setViewArea(area: ViewArea): void;
+  setViewZoom(zoom: ViewZoom): void;
   getBrowserState(): Promise<BrowserState>;
 
   runFlow(flowId: string): Promise<void>;
@@ -152,6 +159,8 @@ export interface SnoopyApi {
   onRuntimeData(cb: (entries: DataEntryView[]) => void): () => void;
   /** 切换当前账号（浏览器开着则换成该账号的会话；运行中不可切换） */
   switchAccount(id: string): Promise<void>;
+  /** 清除内置浏览器中当前方案（及账号）的网站数据 */
+  clearBrowserData(): Promise<void>;
   /** 持久数据集（按方案保存）：列表、最近记录、导出 CSV、清空、变化推送 */
   listDatasets(): Promise<DatasetInfo[]>;
   datasetRows(name: string, limit: number): Promise<DatasetRow[]>;
@@ -177,6 +186,7 @@ export const IPC = {
   closeBrowser: 'browser:close',
   navigate: 'browser:navigate',
   setViewArea: 'browser:set-view-area',
+  setViewZoom: 'browser:set-view-zoom',
   getBrowserState: 'browser:state',
   runFlow: 'runner:run',
   step: 'runner:step',
@@ -205,6 +215,7 @@ export const IPC = {
   clearRuntimeData: 'data:clear',
   evDatasets: 'event:datasets',
   switchAccount: 'account:switch',
+  clearBrowserData: 'browser:clear-data',
   listDatasets: 'dataset:list',
   datasetRows: 'dataset:rows',
   datasetStats: 'dataset:stats',

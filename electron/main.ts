@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { app, BrowserWindow, ipcMain } from 'electron';
 import { IPC } from '../shared/ipc';
 import { AppController } from './app-controller';
+import { HIDE_AUTOMATION } from './browser/sessions';
 import { resolveDataDir } from './config-store';
 import { isFromUi, registerIpc } from './ipc';
 import { LogSink } from './log-sink';
@@ -28,6 +29,8 @@ function isAppUrl(url: string): boolean {
 
 // 内置浏览器由 Playwright 经本进程调试端口驱动；端口 0 = 随机，只监听本机
 app.commandLine.appendSwitch('remote-debugging-port', '0');
+// 开了调试端口 Chromium 会把 navigator.webdriver 置为 true，网站据此识别自动化
+app.commandLine.appendSwitch(...HIDE_AUTOMATION);
 
 if (!app.requestSingleInstanceLock()) app.quit();
 

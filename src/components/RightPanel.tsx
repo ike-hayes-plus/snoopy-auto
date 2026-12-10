@@ -168,6 +168,7 @@ function StepEditor({ step, onChange }: { step: Step; onChange(s: Step): void })
             <option value="abort">中止流程</option>
             <option value="skip">跳过继续</option>
             <option value="retry">重试</option>
+            <option value="pause">暂停，等人工处理</option>
           </Select>
           {step.onFailure.policy === 'retry' && (
             <>

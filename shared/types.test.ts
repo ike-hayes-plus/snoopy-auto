@@ -5,7 +5,7 @@ describe('AppConfigSchema', () => {
   it('空对象补齐全部缺省值', () => {
     const c = createDefaultConfig();
     expect(c.version).toBe(1);
-    expect(c.browser).toEqual({ kind: 'builtin', pageMode: 'h5', viewport: { width: 390, height: 844 }, url: '' });
+    expect(c.browser).toEqual({ kind: 'builtin', pageMode: 'h5', viewport: { width: 390, height: 844 }, responsive: false, url: '' });
     expect(c.popup).toEqual({ autoClose: true, rules: [] });
     expect(c.showMarkers).toBe(true);
   });

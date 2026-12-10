@@ -164,8 +164,11 @@ export type Condition = z.infer<typeof ConditionSchema>;
 // ───────────────────────── 步骤 ─────────────────────────
 
 export const FailurePolicySchema = z.object({
-  /** retry：重试 retries 次，仍失败则中止 */
-  policy: z.enum(['abort', 'skip', 'retry']).default('abort'),
+  /**
+   * retry：重试 retries 次，仍失败则中止；
+   * pause：暂停流程并通知，人工在页面上处理后点「继续」从本步重新执行（再失败则再次暂停）
+   */
+  policy: z.enum(['abort', 'skip', 'retry', 'pause']).default('abort'),
   retries: z.number().int().min(1).default(2),
   retryIntervalMs: ms(1000),
 });
@@ -362,6 +365,8 @@ export const BrowserSettingsSchema = z.object({
   viewport: z
     .object({ width: z.number().int().positive(), height: z.number().int().positive() })
     .default({ width: 390, height: 844 }),
+  /** 自适应：内置浏览器的视口随中央区域大小变化（外部 Chrome 仍按 viewport） */
+  responsive: z.boolean().default(false),
   /** 可含 {{变量}} */
   url: z.string().default(''),
 });

@@ -3,6 +3,8 @@
  * 需先 pnpm build。
  */
 import { mkdtemp, writeFile } from 'node:fs/promises';
+import { createServer, type IncomingHttpHeaders } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import electronPath from 'electron';
@@ -10,6 +12,7 @@ import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import type { LogEntry, RunnerState } from '../shared/ipc';
 import { demoConfig } from './fixtures/demo-config';
+import { PAGE, SW } from './fixtures/fingerprint-page';
 import { startFixtures, type FixtureServers } from './fixtures/server';
 
 let fx: FixtureServers;
@@ -147,6 +150,92 @@ it('内置浏览器：区域颜色条件、对话框自动确定、页面崩溃�
   expect(state.stepStatuses).toMatchObject({ r3: 'done', r5: 'done' });
   await saveWindowShot('snoopy-electron-recovered.png');
 }, 90_000);
+
+it('H5 按所选机型切换 User-Agent 与像素比', async () => {
+  const base = demoConfig(fx.host);
+  const pageEval = (js: string) =>
+    app.evaluate(({ BrowserWindow }, code) => (BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().startsWith('about:'))!.contentView.children[0] as Electron.WebContentsView).webContents.executeJavaScript(code), js);
+  const chromeMajor: string = (await app.evaluate(() => process.versions.chrome)).split('.')[0]!;
+  const device = async (viewport: { width: number; height: number }) => {
+    await ui.evaluate(async (c) => {
+      const s = (window as any).snoopy;
+      await s.saveConfig(c);
+      await s.navigate(`${c.browser.url}?r=${Math.random()}`);
+    }, { ...base, browser: { ...base.browser, url: `${fx.host}/index.html`, viewport } });
+    return JSON.parse(await pageEval('JSON.stringify({ ua: navigator.userAgent, dpr: devicePixelRatio, w: innerWidth })')) as { ua: string; dpr: number; w: number };
+  };
+  await ui.evaluate(() => (window as any).snoopy.openBrowser());
+
+  expect(await device({ width: 390, height: 844 })).toMatchObject({ ua: expect.stringContaining('iPhone OS'), dpr: 3, w: 390 });
+  expect(await device({ width: 375, height: 667 })).toMatchObject({ ua: expect.stringContaining('iPhone OS'), dpr: 2, w: 375 });
+  const android = await device({ width: 360, height: 800 });
+  expect(android).toMatchObject({ dpr: 3, w: 360 });
+  expect(android.ua).toContain('Android');
+  expect(android.ua).toContain(`Chrome/${chromeMajor}.0.0.0 Mobile`);
+  expect(await device({ width: 768, height: 1024 })).toMatchObject({ ua: expect.stringContaining('iPad; CPU OS'), dpr: 2, w: 768 });
+  // 自定义尺寸按默认 iPhone
+  expect(await device({ width: 500, height: 900 })).toMatchObject({ ua: expect.stringContaining('iPhone OS'), dpr: 3, w: 500 });
+}, 60_000);
+
+it('清除网站数据：本地存储与 Cookie 被删除并重新加载页面', async () => {
+  const pageEval = (js: string) =>
+    app.evaluate(({ BrowserWindow }, code) => (BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().startsWith('about:'))!.contentView.children[0] as Electron.WebContentsView).webContents.executeJavaScript(code), js);
+  const base = demoConfig(fx.host);
+  await ui.evaluate(async (c) => {
+    const s = (window as any).snoopy;
+    await s.saveConfig(c);
+    await s.openBrowser();
+  }, { ...base, browser: { ...base.browser, url: `${fx.host}/index.html` } });
+  await pageEval("localStorage.setItem('cdn', 'bad'); document.cookie = 'k=v; max-age=3600'; 1");
+  expect(await pageEval("[localStorage.getItem('cdn'), document.cookie]")).toEqual(['bad', 'k=v']);
+  await ui.evaluate(() => (window as any).snoopy.clearBrowserData());
+  for (const end = Date.now() + 5000; Date.now() < end; await new Promise((r) => setTimeout(r, 100))) {
+    if ((await pageEval('document.readyState').catch(() => '')) === 'complete') break;
+  }
+  expect(await pageEval("[localStorage.getItem('cdn'), document.cookie]")).toEqual([null, '']);
+}, 60_000);
+
+it('内置浏览器指纹（Android 机型）：页面与各类 Worker 身份一致，Client Hints 请求头与 Accept-CH', async () => {
+  // 本机地址算安全来源，会发 Client Hints；主文档用 Accept-CH 要两个高熵项
+  const requests: { path: string; headers: IncomingHttpHeaders }[] = [];
+  const server = createServer((req, res) => {
+    requests.push({ path: req.url ?? '', headers: req.headers });
+    if (req.url === '/sw.js') return res.writeHead(200, { 'content-type': 'text/javascript' }).end(SW);
+    if (req.url === '/after') return res.writeHead(200).end('ok');
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'accept-ch': 'Sec-CH-UA-Platform-Version, Sec-CH-UA-Model' }).end(PAGE);
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+  try {
+    const base = demoConfig(fx.host);
+    await ui.evaluate(
+      async (c) => {
+        const s = (window as any).snoopy;
+        await s.saveConfig(c);
+        await s.openBrowser();
+      },
+      { ...base, browser: { ...base.browser, kind: 'builtin', pageMode: 'h5', responsive: false, viewport: { width: 360, height: 800 }, url } },
+    );
+    const r = await app.evaluate(
+      ({ BrowserWindow }, code) => (BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().startsWith('about:'))!.contentView.children[0] as Electron.WebContentsView).webContents.executeJavaScript(code),
+      "window.measure().then(async (r) => (await fetch('/after'), r))",
+    );
+    const expected = { ua: expect.stringContaining('Android 10; K'), platform: 'Linux armv81', uaPlatform: 'Android', renderer: 'Mali-G78' };
+    for (const scope of ['page', 'iframe', 'worker', 'shared', 'service']) expect(r[scope], scope).toEqual(expected);
+    expect(r.webdriver).toBe(false);
+    expect(r.stackTop).toBe('probeCaller');
+
+    const first = requests.find((q) => q.path === '/')!.headers;
+    expect(first).toMatchObject({ 'sec-ch-ua-mobile': '?1', 'sec-ch-ua-platform': '"Android"', 'sec-ch-ua': expect.stringContaining('"Google Chrome"') });
+    expect(first['sec-ch-ua-model']).toBeUndefined();
+    const after = requests.find((q) => q.path === '/after')!.headers;
+    expect(after).toMatchObject({ 'sec-ch-ua-platform-version': '"14.0.0"', 'sec-ch-ua-model': '"SM-G991B"' });
+    expect(after['sec-ch-ua-arch']).toBeUndefined();
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+}, 60_000);
 
 async function waitIdle(): Promise<RunnerState> {
   for (const deadline = Date.now() + 30_000; ; ) {

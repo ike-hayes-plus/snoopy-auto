@@ -212,7 +212,7 @@ export function ScriptDialog() {
                 {inPage && (
                   <>
                     {' '}可用 <code className="text-slate-300">snoopy.log / warn / error</code> 写执行日志，<code className="text-slate-300">snoopy.set / get / del</code> 读写运行数据（随浏览器存在，可设 ttl 自动失效），
-                    <code className="text-slate-300">snoopy.dataset(名称)</code> 读写持久数据集。
+                    <code className="text-slate-300">snoopy.dataset(名称)</code> 读写持久数据集；按精确颜色判断 Canvas 时用 <code className="text-slate-300">snoopy.pixels(ctx, x, y, w, h)</code>（页面里的 getImageData 带指纹噪声）。
                   </>
                 )}
                 {script.timing === 'library' && (

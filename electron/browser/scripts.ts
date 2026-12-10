@@ -9,6 +9,8 @@
  * - 运行数据：snoopy.set(key, value, { ttl }) / snoopy.get(key) / snoopy.del(key)，均返回 Promise；
  *   写入出错（数据名不合法、过大等）时 Promise 失败，并在执行日志中提示（同一错误 5 秒内只提示一次）。
  * - snoopy.account：当前账号名（未配置账号时为空字符串）。
+ * - snoopy.pixels(ctx, x, y, w, h)：读 Canvas 原始像素。页面里的 getImageData 带指纹噪声（边缘像素低位会变），
+ *   按精确颜色判断时用这个。
  * - 持久数据集：snoopy.dataset(name).add(row) / update(id, patch) / get(id) / list({ limit })，按方案保存到磁盘；
  *   get / list 返回记录字段（含 id），出错同上。
  */
@@ -19,6 +21,7 @@ import type { LogLevel } from '../../shared/ipc';
 import type { UserScript } from '../../shared/types';
 import { MAX_LIST, type DatasetStore } from '../datasets';
 import type { RuntimeData } from '../runtime-data';
+import { RAW_PIXELS } from './fingerprint-mask';
 
 const LOG_BINDING = '__snoopyScriptLog';
 const DATA_BINDING = '__snoopyData';
@@ -63,6 +66,7 @@ function prelude(name: string, account: string): string {
       get: (id) => ds('get', name, { id }),
       list: (opts) => ds('list', name, { limit: opts && opts.limit }),
     }),
+    pixels: (ctx, x, y, w, h) => ctx.getImageData(x, y, w, h, { ${JSON.stringify(RAW_PIXELS)}: true }),
     log: (...a) => send('info', a), warn: (...a) => send('warn', a), error: (...a) => send('error', a),
     set: (key, value, opts) => data('set', key, { value, ttl: opts && opts.ttl }),
     get: (key) => data('get', key, {}),
