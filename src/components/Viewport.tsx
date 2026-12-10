@@ -1,7 +1,8 @@
 /**
- * 中央视口：内置浏览器的页面由主进程以原生视图叠放在 #view-slot 区域内；这里负责上报区域（Canvas 信息、缩放与采集提示在顶栏）。
+ * 中央视口：内置浏览器的页面由主进程以原生视图叠放在 #view-slot 区域内；这里负责上报区域（缩放与采集提示在顶栏）。
+ * 加载提示（启动浏览器、检查出口、加载页面）画在区域上方的边距里：原生视图盖在区域上，界面元素画不到它上面。
  */
-import { AppWindow, Globe } from 'lucide-react';
+import { AppWindow, Globe, LoaderCircle } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { api } from '../lib/api';
 import { useStore } from '../store';
@@ -33,6 +34,14 @@ export function Viewport() {
 
   return (
     <main className="relative flex min-w-0 flex-1 flex-col bg-[#0a0d14]">
+      {browser.loading && (
+        <div role="status" aria-label="加载中" className="pointer-events-none absolute inset-x-4 top-0 h-4">
+          <div className="absolute inset-x-0 top-0 h-[2px] overflow-hidden rounded-full bg-blue-500/15">
+            <div className="h-full w-1/4 animate-loading-bar rounded-full bg-blue-400" />
+          </div>
+          <span className="absolute top-[3px] left-0 max-w-full truncate text-[11px] leading-[12px] text-slate-400">{browser.loading}</span>
+        </div>
+      )}
       <div ref={slot} id="view-slot" className="relative m-4 min-h-0 flex-1">
         {!embedded && (
           <div className="absolute inset-0 grid place-items-center rounded-lg border border-dashed border-line">
@@ -42,6 +51,11 @@ export function Viewport() {
                   <AppWindow size={36} className="mx-auto mb-3 text-slate-600" />
                   <p className="mb-1 text-slate-300">页面显示在外部 Chrome 窗口中</p>
                   <p className="text-[12px] text-slate-500">采集、画框请在 Chrome 窗口里操作；当前页：{browser.url}</p>
+                </>
+              ) : browser.loading ? (
+                <>
+                  <LoaderCircle size={36} className="mx-auto mb-3 animate-spin text-blue-400" />
+                  <p className="text-slate-300">{browser.loading}</p>
                 </>
               ) : (
                 <>

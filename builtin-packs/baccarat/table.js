@@ -9,7 +9,9 @@
 //   cards    本靴已看到的牌；roundCards  本局的牌（按发牌顺序：闲、庄、闲、庄、补牌）
 //   result / bankerPair / playerPair / bankerPoint  本局开奖
 //   partial  本局没从开局看起；seat  每次进桌都换新值；verified  本靴牌面与开奖都对得上（false 时不能按牌面计算）
-//   caps     厂商能提供什么，如 { cards: true, countdown: true }
+//   caps     厂商能提供什么，如 { cards: true, countdown: true, confirm: true }
+//   myBets   本局平台确认了的注单 { B: 金额, BP: 金额, … }（下注用，核对注有没有下进去；没有确认的协议就不写）
+//   myNet    本局平台结算的输赢（不含返水；下注用，核对平台盈亏；没有就不写）
 //
 // 统一格式（read() 的返回值）：
 //   table / tableName / round / index / shoe / seat
@@ -19,7 +21,7 @@
 //   totals     各方投注额或人数 { B, P, T }；balance 余额
 //   cards      本靴已看到的牌（库「胜率」的 remove() 用），没有为 []
 //   outcome    本局开奖 { result, bankerPair, playerPair, bankerPoint, cards }，未开奖为 null
-//   partial / verified / caps
+//   partial / verified / caps / myBets / myNet（没有为 null）
 
 const KEY = 'table';
 const PHASE = { betting: 'betting', open: 'betting', dealing: 'closed', closed: 'closed', result: 'result', settle: 'result' };
@@ -52,6 +54,8 @@ exports.read = (data, now = Date.now()) => {
     partial: !!t.partial,
     verified: t.verified !== false,
     caps: t.caps && typeof t.caps === 'object' ? t.caps : {},
+    myBets: t.myBets && typeof t.myBets === 'object' ? t.myBets : null,
+    myNet: Number.isFinite(Number(t.myNet)) && t.myNet !== null && t.myNet !== '' ? Number(t.myNet) : null,
   };
 };
 

@@ -9,7 +9,7 @@ import { datasetStats, type DatasetStats, type StatsQuery } from '../shared/data
 import { blockingIssues, callTree, composeConfig, datasetOwners, retargetPack, type Composition } from '../shared/packs';
 import type { ComponentStatuses, OverlayEvent, PickMode } from '../shared/overlay';
 import { acceptedClientHints, clientHintHeaders, sendsClientHints, type BrowserIdentity } from '../shared/devices';
-import { exitProblem, parseExitInfo, regionOf, resolveNetwork, type ExitInfo, type NetworkPlan, type ProxyConfig, type Region } from '../shared/network';
+import { activeProxy, exitProblem, hasLiteralPassword, parseExitInfo, proxyLabel, regionOf, resolveNetwork, type ExitInfo, type NetworkPlan, type ProxyConfig, type Region } from '../shared/network';
 import { createDefaultConfig, NETWORK_DATA_KEY, type Account, type AppConfig, type PackInfo, type UserScript } from '../shared/types';
 import { interpolate, resolveAccount, variablesFor } from '../shared/variables';
 import { DialogGuard } from './browser/dialogs';
@@ -42,6 +42,13 @@ const DATA_PUSH_MS = 200;
 
 /** 内置浏览器的存储分区按方案隔离（登录状态、Cookie 互不影响） */
 /** 内置浏览器的存储分区：按方案、账号隔离登录状态（未配置账号时沿用按方案的分区） */
+const hostOf = (url: string) => {
+  try {
+    return new URL(url).host || url;
+  } catch {
+    return url;
+  }
+};
 const partitionFor = (schemeId: string, accountId: string | null) => (accountId ? `persist:snoopy-${schemeId}-${accountId}` : `persist:snoopy-${schemeId}`);
 
 export class AppController {
@@ -57,6 +64,10 @@ export class AppController {
   /** 运行期间阻止系统休眠 */
   private sleepBlocker: number | null = null;
   private view: WebContentsView | null = null;
+  /** 启动浏览器、检查出口期间的说明（优先于页面加载） */
+  private busy = '';
+  /** 内置浏览器的主框架正在加载的网址（空为没在加载） */
+  private pageLoading = '';
   private viewArea: ViewArea | null = null;
   /** 启动后是否已按视口调整过窗口大小 */
   private windowFitted = false;
@@ -86,6 +97,8 @@ export class AppController {
   private composed: { base: AppConfig; version: number; comp: Composition } | null = null;
   /** 当前会话的代理（应答代理认证用）与认证次数 */
   private proxy: ProxyConfig | null = null;
+  /** 当前浏览器所用代理的名称（直连为空） */
+  private proxyName = '';
   private proxyAuthTries = 0;
   /** 当前会话的出口检查结果 */
   private exit: ExitInfo | null = null;
@@ -426,10 +439,14 @@ export class AppController {
     const { config } = await ws.load(id);
     let includeSecrets = false;
     const secretIds = new Set(config.variables.filter((v) => v.kind === 'secret').map((v) => v.id));
-    if (config.variables.some((v) => v.kind === 'secret' && v.value) || config.accounts.some((a) => Object.entries(a.values).some(([k, v]) => secretIds.has(k) && v))) {
+    if (
+      config.variables.some((v) => v.kind === 'secret' && v.value) ||
+      config.accounts.some((a) => Object.entries(a.values).some(([k, v]) => secretIds.has(k) && v)) ||
+      config.browser.network.proxies.some(hasLiteralPassword)
+    ) {
       const answer = await dialog.showMessageBox(this.win, {
         type: 'question',
-        message: '导出时是否包含密码类变量的值？',
+        message: '导出时是否包含密码类变量的值和代理密码？',
         detail: '不包含时，导入后需重新填写这些密码。方案文件是明文 JSON。',
         buttons: ['不包含', '包含', '取消'],
         defaultId: 0,
@@ -453,7 +470,7 @@ export class AppController {
 
   browserState(): BrowserState {
     const page = this.session?.page;
-    if (!page || page.isClosed()) return { open: false, accountId: this.account?.id };
+    if (!page || page.isClosed()) return { open: false, accountId: this.account?.id, loading: this.busy || undefined };
     return {
       open: true,
       accountId: this.account?.id,
@@ -461,7 +478,8 @@ export class AppController {
       url: page.url(),
       scale: this.session instanceof EmbeddedSession ? this.session.pointerScale : undefined,
       viewport: this.session instanceof EmbeddedSession ? (this.viewSize ?? undefined) : undefined,
-      network: { proxy: this.proxy?.server ?? null, exit: this.exit ?? undefined },
+      network: { proxy: this.proxy?.server ?? null, name: this.proxyName || undefined, exit: this.exit ?? undefined },
+      loading: this.busy || (this.pageLoading ? `正在加载 ${hostOf(this.pageLoading)}…` : undefined),
     };
   }
 
@@ -481,21 +499,34 @@ export class AppController {
    * 不会用错误的出口访问目标网站。
    */
   private async startSession(accountId: string | null): Promise<void> {
+    try {
+      await this.openSession(accountId);
+    } finally {
+      this.busy = '';
+      this.emitBrowserState();
+    }
+  }
+
+  private async openSession(accountId: string | null): Promise<void> {
     const settings = this.config.browser;
     const account = accountId ? resolveAccount(this.config.accounts, accountId) : null;
     const plan = resolveNetwork(settings.network, variablesFor(this.composition().config.variables, account));
+    const profile = activeProxy(settings.network);
     this.sessionAccountId = accountId;
     const region = regionOf(plan, null);
     this.proxy = plan.proxy;
+    this.proxyName = profile ? proxyLabel(profile) : '';
     this.proxyAuthTries = 0;
     this.exit = null;
     this.runtimeData ??= new RuntimeData(() => this.pushRuntimeData());
+    this.busy = '正在启动浏览器…';
+    this.emitBrowserState();
     // 指纹噪声按方案与账号固定：同一账号每次打开结果一致，不同账号各不相同
     const seed = partitionFor(this.ws.activeId, accountId);
     this.session = settings.kind === 'chrome' ? await launchChrome(settings, { seed, proxy: plan.proxy, region }) : await this.openEmbedded(accountId, plan.proxy, region);
     await this.attachPage(this.session);
     const size = settings.responsive && settings.kind === 'builtin' ? '自适应' : `${settings.viewport.width}×${settings.viewport.height}`;
-    this.log('info', `浏览器已启动（${settings.kind === 'chrome' ? '外部 Chrome' : '内置浏览器'}，${settings.pageMode === 'h5' ? 'H5' : 'Web'} 模式，${size}${plan.proxy ? `，代理 ${plan.proxy.server}` : ''}）`);
+    this.log('info', `浏览器已启动（${settings.kind === 'chrome' ? '外部 Chrome' : '内置浏览器'}，${settings.pageMode === 'h5' ? 'H5' : 'Web'} 模式，${size}${profile && plan.proxy ? `，代理「${this.proxyName}」${plan.proxy.server}` : '，直连'}）`);
     this.emitBrowserState();
     if (plan.checkUrl) {
       try {
@@ -506,12 +537,15 @@ export class AppController {
       }
     }
     this.keepAlive.sync();
+    this.busy = '';
     if (settings.url.trim()) await this.navigate(settings.url);
   }
 
   /** 在页面里（经同一代理）访问查 IP 的地址，记下出口；地区不符或时区跟随出口却查不到时报错 */
   private async checkExit(plan: NetworkPlan): Promise<void> {
     const session = this.session!;
+    this.busy = `正在检查出口 IP（经代理「${this.proxyName}」）…`;
+    this.emitBrowserState();
     let exit: ExitInfo;
     try {
       const res = await session.page.goto(plan.checkUrl!, { waitUntil: 'domcontentloaded', timeout: 20_000 });
@@ -659,6 +693,16 @@ export class AppController {
     view.webContents.setWebRTCIPHandlingPolicy(proxy ? WEBRTC_PROXY_ONLY : 'default');
     // 离开页面确认（beforeunload）总是放行，否则会弹原生框卡住跳转
     view.webContents.on('will-prevent-unload', (e) => e.preventDefault());
+    // 加载提示：主框架开始加载新文档到加载结束（页面里点链接跳转也算）
+    view.webContents.on('did-start-navigation', (e) => {
+      if (!e.isMainFrame || e.isSameDocument || e.url.startsWith('about:')) return;
+      this.pageLoading = e.url;
+      this.emitBrowserState();
+    });
+    view.webContents.on('did-stop-loading', () => {
+      this.pageLoading = '';
+      this.emitBrowserState();
+    });
     // 被测页 window.open 时在同一视图中打开
     view.webContents.setWindowOpenHandler(({ url }) => {
       void this.session?.page.goto(url).catch(() => undefined);
@@ -721,6 +765,7 @@ export class AppController {
     this.session = null;
     this.sessionAccountId = null;
     this.proxy = null;
+    this.proxyName = '';
     this.exit = null;
     this.overlay?.dispose();
     this.overlay = null;
@@ -740,6 +785,7 @@ export class AppController {
     this.win.contentView.removeChildView(this.view);
     this.view.webContents.close();
     this.view = null;
+    this.pageLoading = '';
   }
 
   async navigate(rawUrl: string): Promise<void> {

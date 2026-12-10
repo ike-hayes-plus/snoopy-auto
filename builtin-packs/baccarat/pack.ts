@@ -24,6 +24,7 @@ export default {
     number('decks', '副数', '8', '牌靴的副数：在线真人台绝大多数是 8 副（牌靴统计的 maxRank 超过 24 即可排除 6 副）', 1, 8),
     number('tieOdds', '和赔率', '8', '和的净赔率', 0),
     number('pairOdds', '对子赔率', '11', '庄对、闲对的净赔率', 0),
+    number('rebate', '返水', '0', '平台按流水返还的比例（%，如 0.8）。期望含返水；退回的注不算流水。平台对边注不返水时，按实际情况决定填不填', 0, 5),
     number('cut', '切牌剩余', '14', '期望扫描：剩几张换靴（从牌靴统计的 unseen 得到）', 6),
     number('burn', '烧牌', '0', '期望扫描：开靴烧掉、不亮出的张数', 0),
     number('miss', '漏局比例', '0', '期望扫描：漏看的局占几成（0–1）', 0, 1),
@@ -48,7 +49,7 @@ export default {
         title: '当前',
         readouts: [{ label: '开奖记录后更新（期望为下一局，单位 %）', data: '百家乐', fields: ['桌', '靴', '局', '剩余', '完整', '校验', '期望.庄', '期望.闲', '期望.和', '期望.庄对', '期望.闲对'] }],
       },
-      { title: '赔率', controls: ['副数', '和赔率', '对子赔率'] },
+      { title: '赔率', controls: ['副数', '和赔率', '对子赔率', '返水'] },
       {
         title: '切牌深度（只算完整且看到最后一局的靴）',
         stats: { dataset: '牌靴', value: 'unseen', groupBy: '', filter: { field: 'usable', value: 'true' }, chart: false },

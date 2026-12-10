@@ -17,6 +17,7 @@ import { z } from 'zod';
 import type { LoadResult } from './config-store';
 import { loadConfigFile, saveConfigFile, writeJsonAtomic } from './config-store';
 import type { SchemeMeta, WorkspaceState } from '../shared/ipc';
+import { hasLiteralPassword } from '../shared/network';
 import { AppConfigSchema, createDefaultConfig, type AppConfig } from '../shared/types';
 
 const INDEX_FILE = 'app.json';
@@ -164,6 +165,8 @@ export class Workspace {
       const secret = new Set(config.variables.filter((v) => v.kind === 'secret').map((v) => v.id));
       config.variables = config.variables.map((v) => (secret.has(v.id) ? { ...v, value: '' } : v));
       config.accounts = config.accounts.map((a) => ({ ...a, values: Object.fromEntries(Object.entries(a.values).filter(([k]) => !secret.has(k))) }));
+      // 直接写在代理里的密码也去掉；{{变量}} 引用保留
+      config.browser.network.proxies = config.browser.network.proxies.map((p) => (hasLiteralPassword(p) ? { ...p, password: '' } : p));
     }
     await writeJsonAtomic(path, { format: EXPORT_FORMAT, version: 1, name, config });
   }

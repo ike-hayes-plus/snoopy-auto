@@ -6,8 +6,8 @@ describe('AppConfigSchema', () => {
     const c = createDefaultConfig();
     expect(c.version).toBe(1);
     expect(c.browser).toMatchObject({ kind: 'builtin', pageMode: 'h5', viewport: { width: 390, height: 844 }, responsive: false, url: '' });
-    // 网络默认直连、不检查出口，时区语言跟随系统
-    expect(c.browser.network).toMatchObject({ proxy: '', expectCountry: '', timezone: '', language: '' });
+    // 网络默认没有代理、直连
+    expect(c.browser.network).toEqual({ proxies: [], activeProxyId: '', ipCheckUrl: 'https://ipinfo.io/json' });
     expect(c.popup).toEqual({ autoClose: true, rules: [] });
     expect(c.showMarkers).toBe(true);
   });

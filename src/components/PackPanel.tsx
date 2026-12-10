@@ -52,7 +52,7 @@ function Stats({ stats: q }: { stats: NonNullable<Panel['sections'][number]['sta
         <Tile title="记录" value={String(stats.matched)} />
         {stats.value && (
           <>
-            <Tile title={`${q.value} 合计`} value={fmt(stats.value.sum)} />
+            <Tile title={`${q.label || q.value} 合计`} value={fmt(stats.value.sum)} />
             <Tile title="平均" value={fmt(stats.value.avg)} />
           </>
         )}
@@ -98,24 +98,39 @@ function PanelView({ packId, panel }: { packId: string; panel: Panel }) {
     if (a.run === 'stop') await run(() => api().stop());
   };
 
+  /** 一个变量的控件；label 为面板上的名称（普通函数而不是组件：组件每次渲染都会重新挂载，输入框会丢焦点） */
+  const control = (name: string, label: string) => {
+    const v = varByName(name);
+    return (
+      <div key={name} className="flex items-center gap-2" title={v?.description || undefined}>
+        <span className="w-24 shrink-0 truncate text-[12.5px] text-slate-400">{label}</span>
+        {v ? (
+          <VariableValue variable={v} view={view} label={name} value={v.value} onChange={(value) => update((d) => setPackVariable(d, v, value))} />
+        ) : (
+          <span className="text-[12px] text-slate-600">未找到</span>
+        )}
+      </div>
+    );
+  };
+
+  /** 所选的库的参数：名称以“库名去掉前缀 + ·”开头的变量 */
+  const params = (of: string) => {
+    const selector = varByName(of);
+    if (!selector) return <p className="text-[12px] text-slate-600">变量「{of}」未找到</p>;
+    const chosen = selector.value.trim();
+    const short = selector.prefix && chosen.startsWith(selector.prefix) ? chosen.slice(selector.prefix.length) : chosen;
+    const list = short ? view.variables.filter((v) => v.name.trim().startsWith(`${short}·`)) : [];
+    if (!list.length) return <p className="text-[12px] text-slate-500">「{chosen || '（未选）'}」没有参数</p>;
+    return list.map((v) => control(v.name.trim(), v.name.trim().slice(short.length + 1)));
+  };
+
   return (
     <div className="space-y-3 px-4 pb-4">
       {panel.sections.map((s, i) => (
         <div key={i} className="space-y-2 rounded-md border border-line bg-panel-2 p-2.5">
           {s.title && <h3 className="text-[13px] font-semibold text-slate-200">{s.title}</h3>}
-          {s.controls.map((name) => {
-            const v = varByName(name);
-            return (
-              <div key={name} className="flex items-center gap-2" title={v?.description || undefined}>
-                <span className="w-24 shrink-0 truncate text-[12.5px] text-slate-400">{name}</span>
-                {v ? (
-                  <VariableValue variable={v} view={view} label={name} value={v.value} onChange={(value) => update((d) => setPackVariable(d, v, value))} />
-                ) : (
-                  <span className="text-[12px] text-slate-600">未找到</span>
-                )}
-              </div>
-            );
-          })}
+          {s.controls.map((name) => control(name, name))}
+          {s.paramsOf && params(s.paramsOf)}
           {s.observeToggle && (
             <div className="flex items-center gap-2 text-[12.5px] text-slate-400">
               <span className="w-24 shrink-0">观察模式</span>

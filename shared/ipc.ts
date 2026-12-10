@@ -81,8 +81,10 @@ export interface BrowserState {
   scale?: number;
   /** 内置浏览器当前实际视口（自适应时随中央区域变化） */
   viewport?: { width: number; height: number };
-  /** 代理（规范化后的地址，直连为 null）与出口检查结果（没检查为空） */
-  network?: { proxy: string | null; exit?: { ip: string; country: string; timezone: string } };
+  /** 代理（规范化后的地址，直连为 null）、代理的名称与出口检查结果（没检查为空） */
+  network?: { proxy: string | null; name?: string; exit?: { ip: string; country: string; timezone: string } };
+  /** 正在做的事（启动浏览器、检查出口、加载页面），界面显示为加载提示；空闲为空 */
+  loading?: string;
 }
 
 /** 内置浏览器的显示比例：fit 为适应中央区域（最大 100%）；数值超出区域时按适应缩小 */

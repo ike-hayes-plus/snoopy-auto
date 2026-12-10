@@ -108,6 +108,12 @@ exports.exact = (shoe = exports.shoe()) => {
   return { B, P, T, BP: pair, PP: pair, bankerSix: six };
 };
 
+/** 只算对子（很快）：任取两张同牌面的概率，庄对、闲对相同 */
+exports.pair = (shoe) => {
+  const total = shoe.reduce((a, b) => a + b, 0);
+  return total < 2 ? 0 : shoe.reduce((s, n) => s + n * (n - 1), 0) / (total * (total - 1));
+};
+
 /** 随机数（可复现）：同一个 seed 得到同一串结果 */
 exports.rng = (seed = 1) => {
   let a = seed >>> 0;

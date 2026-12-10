@@ -1,10 +1,10 @@
 /**
- * 网络设置的解析：代理地址、出口检查、时区与语言。主进程打开浏览器时用，界面上的即时校验也用。
+ * 网络设置的解析：当前选中的代理（或直连）、出口检查、时区与语言。主进程打开浏览器时用，界面上的即时校验也用。
  *
  * 时区与语言要和出口 IP 对得上（IP 在马尼拉、时区却是上海，是常见的风控信号），
  * 所以时区可以跟随出口检查的结果；语言按设置，同时决定 navigator.language 与 Accept-Language。
  */
-import type { NetworkSettings, Variable } from './types';
+import type { NetworkSettings, ProxyProfile, Variable } from './types';
 import { interpolate } from './variables';
 
 export type ProxyScheme = 'http' | 'https' | 'socks4' | 'socks5';
@@ -80,8 +80,39 @@ export function isValidLanguage(tag: string): boolean {
   }
 }
 
-/** 按变量取值并校验；变量未定义或格式不对时抛出说明 */
+/** 代理密码直接写在代理里（不是只引用 {{变量}}）：导出方案时按密码处理 */
+export const hasLiteralPassword = (p: ProxyProfile) => !!p.password.trim() && !/^(\s*\{\{[^{}]+\}\})+\s*$/.test(p.password);
+
+/** 直连：不检查出口，时区与语言跟随系统 */
+export const DIRECT: NetworkPlan = { proxy: null, checkUrl: null, expect: [], timezone: '', language: '' };
+
+/** 代理在界面和日志里的名称 */
+export const proxyLabel = (p: ProxyProfile) => p.name.trim() || p.proxy.trim() || '未命名代理';
+
+/** 当前选中的代理；直连为 null。选中的代理已被删除时抛出说明（不会悄悄改成直连） */
+export function activeProxy(settings: NetworkSettings): ProxyProfile | null {
+  if (!settings.activeProxyId) return null;
+  const p = settings.proxies.find((x) => x.id === settings.activeProxyId);
+  if (!p) throw new Error('选中的代理已被删除，请在“网络”里重新选择代理或直连');
+  return p;
+}
+
+/** 当前选择（某个代理或直连）按变量取值并校验；变量未定义或格式不对时抛出说明 */
 export function resolveNetwork(settings: NetworkSettings, variables: readonly Variable[]): NetworkPlan {
+  const p = activeProxy(settings);
+  return p ? resolveProxy(p, settings.ipCheckUrl, variables) : DIRECT;
+}
+
+/** 一个代理按变量取值并校验；出错时说明带上代理的名称 */
+export function resolveProxy(profile: ProxyProfile, ipCheckUrl: string, variables: readonly Variable[]): NetworkPlan {
+  try {
+    return resolve(profile, ipCheckUrl, variables);
+  } catch (e) {
+    throw new Error(`代理「${proxyLabel(profile)}」：${(e as Error).message}`);
+  }
+}
+
+function resolve(profile: ProxyProfile, ipCheckUrl: string, variables: readonly Variable[]): NetworkPlan {
   const missing = new Set<string>();
   const fill = (s: string) => {
     const r = interpolate(s, variables);
@@ -89,24 +120,22 @@ export function resolveNetwork(settings: NetworkSettings, variables: readonly Va
     return r.text.trim();
   };
   const v = {
-    proxy: fill(settings.proxy),
-    username: fill(settings.proxyUsername),
-    password: fill(settings.proxyPassword),
-    bypass: fill(settings.proxyBypass),
-    checkUrl: fill(settings.ipCheckUrl),
-    expect: fill(settings.expectCountry),
-    timezone: fill(settings.timezone),
-    language: fill(settings.language),
+    proxy: fill(profile.proxy),
+    username: fill(profile.username),
+    password: fill(profile.password),
+    bypass: fill(profile.bypass),
+    checkUrl: fill(ipCheckUrl),
+    expect: fill(profile.expectCountry),
+    timezone: fill(profile.timezone),
+    language: fill(profile.language),
   };
-  if (missing.size) throw new Error(`网络设置中的变量未定义：${[...missing].join('、')}`);
+  if (missing.size) throw new Error(`变量未定义：${[...missing].join('、')}`);
 
-  let proxy: ProxyConfig | null = null;
-  if (v.proxy) {
-    const p = parseProxy(v.proxy);
-    if (p.scheme.startsWith('socks') && (v.username || v.password)) throw new Error('SOCKS 代理不支持账号密码（Chromium 的限制），请改用 HTTP 代理');
-    if (v.password && !v.username) throw new Error('填了代理密码但没有代理账号');
-    proxy = { ...p, username: v.username, password: v.password, bypass: v.bypass };
-  }
+  if (!v.proxy) throw new Error('没有填代理地址');
+  const p = parseProxy(v.proxy);
+  if (p.scheme.startsWith('socks') && (v.username || v.password)) throw new Error('SOCKS 代理不支持账号密码（Chromium 的限制），请改用 HTTP 代理');
+  if (v.password && !v.username) throw new Error('填了代理密码但没有代理账号');
+  const proxy: ProxyConfig = { ...p, username: v.username, password: v.password, bypass: v.bypass };
 
   const expect = v.expect
     .split(/[\s,，]+/)
@@ -119,11 +148,10 @@ export function resolveNetwork(settings: NetworkSettings, variables: readonly Va
   if (timezone && timezone !== 'auto' && !isValidTimezone(timezone)) throw new Error(`时区无效：${timezone}（应为 IANA 名称，如 Asia/Manila）`);
   if (v.language && !isValidLanguage(v.language)) throw new Error(`语言无效：${v.language}（如 en-PH、zh-CN）`);
 
-  const needCheck = !!proxy || expect.length > 0 || timezone === 'auto';
-  if (needCheck && !v.checkUrl && (expect.length > 0 || timezone === 'auto')) throw new Error('设了期望地区或时区跟随出口，需要填写出口检查地址');
+  if (!v.checkUrl && (expect.length > 0 || timezone === 'auto')) throw new Error('设了期望地区或时区跟随出口，需要填写出口检查地址');
   if (v.checkUrl && !/^https?:\/\//i.test(v.checkUrl)) throw new Error(`出口检查地址应以 http:// 或 https:// 开头：${v.checkUrl}`);
 
-  return { proxy, checkUrl: needCheck && v.checkUrl ? v.checkUrl : null, expect, timezone, language: v.language };
+  return { proxy, checkUrl: v.checkUrl || null, expect, timezone, language: v.language };
 }
 
 const pick = (o: Record<string, unknown>, keys: string[]) => {

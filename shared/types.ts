@@ -402,25 +402,36 @@ export type UserScript = z.infer<typeof UserScriptSchema>;
 // ───────────────────────── 总配置 ─────────────────────────
 
 /**
- * 网络：代理、出口检查、时区与语言。各项都可含 {{变量}}，账号覆盖变量即可让每个账号走自己的代理。
- * - proxy 为空表示直连；代理连不上时页面打不开，不会改用直连。开代理时 WebRTC 只走代理，不暴露本机 IP；
- * - 出口检查：打开浏览器后先访问 ipCheckUrl（返回 JSON：IP、国家、时区），结果写入运行数据 network；
- *   只在开了代理、设了期望地区或时区跟随出口时检查。检查失败或地区不符时浏览器不打开；
+ * 代理：地址、账号密码，以及与它的出口对应的期望地区、时区与语言。各项都可含 {{变量}}，账号覆盖变量即可让每个账号走自己的代理。
+ * - 代理连不上时页面打不开，不会改用直连。开代理时 WebRTC 只走代理，不暴露本机 IP；
+ * - 打开浏览器后先访问出口检查地址（返回 JSON：IP、国家、时区），结果写入运行数据 network；检查失败或地区不符时浏览器不打开；
  * - timezone：空为跟随系统，auto 为跟随出口 IP，或 IANA 名称（如 Asia/Manila）；
  *   language：空为跟随系统，或语言标签（如 en-PH），同时决定 navigator.language 与 Accept-Language。
  */
-export const NetworkSettingsSchema = z.object({
+export const ProxyProfileSchema = z.object({
+  id,
+  name: z.string().default(''),
   /** http://主机:端口、https://…、socks5://主机:端口 */
   proxy: z.string().default(''),
-  proxyUsername: z.string().default(''),
-  proxyPassword: z.string().default(''),
+  username: z.string().default(''),
+  password: z.string().default(''),
   /** 不走代理的地址，逗号分隔（如 *.example.com）；本机地址总是直连 */
-  proxyBypass: z.string().default(''),
-  ipCheckUrl: z.string().default('https://ipinfo.io/json'),
+  bypass: z.string().default(''),
   /** 期望的出口国家或地区代码（如 PH），逗号分隔可填多个；空为不限 */
   expectCountry: z.string().default(''),
   timezone: z.string().default(''),
   language: z.string().default(''),
+});
+export type ProxyProfile = z.infer<typeof ProxyProfileSchema>;
+
+/**
+ * 网络：可以存多个代理，选一个使用或直连（直连不检查出口，时区与语言跟随系统）。切换后下次打开浏览器时生效。
+ */
+export const NetworkSettingsSchema = z.object({
+  proxies: z.array(ProxyProfileSchema).default([]),
+  /** 当前使用的代理 id；空为直连 */
+  activeProxyId: z.string().default(''),
+  ipCheckUrl: z.string().default('https://ipinfo.io/json'),
 });
 export type NetworkSettings = z.infer<typeof NetworkSettingsSchema>;
 
@@ -511,6 +522,11 @@ export const PanelSchema = z.object({
         title: z.string().default(''),
         /** 变量名：按变量类型显示控件，改的是方案里的变量值 */
         controls: z.array(z.string()).default([]),
+        /**
+         * 一个“选库”变量的名称：显示所选的库的参数，即名称以“库名去掉该变量的前缀，再加 ·”开头的变量
+         * （如投注策略选了「策略·按期望」，显示「按期望·阈值」等）
+         */
+        paramsOf: z.string().default(''),
         /** 显示观察模式开关 */
         observeToggle: z.boolean().default(false),
         /** 运行数据的字段，实时刷新；fields 为字段路径（点分），空为整个值 */
@@ -520,6 +536,8 @@ export const PanelSchema = z.object({
           .object({
             dataset: z.string(),
             value: z.string().default(''),
+            /** 数值字段在面板上的名称（默认为字段名） */
+            label: z.string().default(''),
             groupBy: z.string().default(''),
             filter: z.object({ field: z.string(), value: z.string() }).optional(),
             chart: z.boolean().default(false),

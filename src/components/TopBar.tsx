@@ -1,16 +1,18 @@
 /**
  * 顶部栏：浏览器 / H5 / 分辨率 / 网址 / 开关 / 运行控制与状态。
  */
-import { Eye, UserRound, FileCode2, FolderOpen, Globe, Layers, Monitor, Pause, Play, Power, ShieldCheck, Square, StepForward, X, ZoomIn } from 'lucide-react';
+import { Eraser, Eye, UserRound, FileCode2, FolderOpen, Globe, Layers, Monitor, Pause, Play, Power, ShieldCheck, Square, StepForward, X, ZoomIn } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { DEVICE_PRESETS } from '../../shared/devices';
 import { VIEW_ZOOMS, type ViewZoom } from '../../shared/ipc';
 import type { BrowserSettings } from '../../shared/types';
+import { proxyLabel } from '../../shared/network';
 import { resolveAccount } from '../../shared/variables';
 import { api } from '../lib/api';
 import { IssuesButton, PackBadge } from './packs-ui';
 import { useStore } from '../store';
 import { NetworkDialog } from './NetworkDialog';
+import { MoreMenu } from './MoreMenu';
 import { Button, cx, Input, NumberInput, Segmented, Select, Toggle } from './ui';
 
 const PICK_HINT = {
@@ -22,6 +24,7 @@ const PICK_HINT = {
 
 const ZOOM_KEY = 'snoopy.viewZoom';
 
+const AUTO_CLOSE_HINT = '识别到“弹窗关闭”规则中的弹窗即自动关闭；测试目标本身是弹窗时请关闭，或在步骤中单独设置';
 const isResponsive = (s: BrowserSettings) => s.responsive && s.kind === 'builtin';
 
 /** 显示比例是本机界面偏好，存在 localStorage，不写入方案 */
@@ -38,12 +41,14 @@ export function TopBar() {
     localStorage.setItem(ZOOM_KEY, String(zoom));
     api().setViewZoom(zoom);
   }, [zoom]);
-  const readyRegion = store.view.canvasRegions.find((r) => statuses[store.runtimeId(r.id)] === 'ready');
   const hasVisibleMarker = Object.values(statuses).includes('ready');
+  const markerNote = config.showMarkers ? (hasVisibleMarker ? '可见' : '等待就绪') : undefined;
   const embedded = browser.open && browser.kind === 'builtin';
   // 选了固定比例但中央区域放不下，实际被缩小
   const shrunk = embedded && !isResponsive(config.browser) && typeof zoom === 'number' && (browser.scale ?? 1) < zoom - 0.005;
   const settings = config.browser;
+  /** 内置浏览器实际的显示比例 */
+  const actual = embedded && browser.scale ? `${Math.round(browser.scale * 100)}%` : '';
   const activeFlow = store.view.flows.find((f) => f.id === config.activeFlowId) ?? store.view.flows[0];
   const idle = runner.status === 'idle';
   const presetKey = `${settings.viewport.width}x${settings.viewport.height}`;
@@ -51,8 +56,16 @@ export function TopBar() {
   const [custom, setCustom] = useState(!isPreset);
   const [networkOpen, setNetworkOpen] = useState(false);
   const exit = browser.network?.exit;
-  // 开着时显示实际出口，关着时显示设置
-  const networkLabel = browser.open ? (exit ? `${exit.country || '?'} ${exit.ip}` : browser.network?.proxy ? '代理' : '直连') : settings.network.proxy.trim() ? '代理' : '直连';
+  const net = settings.network;
+  // 选中的代理已被删除时也显示为直连之外的一项，打开浏览器时会报错
+  const activeMissing = !!net.activeProxyId && !net.proxies.some((p) => p.id === net.activeProxyId);
+
+  /** 切换代理或直连：空闲且浏览器开着时按新设置重开（会先检查出口），运行中则下次打开时生效 */
+  const switchNetwork = async (id: string) => {
+    update((d) => void (d.browser.network.activeProxyId = id));
+    await flush();
+    if (browser.open && idle) await run(() => api().openBrowser());
+  };
   // 浏览器开着时显示会话实际所属的账号（打开时还没有账号则为空）
   const currentAccountId = browser.open ? (browser.accountId ?? '') : (resolveAccount(config.accounts, config.activeAccountId)?.id ?? '');
 
@@ -99,7 +112,7 @@ export function TopBar() {
   return (
     <header className="shrink-0 border-b border-line bg-panel px-4 pt-3 pb-2.5">
       {/* 窗口较窄时运行按钮换到下一行，网址框保留可用宽度 */}
-      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-2">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
         <Segmented
           value={settings.kind}
           disabled={!idle}
@@ -123,7 +136,7 @@ export function TopBar() {
             <Monitor size={14} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-slate-400" />
             <Select
               aria-label="视口尺寸"
-              className="w-[240px] pl-8"
+              className="w-[224px] pl-8"
               disabled={!idle}
               value={isResponsive(settings) ? 'responsive' : custom ? 'custom' : presetKey}
               onChange={(e) => {
@@ -162,19 +175,19 @@ export function TopBar() {
             </>
           )}
           {!isResponsive(settings) && (
-            <div className="relative" title="显示比例只影响中央区域里页面的显示大小，不影响页面本身（本机偏好，不存入方案）">
+            <div className="relative" title={`显示比例只影响中央区域里页面的显示大小，不影响页面本身（本机偏好，不存入方案）${shrunk ? '\n中央区域放不下所选比例，实际已缩小' : ''}`}>
               <ZoomIn size={14} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-slate-400" />
               <Select
                 aria-label="显示比例"
-                className="w-[100px] pl-8"
+                className={cx('w-[128px] pl-8', shrunk && 'text-amber-300')}
                 disabled={settings.kind !== 'builtin'}
                 value={String(zoom)}
                 onChange={(e) => setZoom(e.target.value === 'fit' ? 'fit' : Number(e.target.value))}
               >
-                <option value="fit">适应</option>
+                <option value="fit">适应{zoom === 'fit' && actual ? actual : ''}</option>
                 {VIEW_ZOOMS.map((z) => (
                   <option key={z} value={String(z)}>
-                    {Math.round(z * 100)}%
+                    {Math.round(z * 100)}%{zoom === z && shrunk && actual ? ` → ${actual}` : ''}
                   </option>
                 ))}
               </Select>
@@ -221,7 +234,7 @@ export function TopBar() {
         </Button>
       </div>
 
-      <div className="mt-2.5 flex items-center gap-5 text-[13px]">
+      <div className="mt-2.5 flex items-center gap-4 text-[13px] whitespace-nowrap">
         <div className="flex items-center gap-1.5">
           <FolderOpen size={14} className="text-slate-400" />
           <Select
@@ -256,22 +269,28 @@ export function TopBar() {
           )}
           <Button
             className="h-7 px-2"
-            disabled={!idle}
-            title="清除内置浏览器里当前方案（和账号）的 Cookie、本地存储与缓存。网站页面空白、加载异常时可尝试；登录状态会丢失"
-            onClick={() =>
-              confirm('清除当前方案（和账号）在内置浏览器里的网站数据？\nCookie、本地存储与缓存都会删除，需要重新登录，不可恢复。') && void run(() => api().clearBrowserData())
-            }
-          >
-            清除网站数据
-          </Button>
-          <Button
-            className="h-7 px-2"
-            title={browser.open ? `当前浏览器：${browser.network?.proxy ? `代理 ${browser.network.proxy}` : '直连'}${exit ? `，出口 ${exit.ip}（${exit.country || '未知地区'}${exit.timezone ? `，${exit.timezone}` : ''}）` : ''}` : '代理、出口检查、时区与语言'}
+            aria-label="网络"
+            title={`管理代理、出口检查、时区与语言${browser.open ? `\n当前浏览器：${browser.network?.proxy ? `代理「${browser.network.name ?? ''}」${browser.network.proxy}` : '直连'}${exit ? `，出口 ${exit.ip}（${exit.country || '未知地区'}${exit.timezone ? `，${exit.timezone}` : ''}）` : ''}` : ''}`}
             onClick={() => setNetworkOpen(true)}
           >
             <Globe size={14} className={browser.open && browser.network?.proxy ? 'text-green-400' : 'text-slate-400'} />
-            <span className="max-w-[160px] truncate">{networkLabel}</span>
+            {browser.open && exit && <span className="max-w-[140px] truncate">{`${exit.country || '?'} ${exit.ip}`}</span>}
           </Button>
+          <Select
+            aria-label="代理或直连"
+            className="h-7 w-[130px]"
+            value={net.activeProxyId}
+            title={browser.open ? (idle ? '切换后自动重新打开浏览器' : '流程运行中：切换后下次打开浏览器时生效') : '下次打开浏览器时生效'}
+            onChange={(e) => void switchNetwork(e.target.value)}
+          >
+            <option value="">直连</option>
+            {net.proxies.map((p) => (
+              <option key={p.id} value={p.id}>
+                {proxyLabel(p)}
+              </option>
+            ))}
+            {activeMissing && <option value={net.activeProxyId}>（已删除的代理）</option>}
+          </Select>
           {networkOpen && <NetworkDialog onClose={() => setNetworkOpen(false)} />}
           {config.accounts.length > 0 && (
             <>
@@ -304,20 +323,7 @@ export function TopBar() {
             </>
           )}
         </div>
-        <label className="flex items-center gap-2 text-slate-300">
-          <Layers size={14} className="text-slate-400" />
-          标记框显示
-          <Toggle checked={config.showMarkers} label="标记框显示" onChange={(v) => update((d) => void (d.showMarkers = v))} />
-          {config.showMarkers && <span className="text-[12px] text-slate-500">{hasVisibleMarker ? '可见' : '等待就绪'}</span>}
-        </label>
-        <span className="h-4 w-px bg-line" />
-        <label className="flex items-center gap-2 text-slate-300" title="识别到“弹窗关闭”规则中的弹窗即自动关闭；测试目标本身是弹窗时请关闭，或在步骤中单独设置">
-          <ShieldCheck size={14} className="text-slate-400" />
-          遮挡自动关弹窗
-          <Toggle color="blue" checked={config.popup.autoClose} label="遮挡自动关弹窗" onChange={(v) => update((d) => void (d.popup.autoClose = v))} />
-        </label>
-        <span className="h-4 w-px bg-line" />
-        <label className="flex items-center gap-2 text-slate-300" title="开启后，勾选了“受观察模式控制”的步骤只记日志、不执行（如真实下单、提交）；运行中切换立即生效">
+        <label className="flex items-center gap-2 whitespace-nowrap text-slate-300" title="开启后，勾选了“受观察模式控制”的步骤只记日志、不执行（如真实下单、提交）；运行中切换立即生效">
           <Eye size={14} className={config.observeMode ? 'text-amber-300' : 'text-slate-400'} />
           观察模式
           <Toggle color="blue" checked={config.observeMode} label="观察模式" onChange={(v) => update((d) => void (d.observeMode = v))} />
@@ -327,6 +333,52 @@ export function TopBar() {
           <FileCode2 size={14} className="text-blue-400" />
           脚本{store.view.scripts.length > 0 && <span className="text-slate-500">（{store.view.scripts.length}）</span>}
         </Button>
+        {/* 窗口够宽时放外面；窄时收进「更多」（同一时间只出现在一处） */}
+        <label className="hidden items-center gap-1.5 text-slate-300 min-[1360px]:flex" title={`在页面上显示已采集的组件（进入绑定页面、目标加载完成后才显示）${markerNote ? `\n现在：${markerNote}` : ''}`}>
+          <Layers size={14} className="text-slate-400" />
+          标记框
+          <Toggle checked={config.showMarkers} label="标记框显示" onChange={(v) => update((d) => void (d.showMarkers = v))} />
+        </label>
+        <label className="hidden items-center gap-1.5 text-slate-300 min-[1360px]:flex" title={AUTO_CLOSE_HINT}>
+          <ShieldCheck size={14} className="text-slate-400" />
+          自动关弹窗
+          <Toggle color="blue" checked={config.popup.autoClose} label="遮挡自动关弹窗" onChange={(v) => update((d) => void (d.popup.autoClose = v))} />
+        </label>
+        <MoreMenu
+          sections={[
+            {
+              title: '浏览器',
+              items: [
+                {
+                  icon: <Eraser size={14} />,
+                  label: '清除网站数据…',
+                  title: '清除内置浏览器里当前方案（和账号）的 Cookie、本地存储与缓存。网站页面空白、加载异常时可尝试；登录状态会丢失',
+                  disabled: !idle,
+                  onClick: () =>
+                    confirm('清除当前方案（和账号）在内置浏览器里的网站数据？\nCookie、本地存储与缓存都会删除，需要重新登录，不可恢复。') && void run(() => api().clearBrowserData()),
+                },
+              ],
+            },
+            {
+              title: '显示',
+              className: 'min-[1360px]:hidden',
+              items: [
+                {
+                  icon: <Layers size={14} />,
+                  label: '标记框显示',
+                  note: markerNote,
+                  toggle: { checked: config.showMarkers, onChange: (v) => update((d) => void (d.showMarkers = v)) },
+                },
+                {
+                  icon: <ShieldCheck size={14} />,
+                  label: '遮挡自动关弹窗',
+                  title: AUTO_CLOSE_HINT,
+                  toggle: { checked: config.popup.autoClose, onChange: (v) => update((d) => void (d.popup.autoClose = v)) },
+                },
+              ],
+            },
+          ]}
+        />
         {saveError && (
           <span className="truncate text-[12px] text-red-400" title={saveError}>
             配置未保存：{saveError.split('\n')[0]}
@@ -341,17 +393,7 @@ export function TopBar() {
                 取消
               </Button>
             </span>
-          ) : (
-            <>
-              <span className="flex min-w-0 items-center" title={readyRegion?.canvasSelector}>
-                Canvas：<b className="truncate font-mono font-medium text-slate-200">{readyRegion?.canvasSelector ?? '—'}</b>
-              </span>
-              <span className="shrink-0 whitespace-nowrap">
-                缩放：<b className="font-medium text-slate-200">{browser.scale ? `${Math.round(browser.scale * 100)}%` : '—'}</b>
-                {shrunk && <span className="text-amber-300">（窗口放不下）</span>}
-              </span>
-            </>
-          )}
+          ) : null}
         </div>
         <span className="flex shrink-0 items-center gap-2 text-slate-400" title={runner.status === 'paused' ? runner.error : undefined}>
           状态：

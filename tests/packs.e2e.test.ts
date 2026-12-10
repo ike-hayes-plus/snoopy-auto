@@ -29,13 +29,16 @@ const newShoe = (shoe) => { if (table.shoe !== shoe) Object.assign(table, { shoe
 window.onTable = (msg) => {
   if (msg.type === 'tableInfo') {
     newShoe(msg.shoe);
-    Object.assign(table, { tableId: msg.tableId, tableName: msg.tableName, seat: msg.seat, roundId: msg.roundId, index: msg.index, partial: msg.partial, status: msg.partial ? 'dealing' : 'betting', result: null, roundCards: [] });
+    Object.assign(table, { tableId: msg.tableId, tableName: msg.tableName, seat: msg.seat, roundId: msg.roundId, index: msg.index, partial: msg.partial, status: msg.partial ? 'dealing' : 'betting', result: null, roundCards: [], balance: msg.balance, myBets: null, myNet: null });
   } else if (msg.type === 'newRound') {
     newShoe(msg.shoe);
-    Object.assign(table, { roundId: msg.roundId, index: msg.index, status: 'betting', result: null, roundCards: [], partial: false });
+    Object.assign(table, { roundId: msg.roundId, index: msg.index, status: 'betting', result: null, roundCards: [], partial: false, myBets: null, myNet: null });
+  } else if (msg.type === 'betOk') {
+    if (msg.roundId !== table.roundId) return;
+    Object.assign(table, { myBets: msg.bets, balance: msg.balance });
   } else if (msg.type === 'settle') {
     if (msg.roundId !== table.roundId || table.partial) return;
-    Object.assign(table, { status: 'result', result: msg.result, bankerPoint: msg.bankerPoint, playerPair: msg.playerPair, bankerPair: msg.bankerPair, roundCards: msg.cards });
+    Object.assign(table, { status: 'result', result: msg.result, bankerPoint: msg.bankerPoint, playerPair: msg.playerPair, bankerPair: msg.bankerPair, roundCards: msg.cards, myNet: table.myBets ? msg.myNet : null, balance: msg.balance });
     table.cards = [...table.cards, ...msg.cards];
     table.history = [...table.history, msg.result];
   } else return;
@@ -81,6 +84,28 @@ const VENDOR = PackSchema.parse({
   ],
 });
 
+/** 厂商的下注包：投注区与筹码组件（按「百家乐 · 下注」的命名约定），子流程「进桌下注」 */
+const VENDOR_BET = PackSchema.parse({
+  id: 'db-bet',
+  name: 'DB 多宝 · 下注',
+  requires: ['db', 'baccarat-bet'],
+  domComponents: [
+    ...['B', 'P', 'T', 'BP', 'PP'].map((a, i) => ({ id: `area-${a}`, name: ['庄', '闲', '和', '庄对', '闲对'][i], selector: `#areas button[data-a="${a}"]` })),
+    ...[10, 100].map((v) => ({ id: `chip-${v}`, name: `筹码${v}`, selector: `#chips button[data-v="${v}"]` })),
+  ],
+  flows: [
+    {
+      id: 'bet',
+      name: '进桌下注',
+      repeat: { mode: 'forever', fromStepId: 'rounds' },
+      steps: [
+        { id: 'enter', type: 'click', target: { kind: 'dom', componentId: 'db:enter' } },
+        { id: 'rounds', type: 'runFlow', flowId: 'baccarat-bet:round' },
+      ],
+    },
+  ],
+});
+
 let fx: FixtureServers;
 let packs: PackInfo[];
 let router: DatasetRouter;
@@ -92,6 +117,10 @@ beforeAll(async () => {
   packs = [
     { pack: builtin, builtin: true, revision: 0 },
     { pack: VENDOR, builtin: false, revision: 1 },
+    { pack: VENDOR_BET, builtin: false, revision: 1 },
+    ...loadBuiltins()
+      .packs.filter((p) => p.id === 'baccarat-bet')
+      .map((pack) => ({ pack, builtin: true, revision: 0 })),
   ];
   router = new DatasetRouter(await mkdtemp(join(tmpdir(), 'snoopy-packs-')));
   // 第 1 靴只有 4 局，看完后接着看到第 2 靴的第 1 局
@@ -140,7 +169,7 @@ async function platform(schemeId: string, input: unknown) {
       await new Promise((r) => setTimeout(r, 100));
     }
   };
-  const frame = () => session.page.frames().find((f) => f.url().endsWith('/vendor.html'))!;
+  const frame = () => session.page.frames().find((f) => new URL(f.url()).pathname === '/vendor.html')!;
   return { runner, session, text, until, frame, runtime };
 }
 
@@ -255,4 +284,71 @@ describe('两个平台引用同一个厂商包', () => {
     await p.runner.stop();
     await run;
   }, 90_000);
+});
+
+describe('下注', () => {
+  const scheme = (observeMode: boolean) => ({
+    ...BASE,
+    observeMode,
+    variables: [
+      { id: 'h', name: 'host', value: fx.host },
+      // 返水 2%：庄的期望总是为正，每局都有价值注（凯利、半凯利、专用本金 10000 → 约 43，按筹码往下取为 40）
+      { id: 'r', name: '返水', value: '2' },
+      { id: 'a', name: '按期望·投注区', value: '庄' },
+      { id: 'c', name: '筹码面额', value: '10,100' },
+      { id: 't', name: '最短倒计时', value: '0' },
+    ],
+    packs: [{ id: 'baccarat' }, { id: 'baccarat-bet' }, { id: 'db', framePath: [] }, { id: 'db-bet', framePath: [] }],
+    flows: [
+      {
+        id: 'main',
+        name: '平台',
+        repeat: { mode: 'once', fromStepId: 'bet' },
+        steps: [
+          { id: 'open', type: 'navigate', url: '{{host}}/vendor.html?half=2500' },
+          { id: 'bet', type: 'runFlow', flowId: 'db-bet:bet' },
+        ],
+      },
+    ],
+  });
+  const rows = (mode: string) => router.rows('投注', 1000).map((r) => r.row as Record<string, unknown>).filter((r) => r.mode === mode);
+
+  it('实盘：点筹码和投注区下注，平台确认并结算，平台盈亏与计算盈亏一致；没有确认时风控暂停，解除后接着下', async () => {
+    const p = await platform('c', scheme(false));
+    const run = p.runner.start('main');
+    await p.until('结算两局', () => rows('实盘').filter((r) => r.result).length >= 2, 30_000);
+    for (const r of rows('实盘').filter((r) => r.result)) {
+      expect(r).toMatchObject({ confirmed: true, amount: 40, bets: [{ area: 'B', amount: 40 }], platformBets: { B: 40 } });
+      expect(r.platformNet).toBe(r.net);
+    }
+    const placed = (await p.frame().evaluate('window.placed')) as { area: string; chip: number; betting: boolean }[];
+    expect(placed.every((x) => x.area === 'B' && x.chip === 10 && x.betting)).toBe(true);
+    expect(p.runtime.get('下注成绩')?.value).toMatchObject({ 实盘: { 未确认: 0 } });
+
+    // 平台不确认：风控暂停（等人工处理），面板上解除后接着下
+    await p.frame().evaluate('window.rejectBets = true');
+    await p.until('风控暂停', () => p.runner.getState().status === 'paused', 30_000);
+    expect(p.runtime.get('风控')?.value).toMatchObject({ 暂停: true, 原因: expect.stringMatching(/没有得到平台确认/) });
+    expect(p.text()).toMatch(/风控暂停（查清原因后在面板上解除）/);
+    await p.frame().evaluate('window.rejectBets = false');
+    const before = new Set(rows('实盘').map((r) => r.round));
+    p.runtime.set('风控', { 暂停: false });
+    await p.until('解除后接着下', () => rows('实盘').some((r) => !before.has(r.round) && r.confirmed === true), 30_000);
+    expect(p.runner.getState().status).toBe('running');
+
+    await p.runner.stop();
+    await run;
+  }, 120_000);
+
+  it('纸面（观察模式）：照常决策、记录、结算，但不点击', async () => {
+    const p = await platform('d', scheme(true));
+    const run = p.runner.start('main');
+    await p.until('纸面结算一局', () => rows('纸面').some((r) => r.result), 30_000);
+    expect(await p.frame().evaluate('window.placed.length')).toBe(0);
+    expect(rows('纸面').find((r) => r.result)).toMatchObject({ amount: 40, net: expect.any(Number) });
+    expect(rows('纸面').find((r) => r.result)?.confirmed).toBeUndefined();
+    expect(p.text()).toMatch(/满足执行要求但未执行/);
+    await p.runner.stop();
+    await run;
+  }, 60_000);
 });

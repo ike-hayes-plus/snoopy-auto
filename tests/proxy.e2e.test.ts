@@ -53,6 +53,12 @@ function site(req: IncomingMessage, res: ServerResponse, path: string, reports: 
       reports.push(JSON.parse(body) as Report);
       res.end('ok');
     });
+  } else if (path === '/slow') {
+    // 慢网站：3 秒后才返回页面，用来看加载提示
+    setTimeout(() => {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      res.end('<!doctype html><body>slow</body>');
+    }, 3000);
   } else {
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
     res.end(PAGE);
@@ -140,8 +146,17 @@ describe('内置浏览器', () => {
     await app?.close();
   });
 
+  /** 两个代理：「测试代理」按 profile 设置，「备用」指向一个不存在的地址；selected 为选中的代理 id（空为直连） */
+  const network = (profile: Record<string, string>, selected = 'p1') => ({
+    proxies: [
+      { id: 'p1', name: '测试代理', ...profile },
+      { id: 'p2', name: '备用', proxy: 'http://127.0.0.1:9' },
+    ],
+    activeProxyId: selected,
+    ipCheckUrl: 'http://check.test/json',
+  });
   /** 保存配置并打开浏览器；返回打开的错误（成功为空） */
-  const open = (network: Record<string, string>, url = 'http://site.test/') =>
+  const open = (network: Record<string, unknown>, url = 'http://site.test/') =>
     ui.evaluate(
       async (c) => {
         const s = (window as any).snoopy;
@@ -161,18 +176,10 @@ describe('内置浏览器', () => {
 
   it('经代理访问：认证、出口检查、时区跟随出口、语言、WebRTC 不走代理外', async () => {
     const before = proxy.reports.length;
-    const error = await open({
-      proxy: proxy.url,
-      proxyUsername: 'alice',
-      proxyPassword: '{{代理密码}}',
-      ipCheckUrl: 'http://check.test/json',
-      expectCountry: 'PH',
-      timezone: 'auto',
-      language: 'en-PH',
-    });
+    const error = await open(network({ proxy: proxy.url, username: 'alice', password: '{{代理密码}}', expectCountry: 'PH', timezone: 'auto', language: 'en-PH' }));
     expect(error).toBe('');
     expect(proxy.challenged).toBeGreaterThan(0); // 先被要求认证，再带上账号密码
-    expect((await state()).network).toEqual({ proxy: proxy.url, exit: { ip: EXIT.ip, country: 'PH', timezone: 'Asia/Manila' } });
+    expect((await state()).network).toEqual({ proxy: proxy.url, name: '测试代理', exit: { ip: EXIT.ip, country: 'PH', timezone: 'Asia/Manila' } });
 
     const report = await waitFor(() => proxy.reports[before]);
     expect(report.page).toEqual({ tz: 'Asia/Manila', lang: 'en-PH', langs: 'en-PH,en', loc: 'en-PH' });
@@ -186,33 +193,53 @@ describe('内置浏览器', () => {
 
   it('出口不在期望地区：浏览器不打开，也不访问目标网站', async () => {
     const before = proxy.requests.filter((r) => r.host === 'site.test').length;
-    const error = await open({ proxy: proxy.url, proxyUsername: 'alice', proxyPassword: 'p@ss', ipCheckUrl: 'http://check.test/json', expectCountry: 'SG' });
+    const error = await open(network({ proxy: proxy.url, username: 'alice', password: 'p@ss', expectCountry: 'SG' }));
     expect(error).toContain('不是期望的 SG');
     expect((await state()).open).toBe(false);
     expect(proxy.requests.filter((r) => r.host === 'site.test').length).toBe(before);
   }, 60_000);
 
   it('代理密码不对、代理连不上：出口检查失败，不会改用直连', async () => {
-    expect(await open({ proxy: proxy.url, proxyUsername: 'alice', proxyPassword: 'wrong', ipCheckUrl: 'http://check.test/json' })).toContain('出口检查失败');
+    expect(await open(network({ proxy: proxy.url, username: 'alice', password: 'wrong' }))).toContain('出口检查失败');
     expect((await state()).open).toBe(false);
 
     const dead = createServer();
     const port = await listen(dead);
     await new Promise((r) => dead.close(r));
     const before = direct.reports.length;
-    expect(await open({ proxy: `http://127.0.0.1:${port}`, ipCheckUrl: 'http://check.test/json' }, direct.url)).toContain('出口检查失败');
+    expect(await open(network({ proxy: `http://127.0.0.1:${port}` }), direct.url)).toContain('出口检查失败');
     expect((await state()).open).toBe(false);
     expect(direct.reports.length).toBe(before);
   }, 60_000);
 
-  it('直连时设置照旧：时区、语言按指定，WebRTC 不受限', async () => {
+  it('切换为直连：代理都还在，但不走代理、不查出口，时区跟随系统，WebRTC 不受限；选中的代理已被删除时不打开', async () => {
     const before = direct.reports.length;
-    expect(await open({ timezone: 'Asia/Tokyo', language: 'ja-JP' }, direct.url)).toBe('');
+    const checks = proxy.requests.length;
+    const profile = { proxy: proxy.url, username: 'alice', password: 'p@ss', timezone: 'Asia/Tokyo', language: 'ja-JP' };
+    expect(await open(network(profile, ''), direct.url)).toBe('');
     expect((await state()).network).toEqual({ proxy: null });
     const report = await waitFor(() => direct.reports[before]);
-    expect(report.page).toMatchObject({ tz: 'Asia/Tokyo', lang: 'ja-JP' });
-    expect(report.worker).toMatchObject({ tz: 'Asia/Tokyo', lang: 'ja-JP' });
+    const system = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    expect(report.page.tz).toBe(system);
+    expect(report.worker.tz).toBe(system);
     expect(report.candidates).toBeGreaterThan(0);
+    expect(proxy.requests.length).toBe(checks);
+
+    expect(await open(network(profile, 'gone'), direct.url)).toContain('选中的代理已被删除');
+    expect((await state()).open).toBe(false);
+  }, 60_000);
+
+  it('加载提示：页面加载期间显示正在加载哪个网站，加载完消失', async () => {
+    expect(await open(network({}, ''), direct.url)).toBe('');
+    const status = ui.getByRole('status', { name: '加载中' });
+    await expect.poll(() => status.count()).toBe(0);
+    const host = new URL(direct.url).host;
+    const going = ui.evaluate((u) => (window as any).snoopy.navigate(u), `${direct.url}slow`);
+    await expect.poll(() => status.textContent(), { timeout: 2000 }).toBe(`正在加载 ${host}…`);
+    expect((await state()).loading).toBe(`正在加载 ${host}…`);
+    await going;
+    await expect.poll(() => status.count(), { timeout: 5000 }).toBe(0);
+    expect((await state()).loading).toBeUndefined();
   }, 60_000);
 });
 

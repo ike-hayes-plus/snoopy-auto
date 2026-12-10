@@ -1,14 +1,24 @@
 <!doctype html>
 <html>
 <!-- 模拟厂商台桌页：进桌后按固定节奏发牌，通过 window.onTable(消息) 推送（由厂商包的页面脚本接收）。
-     测试控制：remind() 弹出不下注提醒、kick() 移出桌台（之后 1 秒内重新进桌也要等到那时才恢复推送）、stall(true) 停止推送 -->
+     测试控制：remind() 弹出不下注提醒、kick() 移出桌台（之后 1 秒内重新进桌也要等到那时才恢复推送）、stall(true) 停止推送、
+     rejectBets = true 时下注不确认。下注：先点筹码再点投注区，下注阶段内有效，确认后推送 betOk；开奖时推送本局平台输赢 myNet 与余额。
+     网址参数 half 为每局下注、开奖各多少毫秒（默认 300） -->
 <body>
   <div id="lobby"><button id="enter" style="width:120px;height:40px">进桌</button></div>
-  <div id="table" hidden><span id="status"></span></div>
+  <div id="table" hidden>
+    <span id="status"></span>
+    <div id="areas"><button data-a="B">庄</button><button data-a="P">闲</button><button data-a="T">和</button><button data-a="BP">庄对</button><button data-a="PP">闲对</button></div>
+    <div id="chips"><button data-v="10">10</button><button data-v="100">100</button></div>
+  </div>
   <div id="reminder" hidden style="position:fixed;top:40px;left:20px;background:#ffd;padding:12px">多局未下注 <button class="close">知道了</button></div>
   <script>
     const SHOES = __ROUNDS__;
-    const HALF = 300; // 每局：下注 300ms，开奖 300ms
+    const HALF = Number(new URLSearchParams(location.search).get('half')) || 300; // 每局：下注、开奖各 HALF 毫秒
+    const ODDS = { B: 0.95, P: 1, T: 8, BP: 11, PP: 11 };
+    let balance = 10000, chip = 0, pending = {};
+    window.placed = []; // 页面收到的每一下投注（测试核对）
+    window.rejectBets = false;
     const seq = SHOES.flatMap((s) => s.rounds.map((r, i) => ({ ...r, shoe: s.shoe, index: i + 1, roundId: `${s.shoe}-${i + 1}` })));
     const t0 = Date.now();
     let seated = false, stalled = false, seat = 0, last = -1, kickedAt = 0;
@@ -26,21 +36,46 @@
       const r = seq[Math.floor(k / 2)];
       if (!r) return;
       $('status').textContent = `${r.roundId} ${k % 2 ? '开奖' : '下注'}`;
-      if (k % 2 === 0) send({ type: 'newRound', shoe: r.shoe, roundId: r.roundId, index: r.index });
-      else send({ type: 'settle', roundId: r.roundId, result: r.result, cards: r.cards, bankerPoint: r.bankerPoint, playerPair: r.playerPair, bankerPair: r.bankerPair });
+      if (k % 2 === 0) {
+        pending = {};
+        send({ type: 'newRound', shoe: r.shoe, roundId: r.roundId, index: r.index });
+      } else {
+        // 平台结算：庄闲开和退回
+        let net = 0;
+        for (const [a, amt] of Object.entries(pending)) {
+          const win = a === 'BP' ? r.bankerPair : a === 'PP' ? r.playerPair : r.result === a;
+          const push = (a === 'B' || a === 'P') && r.result === 'T';
+          const d = push ? 0 : win ? amt * ODDS[a] : -amt;
+          net += d;
+          balance += amt + d;
+        }
+        send({ type: 'settle', roundId: r.roundId, result: r.result, cards: r.cards, bankerPoint: r.bankerPoint, playerPair: r.playerPair, bankerPair: r.bankerPair, myNet: Math.round(net * 100) / 100, balance });
+      }
     }, 20);
     const sit = () => {
       seated = true;
       seat++;
       const k = current();
       const r = seq[Math.floor(k / 2)];
-      send({ type: 'tableInfo', tableId: 'T1', tableName: '1 号桌', seat: `${t0}-${seat}`, shoe: r?.shoe, index: r?.index, roundId: r?.roundId, partial: k % 2 === 1 });
+      send({ type: 'tableInfo', balance, tableId: 'T1', tableName: '1 号桌', seat: `${t0}-${seat}`, shoe: r?.shoe, index: r?.index, roundId: r?.roundId, partial: k % 2 === 1 });
     };
     $('enter').addEventListener('click', () => {
       $('lobby').hidden = true;
       $('table').hidden = false;
       setTimeout(sit, Math.max(0, kickedAt + 1000 - Date.now()));
     });
+    document.querySelectorAll('#chips button').forEach((b) => b.addEventListener('click', () => (chip = Number(b.dataset.v))));
+    document.querySelectorAll('#areas button').forEach((b) =>
+      b.addEventListener('click', () => {
+        const k = current();
+        const r = seq[Math.floor(k / 2)];
+        window.placed.push({ area: b.dataset.a, chip, round: r?.roundId, betting: k % 2 === 0 });
+        if (!seated || !r || k % 2 !== 0 || !chip || window.rejectBets || chip > balance) return;
+        pending[b.dataset.a] = (pending[b.dataset.a] || 0) + chip;
+        balance -= chip;
+        send({ type: 'betOk', roundId: r.roundId, bets: { ...pending }, balance });
+      }),
+    );
     document.querySelector('#reminder .close').addEventListener('click', () => ($('reminder').hidden = true));
     window.remind = () => ($('reminder').hidden = false);
     window.kick = () => {

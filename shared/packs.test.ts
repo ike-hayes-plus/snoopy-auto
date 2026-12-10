@@ -46,7 +46,8 @@ describe('引用字段清单', () => {
   });
 
   it('名字像引用（以 Id 结尾）的字符串字段都标了引用', () => {
-    const ui = new Set(['activeAccountId', 'activeFlowId']);
+    // 方案自己的选择，不指向包里的条目
+    const ui = new Set(['activeAccountId', 'activeFlowId', 'browser.network.activeProxyId']);
     const unmarked = [...listFields(AppConfigSchema), ...listFields(PackSchema)].filter((f) => /Id$/.test(f.path) && !f.meta?.ref && !ui.has(f.path));
     expect(unmarked.map((f) => f.path)).toEqual([]);
   });

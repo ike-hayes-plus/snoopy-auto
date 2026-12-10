@@ -113,7 +113,8 @@ it('初始界面展示预置配置', async () => {
 it('打开内置浏览器后组件状态变为已就绪', async () => {
   await ui.getByRole('button', { name: '打开', exact: true }).click();
   await ui.getByText('已就绪').first().waitFor({ timeout: 15_000 });
-  await expect(ui.getByText('缩放：')).toBeDefined();
+  // 显示比例为“适应”时，下拉里显示实际比例
+  await expect.poll(() => ui.getByLabel('显示比例').locator('option[value="fit"]').textContent()).toMatch(/^适应\d+%$/);
   await ui.screenshot({ path: shot('snoopy-ui-opened.png') });
 }, 30_000);
 
@@ -326,6 +327,53 @@ it('库与计算脚本：在隔离进程中试运行；死循环超时后结束�
   await expect.poll(async () => (await savedConfig()).packs).toEqual([]);
 }, 60_000);
 
+it('网络：存多个代理，顶栏切换代理或直连，选择保存在方案里', async () => {
+  // 先关掉浏览器：测试用的代理地址连不上，空闲时切换会按新设置重开
+  await ui.evaluate(() => (window as any).snoopy.closeBrowser());
+  await ui.getByRole('button', { name: '网络', exact: true }).click();
+  const dlg = ui.getByRole('dialog', { name: '网络' });
+  await dlg.getByRole('button', { name: '新建', exact: true }).click();
+  await dlg.getByLabel(/^名称/).fill('印度移动');
+  await dlg.getByLabel(/^代理地址/).fill('http://127.0.0.1:9');
+  await dlg.getByLabel(/^账号/).fill('user-sid-1');
+  await dlg.getByLabel(/^密码/).fill('pw-literal');
+  await dlg.getByLabel(/^期望地区/).fill('IN');
+  await dlg.getByRole('button', { name: '复制' }).click();
+  await dlg.getByLabel(/^名称/).fill('印度移动 2');
+  await dlg.getByLabel(/^密码/).fill('{{代理密码}}');
+  // 新建、复制都会选中新的那个；点哪个就用哪个、显示哪个的设置
+  expect(await dlg.getByRole('radio', { checked: true }).textContent()).toMatch(/^印度移动 2/);
+  await dlg.getByRole('radio', { name: /^印度移动\s*http/ }).click();
+  expect(await dlg.getByLabel(/^密码/).inputValue()).toBe('pw-literal');
+  // 直连：设置为空且不可编辑
+  await dlg.getByRole('radio', { name: /^直连/ }).click();
+  expect(await dlg.getByLabel(/^名称/).inputValue()).toBe('');
+  expect(await dlg.getByLabel(/^名称/).isDisabled()).toBe(true);
+  expect(await dlg.getByRole('button', { name: '复制' }).isDisabled()).toBe(true);
+  await dlg.getByRole('radio', { name: /^印度移动 2/ }).click();
+  await ui.keyboard.press('Escape');
+
+  const pick = ui.getByLabel('代理或直连');
+  expect(await pick.locator('option').allTextContents()).toEqual(['直连', '印度移动', '印度移动 2']);
+  await expect.poll(async () => (await savedConfig()).browser.network.activeProxyId).not.toBe('');
+  const net = (await savedConfig()).browser.network;
+  expect(net.proxies.map((p) => [p.name, p.proxy, p.username, p.password, p.expectCountry, p.timezone])).toEqual([
+    ['印度移动', 'http://127.0.0.1:9', 'user-sid-1', 'pw-literal', 'IN', 'auto'],
+    ['印度移动 2', 'http://127.0.0.1:9', 'user-sid-1', '{{代理密码}}', 'IN', 'auto'],
+  ]);
+  expect(net.activeProxyId).toBe(net.proxies[1]!.id);
+  expect(await pick.inputValue()).toBe(net.proxies[1]!.id);
+
+  await pick.selectOption({ label: '印度移动' });
+  await expect.poll(async () => (await savedConfig()).browser.network.activeProxyId).toBe(net.proxies[0]!.id);
+  await pick.selectOption({ label: '直连' });
+  await expect.poll(async () => (await savedConfig()).browser.network.activeProxyId).toBe('');
+  expect((await savedConfig()).browser.network.proxies).toHaveLength(2);
+
+  await ui.getByRole('button', { name: '打开', exact: true }).click();
+  await ui.getByText('浏览器已启动').last().waitFor();
+}, 30_000);
+
 it('方案：新建空白方案并切换，切回后配置还在；重命名、导出（不含密码）与导入', async () => {
   await ui.getByRole('button', { name: '管理' }).click();
   await ui.getByLabel('新方案名称').fill('项目 B');
@@ -360,6 +408,9 @@ it('方案：新建空白方案并切换，切回后配置还在；重命名、�
   const exported = await readFile(file, 'utf8');
   expect(exported).toContain('"format": "snoopy-scheme"');
   expect(exported).not.toContain('"value": "secret"');
+  // 直接写在代理里的密码不导出，引用变量的保留
+  expect(exported).not.toContain('pw-literal');
+  expect(exported).toContain('"password": "{{代理密码}}"');
   await ui.getByRole('button', { name: '导入', exact: true }).click();
   await ui.getByText('已导入方案「登录领奖 (2)」').waitFor();
   expect(await nameInputs.count()).toBe(3);

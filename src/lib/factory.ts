@@ -8,6 +8,7 @@ import {
   DomComponentSchema,
   FlowSchema,
   PopupRuleSchema,
+  ProxyProfileSchema,
   RecoveryRuleSchema,
   StepSchema,
   UserScriptSchema,
@@ -19,6 +20,7 @@ import {
   type DomComponent,
   type Flow,
   type PopupRule,
+  type ProxyProfile,
   type RecoveryRule,
   type Step,
   type StepType,
@@ -44,6 +46,10 @@ export function pathOf(url: string | undefined): string {
     return '';
   }
 }
+
+/** 新代理：期望地区留空、时区跟随出口 IP（与出口不一致是常见的风控信号） */
+export const newProxy = (cfg: AppConfig, init: Partial<ProxyProfile> = {}): ProxyProfile =>
+  ProxyProfileSchema.parse({ timezone: 'auto', ...init, id: uid(), name: init.name ?? nextName('代理', cfg.browser.network.proxies) });
 
 export const newAccount = (cfg: AppConfig): Account => AccountSchema.parse({ id: uid(), name: nextName('账号', cfg.accounts) });
 

@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { acceptLanguage, exitProblem, parseExitInfo, parseProxy, regionOf, resolveNetwork } from './network';
+import { acceptLanguage, DIRECT, exitProblem, hasLiteralPassword, parseExitInfo, parseProxy, regionOf, resolveNetwork } from './network';
 import { NetworkSettingsSchema, type Variable } from './types';
 
-const net = (patch: Record<string, string> = {}) => NetworkSettingsSchema.parse(patch);
+/** 选中一个代理「甲」（默认地址 http://h:1）；ipCheckUrl 是所有代理共用的 */
+const net = ({ ipCheckUrl, ...patch }: Record<string, string> = {}) =>
+  NetworkSettingsSchema.parse({ proxies: [{ id: 'p1', name: '甲', proxy: 'http://h:1', ...patch }], activeProxyId: 'p1', ...(ipCheckUrl === undefined ? {} : { ipCheckUrl }) });
 const vars: Variable[] = [
   { id: '1', name: '代理', value: 'http://10.0.0.1:8080', kind: 'text' },
   { id: '2', name: '代理密码', value: 's3cret', kind: 'secret' },
@@ -23,12 +25,21 @@ describe('parseProxy', () => {
 });
 
 describe('resolveNetwork', () => {
-  it('默认直连、不检查', () => {
-    expect(resolveNetwork(net(), [])).toEqual({ proxy: null, checkUrl: null, expect: [], timezone: '', language: '' });
+  it('默认直连、不检查；可以存多个代理，选哪个用哪个，不选为直连', () => {
+    expect(resolveNetwork(NetworkSettingsSchema.parse({}), [])).toEqual({ proxy: null, checkUrl: null, expect: [], timezone: '', language: '' });
+    const two = NetworkSettingsSchema.parse({ proxies: [{ id: 'a', proxy: 'http://a:1' }, { id: 'b', proxy: 'http://b:2', expectCountry: 'IN' }] });
+    expect(resolveNetwork(two, [])).toBe(DIRECT);
+    expect(resolveNetwork({ ...two, activeProxyId: 'b' }, [])).toMatchObject({ proxy: { server: 'http://b:2' }, expect: ['IN'] });
+    expect(resolveNetwork({ ...two, activeProxyId: 'a' }, [])).toMatchObject({ proxy: { server: 'http://a:1' }, expect: [] });
+  });
+
+  it('选中的代理已被删除、代理没有地址：报错（不会悄悄改成直连），说明带上代理名称', () => {
+    expect(() => resolveNetwork(NetworkSettingsSchema.parse({ activeProxyId: 'gone' }), [])).toThrow('选中的代理已被删除');
+    expect(() => resolveNetwork(net({ proxy: '' }), [])).toThrow('代理「甲」：没有填代理地址');
   });
 
   it('代理按变量取值，开代理即检查出口', () => {
-    const plan = resolveNetwork(net({ proxy: '{{代理}}', proxyUsername: 'u', proxyPassword: '{{代理密码}}', proxyBypass: '*.local.test' }), vars);
+    const plan = resolveNetwork(net({ proxy: '{{代理}}', username: 'u', password: '{{代理密码}}', bypass: '*.local.test' }), vars);
     expect(plan.proxy).toMatchObject({ server: 'http://10.0.0.1:8080', username: 'u', password: 's3cret', bypass: '*.local.test' });
     expect(plan.checkUrl).toBe('https://ipinfo.io/json');
   });
@@ -38,8 +49,8 @@ describe('resolveNetwork', () => {
   });
 
   it('SOCKS 带账号密码、只有密码都报错', () => {
-    expect(() => resolveNetwork(net({ proxy: 'socks5://h:1080', proxyUsername: 'u' }), [])).toThrow('SOCKS 代理不支持账号密码');
-    expect(() => resolveNetwork(net({ proxy: 'http://h:1', proxyPassword: 'p' }), [])).toThrow('没有代理账号');
+    expect(() => resolveNetwork(net({ proxy: 'socks5://h:1080', username: 'u' }), [])).toThrow('SOCKS 代理不支持账号密码');
+    expect(() => resolveNetwork(net({ password: 'p' }), [])).toThrow('没有代理账号');
   });
 
   it('期望地区、时区、语言校验', () => {
@@ -48,14 +59,22 @@ describe('resolveNetwork', () => {
     expect(resolveNetwork(net({ timezone: 'AUTO' }), []).timezone).toBe('auto');
     expect(() => resolveNetwork(net({ timezone: 'Mars/Base' }), [])).toThrow('时区无效');
     expect(() => resolveNetwork(net({ language: 'not a tag' }), [])).toThrow('语言无效');
-    expect(resolveNetwork(net({ timezone: 'Asia/Manila', language: 'en-PH' }), [])).toMatchObject({ timezone: 'Asia/Manila', language: 'en-PH', checkUrl: null });
+    expect(resolveNetwork(net({ timezone: 'Asia/Manila', language: 'en-PH' }), [])).toMatchObject({ timezone: 'Asia/Manila', language: 'en-PH', checkUrl: 'https://ipinfo.io/json' });
   });
 
   it('期望地区或时区跟随出口时必须能检查；只开代理时可以不检查', () => {
     expect(() => resolveNetwork(net({ expectCountry: 'PH', ipCheckUrl: '' }), [])).toThrow('需要填写出口检查地址');
     expect(() => resolveNetwork(net({ timezone: 'auto', ipCheckUrl: '' }), [])).toThrow('需要填写出口检查地址');
-    expect(resolveNetwork(net({ proxy: 'http://h:1', ipCheckUrl: '' }), []).checkUrl).toBeNull();
+    expect(resolveNetwork(net({ ipCheckUrl: '' }), []).checkUrl).toBeNull();
     expect(() => resolveNetwork(net({ expectCountry: 'PH', ipCheckUrl: 'ipinfo.io' }), [])).toThrow('http://');
+  });
+});
+
+describe('hasLiteralPassword', () => {
+  it('只引用变量的不算，直接写的算', () => {
+    const p = (password: string) => ({ id: 'p', name: '', proxy: '', username: '', password, bypass: '', expectCountry: '', timezone: '', language: '' });
+    expect(['', '  ', '{{代理密码}}', ' {{a}}{{b}} '].map((x) => hasLiteralPassword(p(x)))).toEqual([false, false, false, false]);
+    expect(['p@ss', 'x{{代理密码}}', '{{a}} b'].map((x) => hasLiteralPassword(p(x)))).toEqual([true, true, true]);
   });
 });
 
@@ -84,7 +103,7 @@ describe('exitProblem / regionOf', () => {
 
   it('时区跟随出口，语言按设置', () => {
     expect(regionOf(plan, { ip: '1.2.3.4', country: 'PH', timezone: 'Asia/Manila' })).toEqual({ timezone: 'Asia/Manila', locale: 'en-PH' });
-    expect(regionOf(resolveNetwork(net(), []), null)).toEqual({ timezone: undefined, locale: undefined });
+    expect(regionOf(DIRECT, null)).toEqual({ timezone: undefined, locale: undefined });
   });
 
   it('Accept-Language 补上基础语言', () => {

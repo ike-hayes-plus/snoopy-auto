@@ -8,6 +8,12 @@
   --color-field: #0c121c;
   --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
   --font-mono: "SF Mono", Menlo, Consolas, monospace;
+  /* 加载提示：不确定进度的进度条来回滑动 */
+  --animate-loading-bar: loading-bar 1.2s ease-in-out infinite;
+  @keyframes loading-bar {
+    0% { transform: translateX(-100%); }
+    100% { transform: translateX(350%); }
+  }
 }
 
 html, body, #root { height: 100%; }

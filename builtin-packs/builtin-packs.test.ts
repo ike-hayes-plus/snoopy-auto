@@ -90,6 +90,19 @@ describe('派彩规则与凯利', () => {
     expect(await call("lib('凯利').fraction(lib('派彩规则').bet('B', lib('胜率').exact()))")).toBe(0);
     expect(await call("lib('凯利').stake({ p: 0.6, q: 0.4, b: 1, bankroll: 1000 })")).toBeCloseTo(100, 9); // 半凯利
     expect(await call("lib('凯利').stake({ p: 0.6, q: 0.4, b: 1, bankroll: 1000, scale: 1, max: 150 })")).toBe(150);
+    // 输时只损失 loss（返水）：f = (b·p − loss·q) / (b·loss·(p + q))
+    expect(await call("lib('凯利').fraction({ p: 0.5, q: 0.5, b: 1, loss: 0.9 })")).toBeCloseTo((0.5 - 0.45) / 0.9, 12);
+  });
+
+  it('返水：期望含返水、game 不含；1.2% 返水时庄的期望转正；方差', async () => {
+    const r = await call<{ ev: number; game: number; b: number; loss: number; variance: number }>("lib('派彩规则').bet('B', lib('胜率').exact(), lib('派彩规则').rules({ 返水: '1.2' }))");
+    expect(r.game).toBeCloseTo(-0.010579, 5);
+    expect(r.ev).toBeGreaterThan(0);
+    expect(r.ev).toBeCloseTo(-0.010579 + 0.012 * (1 - 0.095156), 5);
+    expect([r.b, r.loss]).toEqual([0.962, 0.988]);
+    const pp = await call<{ variance: number; game: number }>("lib('派彩规则').bet('PP', lib('胜率').exact())");
+    expect(pp.variance).toBeCloseTo(0.074699 * 121 + (1 - 0.074699) - pp.game ** 2, 4);
+    expect(await call("lib('胜率').pair(lib('胜率').shoe(8))")).toBeCloseTo(0.074699, 6);
   });
 });
 
@@ -178,9 +191,16 @@ describe('形态', () => {
   });
 });
 
-describe('下注决策与投注结算（台桌 → 选边 → 凯利 → 筹码 → 记录 → 结算）', () => {
+describe('下注', () => {
+  const S = BUILTIN.packs.find((p) => p.id === 'baccarat-bet')!;
+  /** 本靴看到的牌：除 A 与 K 外全部发完（8 副），剩下的 64 张里对子的概率约 49%，对子期望很高 */
+  const PAIRS = JSON.stringify(['2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q'].flatMap((r) => Array(32).fill(r)));
   const table = (extra: object = {}) => ({
+    tableId: 'T1',
     roundId: 'r1',
+    index: 10,
+    shoe: 's1',
+    seat: 'a:1',
     status: 'betting',
     endsAt: Date.now() + 20_000,
     history: ['P', 'B', 'B', 'B', 'B'],
@@ -189,39 +209,117 @@ describe('下注决策与投注结算（台桌 → 选边 → 凯利 → 筹码 
     cards: [],
     ...extra,
   });
+  const pairs = (extra: object = {}) => table({ cards: JSON.parse(PAIRS), ...extra });
 
-  it('整靴期望为负：凯利为 0，不下注', async () => {
-    const e = await env();
-    e.data.set('table', table());
-    expect(await e.exec(code('下注决策'))).toEqual({ act: false, reason: expect.stringMatching(/^投庄，胜率 45\.86%，期望 -1\.06%，建议金额 0\.0，不到最小筹码$/) });
+  it('设置：没建的变量取默认值，与包里声明的默认值一致；策略参数按策略名取', async () => {
+    const declared = Object.fromEntries(S.variables.map((v) => [v.name, v.value]));
+    const a = await call("lib('下注').settings({})");
+    const e = await env(declared);
+    expect(await e.exec("return lib('下注').settings(vars);")).toEqual({ ...(a as object), params: { 阈值: '0', 投注区: '庄,闲,和,庄对,闲对' } });
+    expect(Object.keys(await call("lib('下注').DEFAULTS"))).toEqual(expect.arrayContaining(S.variables.filter((v) => !v.name.includes('·') && !v.name.startsWith('回测')).map((v) => v.name)));
+    const s = await (await env({ 投注策略: '策略·形态', '形态·长龙': '5', '按期望·阈值': '1', 凯利倍数: '2', 主注最大: '500', 投注区组件: '庄,闲,和,,' })).exec("return lib('下注').settings(vars);");
+    expect(s).toMatchObject({ strategy: '策略·形态', params: { 长龙: '5' }, kellyScale: 0.5, limits: { main: { min: 10, max: 500 } }, components: { B: '庄', T: '和', BP: '', PP: '' } });
   });
 
-  it('固定注码：生成点击计划并记录；同一局不重复；开奖后结算', async () => {
-    const e = await env({ 固定注码: '237' });
+  it('按期望：整靴不下注；靴尾对子期望高时两个对子都下（凯利、单局上限按比例缩小、只往下取整）', async () => {
+    const e = await env({ '按期望·投注区': '庄对,闲对' });
     e.data.set('table', table());
-    const d = await e.exec(code('下注决策'), true);
-    expect(d).toMatchObject({ act: true, area: 'B', amount: 240, plan: [{ click: '筹码100' }, { click: '庄', times: 2 }, { click: '筹码10' }, { click: '庄', times: 4 }] });
-    expect(e.datasets.get('投注', '甲:r1')?.row).toMatchObject({ area: 'B', amount: 240, want: 237, observing: true, account: '甲' });
+    expect(await e.exec(code('下注决策'))).toEqual({ act: false, reason: '策略没有给出投注' });
+    expect(e.data.get('下注')?.value).toMatchObject({ 模式: '实盘', 决策: '不下注' });
+
+    e.data.set('table', pairs({ roundId: 'r2' }));
+    const d = (await e.exec(code('下注决策'))) as { act: boolean; reason: string; plan: unknown[] };
+    expect(d).toMatchObject({ act: true, bets: [{ area: 'BP', amount: 250 }, { area: 'PP', amount: 250 }] });
+    expect(d.reason).toMatch(/超过单局上限 500，按比例缩小/);
+    expect(d.plan).toEqual([{ click: '筹码100' }, { click: '庄对', times: 2 }, { click: '筹码50' }, { click: '庄对', times: 1 }, { click: '筹码100' }, { click: '闲对', times: 2 }, { click: '筹码50' }, { click: '闲对', times: 1 }]);
+    const rec = e.datasets.get('投注', '甲:T1:r2')!.row as Record<string, unknown>;
+    expect(rec).toMatchObject({ mode: '实盘', strategy: '策略·按期望', sizing: '凯利 × 0.5', amount: 500, balanceBefore: 5000, params: { 投注区: '庄对,闲对' } });
+    expect(rec.ev as number).toBeGreaterThan(200);
     expect(await e.exec(code('下注决策'))).toEqual({ act: false, reason: '本局已有投注记录' });
-
-    expect(await e.exec(code('投注结算'))).toEqual({ act: false, reason: '还没有开奖结果' });
-    e.data.set('table', table({ status: 'result', result: 'banker', bankerPoint: 7 }));
-    expect(await e.exec(code('投注结算'))).toEqual({ round: 'r1', result: 'win', net: 228 });
-    expect(e.datasets.get('投注', '甲:r1')?.row).toMatchObject({ result: 'win', net: 228, outcome: 'B' });
-    expect(await e.exec(code('投注结算'))).toEqual({ act: false, reason: '本局已结算' });
-    expect(e.logs).toContain('[计算「测试」] 第 r1 局开庄，（观察）+228');
   });
 
-  it('不在下注阶段、倒计时不足、没有信号、余额不足时不下注', async () => {
-    const e = await env({ 固定注码: '100' });
-    e.data.set('table', table({ status: 'dealing' }));
-    expect(await e.exec(code('下注决策'))).toMatchObject({ act: false, reason: '不在下注阶段' });
-    e.data.set('table', table({ endsAt: Date.now() + 1000 }));
-    expect(await e.exec(code('下注决策'))).toMatchObject({ act: false, reason: expect.stringMatching(/来不及下注/) });
-    e.data.set('table', table({ history: ['B', 'B', 'P'] }));
-    expect(await e.exec(code('下注决策'))).toMatchObject({ act: false, reason: '没有信号' });
-    e.data.set('table', table({ balance: 5 }));
-    expect(await e.exec(code('下注决策'))).toMatchObject({ act: false, reason: expect.stringMatching(/不到最小筹码/) });
+  it('规则：牌面校验没通过不下价值注；期望为负的娱乐注只在纸面；没有组件的区不下；实盘不超过余额；风控暂停时不下', async () => {
+    const e = await env({ '按期望·投注区': '庄对,闲对' });
+    e.data.set('table', pairs({ verified: false }));
+    expect(await e.exec(code('下注决策'))).toMatchObject({ act: false, reason: expect.stringMatching(/牌面校验没通过/) });
+
+    const f = await env({ 投注策略: '策略·形态', 固定注码: '237' });
+    f.data.set('table', table());
+    expect(await f.exec(code('下注决策'))).toMatchObject({ act: false, reason: '庄：期望为负的注只在观察模式（纸面）下允许' });
+    const paper = await f.exec(code('下注决策'), true);
+    expect(paper).toMatchObject({ act: true, bets: [{ area: 'B', amount: 230 }], reason: expect.stringMatching(/^庄 230（期望 -1\.\d+%，跟龙）/) });
+    expect(f.datasets.get('投注', '甲:T1:r1')?.row).toMatchObject({ mode: '纸面', sizing: '凯利 × 0.5' });
+
+    const g = await env({ '按期望·投注区': '庄对,闲对', 投注区组件: '庄,闲,和,,闲对' });
+    g.data.set('table', pairs({ balance: 100 }));
+    expect(await g.exec(code('下注决策'))).toMatchObject({ act: false, reason: expect.stringMatching(/庄对：没有设置投注区组件.*合计 500 超过平台余额 100/) });
+
+    g.data.set('table', pairs({ status: 'dealing' }));
+    expect(await g.exec(code('下注决策'))).toMatchObject({ reason: '不在下注阶段' });
+    g.data.set('table', pairs({ endsAt: Date.now() + 1000 }));
+    expect(await g.exec(code('下注决策'))).toMatchObject({ reason: expect.stringMatching(/来不及下注/) });
+    g.data.set('风控', { 暂停: true, 原因: '测试' });
+    g.data.set('table', pairs());
+    expect(await g.exec(code('下注决策'))).toMatchObject({ reason: '风控暂停：测试' });
+  });
+
+  it('保活注：同一次进桌连续 N 局没下注时下庄或闲的最小注；换了 seat 重新数', async () => {
+    const e = await env({ 保活间隔: '2', 主注最小: '20', 筹码面额: '10,20' });
+    for (const [round, seat] of [['r1', 'a'], ['r1', 'a'], ['r2', 'a'], ['r3', 'b'], ['r4', 'b']]) {
+      e.data.set('table', table({ roundId: round, seat }));
+      expect(await e.exec(code('下注决策'))).toMatchObject({ act: false });
+    }
+    expect(e.data.get('下注进度')?.value).toEqual({ seat: 'b', round: 'r4', since: 1 });
+    e.data.set('table', table({ roundId: 'r5', seat: 'b' }));
+    expect(await e.exec(code('下注决策'))).toMatchObject({ act: true, bets: [{ area: 'B', amount: 20 }], reason: '庄 20（保活，连续 2 局没下注）' });
+    expect(e.data.get('下注进度')?.value).toMatchObject({ since: 0 });
+  });
+
+  it('投注结算：纸面按开奖结算；实盘核对平台确认与平台盈亏，没有确认时风控暂停，解除后接着下；返水不算退回的注', async () => {
+    const e = await env({ '按期望·投注区': '庄对,闲对', 返水: '1' });
+    e.data.set('table', pairs());
+    await e.exec(code('下注决策'), true);
+    expect(await e.exec(code('投注结算'))).toEqual({ act: false, reason: '还没有开奖结果' });
+    e.data.set('table', pairs({ status: 'result', result: 'B', bankerPair: true, playerPair: false }));
+    expect(await e.exec(code('投注结算'))).toEqual({ round: 'r1', mode: '纸面', net: 2500, rebate: 5 });
+    expect(await e.exec(code('投注结算'))).toEqual({ act: false, reason: '本局已结算' });
+    expect(e.data.get('下注成绩')?.value).toMatchObject({ 纸面: { 局数: 1, 实际: 2500, 返水: 5 }, 实盘: { 局数: 0 } });
+
+    // 实盘：平台确认了同样的注单
+    e.data.set('table', pairs({ roundId: 'r2' }));
+    await e.exec(code('下注决策'));
+    e.data.set('table', pairs({ roundId: 'r2', status: 'result', result: 'T', myBets: { BP: 250, PP: 250 }, myNet: -500 }));
+    expect(await e.exec(code('投注结算'))).toEqual({ round: 'r2', mode: '实盘', net: -500, rebate: 5, confirmed: true, platformNet: -500 });
+    expect(e.data.get('风控')).toBeUndefined();
+
+    // 实盘：平台只确认了一部分 → 风控暂停，下一局不下；解除后接着下
+    e.data.set('table', pairs({ roundId: 'r3' }));
+    await e.exec(code('下注决策'));
+    e.data.set('table', pairs({ roundId: 'r3', status: 'result', result: 'P', myBets: { BP: 250 } }));
+    expect(await e.exec(code('投注结算'))).toMatchObject({ confirmed: false, platformNet: null });
+    expect(e.data.get('风控')?.value).toMatchObject({ 暂停: true, 原因: expect.stringMatching(/第 10 局的注没有得到平台确认/) });
+    expect(e.data.get('下注成绩')?.value).toMatchObject({ 实盘: { 局数: 2, 未确认: 1, 核对局数: 1, 实际: -500 } });
+    e.data.set('table', pairs({ roundId: 'r4' }));
+    expect(await e.exec(code('下注决策'))).toMatchObject({ act: false, reason: expect.stringMatching(/^风控暂停/) });
+    expect(await e.exec(code('解除风控'))).toMatchObject({ 已解除: expect.stringMatching(/没有得到平台确认/) });
+    expect(await e.exec(code('解除风控'))).toEqual({ act: false, reason: '没有风控暂停' });
+    expect(await e.exec(code('下注决策'))).toMatchObject({ act: true });
+
+    // 庄闲注开和退回，不算流水
+    expect(await call("lib('派彩规则').rebate({ area: 'B', amount: 100 }, 'T', { ...lib('派彩规则').RULES, rebate: 0.01 })")).toBe(0);
+    expect(await call("lib('派彩规则').rebate({ area: 'B', amount: 100 }, 'P', { ...lib('派彩规则').RULES, rebate: 0.01 })")).toBe(1);
+  });
+
+  it('实盘平台盈亏比期望低太多（至少 30 局）时风控暂停', async () => {
+    const e = await env({ 偏差暂停线: '2' });
+    for (let i = 0; i < 30; i++) e.datasets.add('投注', { id: `甲:T1:x${i}`, account: '甲', mode: '实盘', amount: 100, ev: 1, variance: 100, result: 'B', net: -100, platformNet: -100, confirmed: true });
+    e.datasets.add('投注', { id: '甲:T1:r1', account: '甲', mode: '实盘', bets: [{ area: 'B', amount: 100 }], amount: 100, ev: 1, variance: 100, rebateRate: 0 });
+    e.data.set('table', table({ status: 'result', result: 'P', myBets: { B: 100 }, myNet: -100 }));
+    await e.exec(code('投注结算'));
+    const score = (e.data.get('下注成绩')?.value as { 实盘: { z: number; 核对局数: number } }).实盘;
+    expect(score.核对局数).toBe(31);
+    expect(score.z).toBeLessThan(-2);
+    expect(e.data.get('风控')?.value).toMatchObject({ 暂停: true, 原因: expect.stringMatching(/平台实际盈亏比期望低 \d+\.\d 个标准差（31 局）/) });
   });
 });
 
@@ -268,26 +366,35 @@ describe('统计与回测', () => {
     expect(Math.abs(freq.T! - 0.0952)).toBeLessThan(0.015);
   });
 
-  it('回测：模拟发牌逐局重放策略并结算，写入数据集「回测」；结果可复现', async () => {
-    const e = await env({ 回测靴数: '3', 回测种子: '5', 固定注码: '100' });
-    const a = (await e.exec(code('回测'))) as Record<'count' | 'net' | 'end' | 'run', number>;
-    expect(a).toMatchObject({ source: '模拟', start: 10000 });
-    expect(a.count).toBeGreaterThan(10);
-    expect(a.end).toBe(10000 + a.net);
-    const rows = e.datasets.rows('回测', 5000).map((r) => r.row);
-    expect(rows).toHaveLength(a.count);
-    expect(rows.every((r) => r.amount === 100 && r.run === a.run)).toBe(true);
-    expect(rows.at(-1)!.bankroll).toBe(a.end);
-    const b = (await e.exec(code('回测'))) as Record<'run', number>;
-    expect({ ...b, run: '' }).toEqual({ ...a, run: '' });
-  }, 60_000);
+  it('成绩：期望、实际、标准差、z；按平均优势还差多少局能确认期望为正', async () => {
+    expect(await call('lib("统计").score(100, 50, 30, 2500)')).toEqual({ 期望: 50, 实际: 30, 标准差: 50, z: -0.4, 结论: '还差约 300 局' });
+    expect(await call('lib("统计").score(10, -1, 0, 4)')).toMatchObject({ 结论: '期望不为正' });
+    expect(await call('lib("统计").score(0, 0, 0, 0)')).toMatchObject({ z: null, 结论: '期望不为正' });
+  });
 
-  it('回测：用数据集中的开奖记录；没有记录时不执行', async () => {
-    const e = await env({ 回测数据: '开奖', 固定注码: '50' });
+  it('回测：与实盘同一份决策代码；按期望只在靴尾下注、期望为正；结果可复现；漏局与切牌深度生效', async () => {
+    const e = await env({ 回测靴数: '4', 回测种子: '5', 切牌剩余: '14' });
+    const a = (await e.exec(code('回测'))) as Record<string, number | string>;
+    expect(a).toMatchObject({ source: '模拟', strategy: '策略·按期望', shoes: 4, start: 10000 });
+    expect(a.count as number).toBeGreaterThan(0);
+    expect(a.期望 as number).toBeGreaterThan(0);
+    const rows = e.datasets.rows('回测', 5000).map((r) => r.row as Record<string, unknown>);
+    expect(rows).toHaveLength(a.count as number);
+    expect(rows.every((r) => /^(庄对|闲对|庄|闲|和) \d+/.test(r.areas as string))).toBe(true);
+    expect(rows.at(-1)!.bankroll).toBe(a.end);
+    const b = (await e.exec(code('回测'))) as Record<string, unknown>;
+    expect({ ...b, run: '' }).toEqual({ ...a, run: '' });
+    // 漏看一半的局：看到的局更少
+    const c = (await (await env({ 回测靴数: '4', 回测种子: '5', 漏局比例: '0.5' })).exec(code('回测'))) as Record<string, number>;
+    expect(c.count).toBeLessThan(a.count as number);
+  }, 120_000);
+
+  it('回测：形态策略按固定注码下娱乐注；用数据集中的开奖记录；没有记录时不执行', async () => {
+    const e = await env({ 回测数据: '开奖', 投注策略: '策略·形态', 固定注码: '50' });
     expect(await e.exec(code('回测'))).toEqual({ act: false, reason: '数据集「开奖」没有记录' });
     ['B', 'B', 'B', 'B', 'P', 'T', 'P'].forEach((result, i) => e.datasets.add('开奖', { id: `r${i}`, shoe: 1, result, bankerPoint: 7 }));
     // 长龙 4 局后跟庄：第 5 局开闲 -50；之后不再有信号
-    expect(await e.exec(code('回测'))).toMatchObject({ rounds: 7, count: 1, net: -50, end: 9950 });
+    expect(await e.exec(code('回测'))).toMatchObject({ rounds: 7, count: 1, net: -50, end: 9950, strategy: '策略·形态' });
   });
 });
 
