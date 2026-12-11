@@ -130,8 +130,8 @@ it('原生对话框视为失败：步骤立即失败并按策略重试，失败�
       type: 'wait',
       timeoutMs: 8000,
       onFailure: { policy: 'retry', retries: 1, retryIntervalMs: 100 },
-      // 每 300ms 弹一次，共两次：首次与重试各被打断一次
-      condition: { kind: 'script', expression: "(window.n ??= 0, window.t ??= setInterval(() => { if (window.n++ < 2) alert('网络错误'); }, 300)), false" },
+      // 每 300ms 弹一次（最多 20 次）：首次与重试各被打断一次。只弹两次的话，机器慢时第二次可能落在重试开始之前、被当作旧记录清掉
+      condition: { kind: 'script', expression: "(window.n ??= 0, window.t ??= setInterval(() => { if (window.n++ < 20) alert('网络错误'); }, 300)), false" },
     },
   ]);
   const started = Date.now();
