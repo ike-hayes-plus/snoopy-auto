@@ -11,7 +11,7 @@
 | `pnpm start` | 运行构建产物 |
 | `pnpm typecheck` | 类型检查 |
 | `pnpm test` | 单元测试（`shared/`、`electron/`、`src/` 下的 `*.test.ts`） |
-| `pnpm check-scheme <文件>` | 检查方案文件（格式、引用、子流程调用、缺选择器），不打开浏览器；入口 `electron/cli.ts`，用 Node 运行 `out/main/cli.js` |
+| `pnpm check-scheme <文件>` | 检查方案文件（格式、引用、子流程调用、缺选择器），不打开浏览器；入口 `core/cli.ts`，用 Node 运行 `out/main/cli.js` |
 | `pnpm schema` | 改了 `shared/types.ts` 后重新生成 `docs/scheme.schema.json`（单元测试会核对它与 schema 一致） |
 | `pnpm test:e2e` | 先构建，再用本机 Chrome 与 Electron 跑快的端到端测试（约 2 分钟） |
 | `pnpm test:e2e:full` | 跑全部端到端测试（约 5 分钟）；快慢分组见 `vitest.config.ts` |

@@ -2,7 +2,7 @@
  * 指纹探测页：measure() 取页面、JS 新建的 iframe、专用 / 共享 / Service Worker 的身份与显卡，
  * noise() 取 Canvas / Audio 结果。外部 Chrome 与内置浏览器的指纹端到端共用。
  */
-import { RAW_PIXELS } from '../../electron/browser/fingerprint-mask';
+import { RAW_PIXELS } from '../../core/browser/fingerprint-mask';
 
 /** 在页面或 Worker 里取身份与显卡 */
 export const PROBE = `(async () => {

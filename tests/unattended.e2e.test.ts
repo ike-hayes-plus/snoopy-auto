@@ -7,10 +7,10 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { LogEntry, RunnerState } from '../shared/ipc';
 import { AppConfigSchema, KEEP_ALIVE_DATA_KEY, type AppConfig } from '../shared/types';
-import { launchChrome, type BrowserSession } from '../electron/browser/sessions';
-import { KeepAliveTimer } from '../electron/keep-alive';
-import { FlowRunner } from '../electron/runner/flow-runner';
-import { RuntimeData } from '../electron/runtime-data';
+import { launchChrome, type BrowserSession } from '../core/browser/sessions';
+import { KeepAliveTimer } from '../core/keep-alive';
+import { FlowRunner } from '../core/runner/flow-runner';
+import { RuntimeData } from '../core/runtime-data';
 import { resolveAccount, variablesFor } from '../shared/variables';
 import { startFixtures, type FixtureServers } from './fixtures/server';
 

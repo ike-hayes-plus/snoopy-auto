@@ -8,7 +8,7 @@ import type { AppController } from './app-controller';
 import type { Updater } from './updater';
 import { StatsQuerySchema } from '../shared/dataset-stats';
 import { PACK_ID } from '../shared/types';
-import { MAX_LIST } from './datasets';
+import { MAX_LIST } from '../core/datasets';
 
 const FlowId = z.string().min(1);
 const PickMode = z.enum(['idle', 'pickDom', 'pickCanvas', 'drawRegion', 'record']);

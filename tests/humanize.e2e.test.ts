@@ -9,8 +9,8 @@ import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { launchChrome } from '../electron/browser/sessions';
-import { FlowRunner } from '../electron/runner/flow-runner';
+import { launchChrome } from '../core/browser/sessions';
+import { FlowRunner } from '../core/runner/flow-runner';
 import type { LogEntry } from '../shared/ipc';
 import { AppConfigSchema } from '../shared/types';
 

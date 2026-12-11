@@ -2,8 +2,8 @@
  * 测试用计算宿主：在 Node vm 中安装与沙箱进程相同的运行时，宿主调用走同一套 handleHostCall。
  */
 import vm from 'node:vm';
-import { handleHostCall, type HostCallDeps } from '../../electron/compute/host-calls';
-import { RUNTIME_JS, type ComputeJob, type ComputeOutcome } from '../../electron/compute/runtime';
+import { handleHostCall, type HostCallDeps } from '../../core/compute/host-calls';
+import { RUNTIME_JS, type ComputeJob, type ComputeOutcome } from '../../core/compute/runtime';
 
 export function vmCompute(deps: HostCallDeps, account = '') {
   const jobs = new Map<string, string>();

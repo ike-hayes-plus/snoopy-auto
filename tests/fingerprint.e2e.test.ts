@@ -6,7 +6,7 @@
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { launchChrome, type BrowserSession } from '../electron/browser/sessions';
+import { launchChrome, type BrowserSession } from '../core/browser/sessions';
 import { BrowserSettingsSchema } from '../shared/types';
 import { PAGE, SW } from './fixtures/fingerprint-page';
 

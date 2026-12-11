@@ -7,12 +7,12 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import type { LogEntry } from '../shared/ipc';
 import { AppConfigSchema, type AppConfig } from '../shared/types';
-import { ScriptHost } from '../electron/browser/scripts';
-import { PageBridge } from '../electron/browser/page-bridge';
-import { launchChrome } from '../electron/browser/sessions';
-import { DatasetStore } from '../electron/datasets';
-import { FlowRunner } from '../electron/runner/flow-runner';
-import { RuntimeData } from '../electron/runtime-data';
+import { ScriptHost } from '../core/browser/scripts';
+import { PageBridge } from '../core/browser/page-bridge';
+import { launchChrome } from '../core/browser/sessions';
+import { DatasetStore } from '../core/datasets';
+import { FlowRunner } from '../core/runner/flow-runner';
+import { RuntimeData } from '../core/runtime-data';
 import { startFixtures, type FixtureServers } from './fixtures/server';
 import { vmCompute } from './helpers/compute-vm';
 

@@ -8,8 +8,8 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { LogEntry, RunnerState } from '../shared/ipc';
 import { FlowSchema, StepSchema, type AppConfig, type Flow } from '../shared/types';
-import { launchChrome, type BrowserSession } from '../electron/browser/sessions';
-import { FlowRunner, type FlowRunnerDeps } from '../electron/runner/flow-runner';
+import { launchChrome, type BrowserSession } from '../core/browser/sessions';
+import { FlowRunner, type FlowRunnerDeps } from '../core/runner/flow-runner';
 import { startFixtures, type FixtureServers } from './fixtures/server';
 import { demoConfig } from './fixtures/demo-config';
 

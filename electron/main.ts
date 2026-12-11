@@ -4,9 +4,9 @@ import { fileURLToPath } from 'node:url';
 import { app, BrowserWindow, ipcMain } from 'electron';
 import { IPC } from '../shared/ipc';
 import { AppController } from './app-controller';
-import { resolveDataDir } from './config-store';
+import { resolveDataDir } from '../core/config-store';
 import { isFromUi, registerIpc } from './ipc';
-import { LogSink } from './log-sink';
+import { LogSink } from '../core/log-sink';
 import { Updater } from './updater';
 
 /** 界面页面地址：开发时为 Vite 开发服务器，打包后为本地 index.html */

@@ -12,7 +12,7 @@ import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { BrowserState } from '../shared/ipc';
 import { AppConfigSchema, BrowserSettingsSchema } from '../shared/types';
-import { launchChrome } from '../electron/browser/sessions';
+import { launchChrome } from '../core/browser/sessions';
 
 interface Report {
   page: Probe;

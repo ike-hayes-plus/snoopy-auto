@@ -5,8 +5,8 @@
  */
 import { fileURLToPath } from 'node:url';
 import { BrowserWindow, ipcMain, session } from 'electron';
-import { handleHostCall, type HostCallDeps } from './host-calls';
-import { RUNTIME_JS, type ComputeJob, type ComputeOutcome } from './runtime';
+import { handleHostCall, type HostCallDeps } from '../core/compute/host-calls';
+import { RUNTIME_JS, type ComputeJob, type ComputeOutcome } from '../core/compute/runtime';
 
 const PARTITION = 'snoopy-compute';
 const CHANNEL = 'compute:call';

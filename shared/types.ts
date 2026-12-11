@@ -80,7 +80,7 @@ export const VariableSchema = z.object({
   name: z.string().trim().default(''),
   value: z.string().default(''),
   /**
-   * url 类变量会出现在“从配置网址选择”下拉中；secret 界面掩码、加密存盘（见 electron/secrets.ts）；
+   * url 类变量会出现在“从配置网址选择”下拉中；secret 界面掩码、加密存盘（见 core/secrets.ts）；
    * number：数字输入（min / max）；select：从 options 中选；library：从名称以 prefix 开头的库中选。
    * 值一律是字符串，脚本自己转换
    */

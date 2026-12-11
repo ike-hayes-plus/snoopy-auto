@@ -9,10 +9,13 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
 | 目录 | 内容 |
 |---|---|
 | `shared/` | 配置类型（zod schema 兼作运行时校验）、按 schema 遍历引用字段、包的合成、URL 匹配、Canvas 比例坐标、变量替换、运行数据比较、步骤描述、IPC 与覆盖层协议 |
-| `inject-script/` | 注入被测页面的脚本：命中测试、选择器生成、取色器 / 画框 / 标记框覆盖层 |
-| `electron/` | 主进程：控制器、浏览器会话、覆盖层管理、脚本 / 对话框 / 运行数据、流程执行器、多方案与包的存储 |
+| `inject-script/` | 注入被测页面的脚本：命中测试、选择器生成、取色器 / 画框 / 标记框覆盖层、录制 |
+| `core/` | 引擎，Node 即可运行、不依赖 Electron：浏览器会话、覆盖层管理、脚本 / 对话框 / 运行数据、流程执行器、计算脚本运行时、多方案与包的存储、命令行入口（`core/cli.ts`） |
+| `electron/` | 桌面应用：控制器、IPC、预加载、计算脚本的沙箱宿主、自动更新 |
 | `src/` | 界面（React 三栏工作台） |
 | `build/` | 把 `inject-script/` 打包成脚本字符串的 Vite 插件 |
+
+分层：`shared` ← `core` ← `electron` / `src`，`core/boundary.test.ts` 检查 `core`、`shared` 没有引用 Electron 与界面。
 
 主进程 `AppController` 是状态中枢；IPC 层只接受主界面的调用，并用 zod 校验参数后转发。
 
@@ -30,15 +33,15 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
 - **外部 Chrome**：Playwright 以 `channel: 'chrome'` 启动本机已安装的 Chrome，独立窗口，每次打开都是全新的上下文。Playwright 默认已关闭后台节流。
 - **点击方式**：H5 模式发送触摸点按（浏览器随后合成 click），Web 模式发送鼠标点击。坐标统一为顶层视口 CSS 像素。
 - **已知风险**：远程调试端口（启动时随机分配）只监听本机，但本机其他程序可连上并操控内置浏览器中的页面，也能连到应用自己的界面窗口、经预加载接口读到解密后的配置。与“能读数据目录就能解密密码”是同一信任边界：本机以用户身份运行的程序。README 的「安全说明」写给用户。
-- **反检测**（`browser.antiDetect`，按方案，默认关）：开启时在页面代码之前注入 `electron/browser/fingerprint-mask.ts`：
+- **反检测**（`browser.antiDetect`，按方案，默认关）：开启时在页面代码之前注入 `core/browser/fingerprint-mask.ts`：
   - `navigator.webdriver` 报 false（开了调试端口 Chromium 会置为 true）；WebGL / WebGPU 报机型对应的固定显卡；Canvas / Audio 读数加按账号固定的噪声。
   - 机型的核数与内存（`shared/devices.ts` 的 `hardware`：iPhone / iPad 按 Safari 报 4 核、没有 `deviceMemory`，Android 8 核 8GB），屏幕报机型尺寸（自定义 / 自适应视口时不等于视口）；Safari 身份去掉 `window.chrome` 和 `navigator.userAgentData`；Android 身份 `speechSynthesis.getVoices()` 报空（本机语音一看就不是手机，Android Chrome 语音常为空或稍后才加载）。
   - 改写过的函数是 Proxy：`toString` 显示 `[native code]`，原生抛错时栈不露注入脚本；别的 iframe 的 `toString` 交回函数所属 realm 处理，也看不出来。
   - 收起注入留下的痕迹，见 4.1。
-  - 拟人输入（`electron/runner/humanize.ts`）：执行器的点击 / 输入 / 按键 / 滚动换成真人的方式——落点在目标中间一带正态随机（Canvas 区域按点击点离边距离收窄），触摸按住 60–140ms 带半径与力度（Apple 身份力度 0），鼠标沿贝塞尔曲线移动后按下松开，逐字键入带间隔、清空用全选退格，滚动用 `Input.synthesizeScrollGesture`（滚轮或手指，不带惯性）。鼠标移动要几百毫秒，Web 模式先移到目标再重新定位（重查遮挡、关弹窗）才点。
-  关闭时页面不注入；Worker 仍由 `WorkerMask` 注入同一段脚本以保持与页面一致的机型身份（UA、Client Hints），反检测部分在调用时按当前配置放行。切换后浏览器重开生效。
+  - 拟人输入（`core/runner/humanize.ts`）：执行器的点击 / 输入 / 按键 / 滚动换成真人的方式——落点在目标中间一带正态随机（Canvas 区域按点击点离边距离收窄），触摸按住 60–140ms 带半径与力度（Apple 身份力度 0），鼠标沿贝塞尔曲线移动后按下松开，逐字键入带间隔、清空用全选退格，滚动用 `Input.synthesizeScrollGesture`（滚轮或手指，不带惯性）。鼠标移动要几百毫秒，Web 模式先移到目标再重新定位（重查遮挡、关弹窗）才点。
+  关闭时页面不注入；Worker 仍由 `WorkerMask` 注入同一段脚本以保持与页面一致的机型身份（UA、Client Hints），反检测部分在调用时按当前配置放行。Worker 附加时处于“等待调试器”状态，`WorkerMask` 设好“脚本执行前”断点再放行，停在第一行前注入；Playwright 自己的连接也附加着同一个 Worker，对共享 Worker 会立刻放行，任何一方放行就开跑，所以断点命令最先发（抢在 Playwright 前面），同一 Worker 经两条路径附加时后到的会话等先到的注入完再放行。极端繁忙时仍可能抢输，那个 Worker 就露出真实身份。切换后浏览器重开生效。
 - **已知限制**（README「反检测的已知限制」）：Playwright 必然开启 CDP 的 Runtime 等域，有公开的检测手法（不换打补丁的自动化库就改不掉，不做）；Electron 内核与同版本 Chrome 有少量接口差异；字体、iPhone 身份的语音是本机的；TLS / HTTP2 指纹是 Chromium 的。
-- **反检测自检**（`electron/browser/self-check.ts`，「更多」菜单）：在当前页面打开本机 127.0.0.1 的检测页，查自动化痕迹（webdriver、全局变量、页面元素、关键函数是否像原生、出错栈）和身份自洽（UA / platform / Client Hints / `window.chrome` / 显卡 / 核数内存 / 屏幕 / 触摸，页面、iframe、Worker 一致）。结果显示在页面上并写日志。
+- **反检测自检**（`core/browser/self-check.ts`，「更多」菜单）：在当前页面打开本机 127.0.0.1 的检测页，查自动化痕迹（webdriver、全局变量、页面元素、关键函数是否像原生、出错栈）和身份自洽（UA / platform / Client Hints / `window.chrome` / 显卡 / 核数内存 / 屏幕 / 触摸，页面、iframe、Worker 一致）。结果显示在页面上并写日志。
 
 ## 2.1 网络与代理
 
@@ -76,7 +79,7 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
 
 ## 4.1 页面通道
 
-我们注入页面的代码（标记层、对话框处理、用户脚本的 `snoopy` 对象）都经 `electron/browser/page-bridge.ts` 与主进程通信，页面一侧在 `shared/page-bridge.ts`。
+我们注入页面的代码（标记层、对话框处理、用户脚本的 `snoopy` 对象）都经 `core/browser/page-bridge.ts` 与主进程通信，页面一侧在 `shared/page-bridge.ts`。
 - 每个页面只暴露一个 binding `__snoopyBridge`，消息 `{ ch, id, payload }` 按 `ch`（log / data / dataset / dialog / overlay）分发；`id` 非 0 时主进程算完用 `frame.evaluate` 交回结果，不用 Playwright 自带的返回值。
 - 各段注入代码共用的状态放在 kit 的 `store` 里（标记层接口、对话框策略与原函数、脚本防重复标记、待返回的调用）。
 - 没开反检测：kit 是不可枚举的全局 `__snoopyKit`。
@@ -137,7 +140,7 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
 
 ## 5.2 会话保持
 
-- `electron/keep-alive.ts` 的 `KeepAliveTimer`：随浏览器打开开始计时，关闭时停止；保存配置时只有会话保持设置变化才重新计时。与流程是否运行无关。
+- `core/keep-alive.ts` 的 `KeepAliveTimer`：随浏览器打开开始计时，关闭时停止；保存配置时只有会话保持设置变化才重新计时。与流程是否运行无关。
 - 请求方式在页面内 `fetch(url, { credentials: 'include' })`，自动带上站点 Cookie，相对地址按当前页解析，单次 30 秒超时。
 - 结果写入运行数据 `keepAlive`，供失效规则引用；失败记警告，从失败恢复时记一条提示。
 
@@ -161,11 +164,11 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
 
 ## 7.1 计算脚本
 
-- **宿主**（`electron/compute/host.ts`）：一个隐藏的 BrowserWindow，首次使用时创建。
+- **宿主**（`electron/compute-host.ts`）：一个隐藏的 BrowserWindow，首次使用时创建。
   - 配置：sandbox、contextIsolation、无 Node、独立的非持久分区 `snoopy-compute`。
   - 限制：只放行 `about:` 请求，拒绝一切权限、跳转和新窗口。
   - 预加载（`compute-preload.ts` → `out/preload/compute.cjs`）只暴露 `__snoopyHost(jobId, op, args)`。主进程校验发送方必须是该窗口，任务 id 必须在进行中。
-- **运行时**（`electron/compute/runtime.ts`）：`installRuntime` 的源码作为字符串注入，安装 `__snoopyRun(job)`。
+- **运行时**（`core/compute/runtime.ts`）：`installRuntime` 的源码作为字符串注入，安装 `__snoopyRun(job)`。
   - 库用 `new Function(module, exports, lib, log, warn)` 同步求值，同一次运行内缓存，并检测循环引用。
   - 计算脚本用 AsyncFunction 执行。返回值做 JSON 转换后以 `{ ok, value | error }` 交回，因为 Electron 的 `executeJavaScript` 会丢掉异常详情。
   - 测试在 Node vm 中安装同一段代码（`tests/helpers/compute-vm.ts`）。
@@ -212,7 +215,7 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
 
 ## 9.1 持久数据集
 
-- `electron/datasets.ts` 的 `DatasetStore`，一个目录一个仓库，每个数据集一个 JSONL 文件。每行是一条完整记录 `{ id, at, up, src, row }`，`src` 是首次写入这条记录的方案 id。
+- `core/datasets.ts` 的 `DatasetStore`，一个目录一个仓库，每个数据集一个 JSONL 文件。每行是一条完整记录 `{ id, at, up, src, row }`，`src` 是首次写入这条记录的方案 id。
 - `DatasetRouter` 按名称分发：被引用的包声明了这个名称，就进 `datasets/pack-<包id>/`；否则进 `datasets/<方案id>/`。页面脚本、计算脚本、界面共用这一个路由。方案目录里已有同名数据集时由包接管，界面标“已由包接管”。统计时 `src` 显示为“来源方案”字段，可以筛选。
 - 新增和修改都同步追加一行，应用崩溃也不会丢失已返回的写入。读取时同一 id 以最后一行为准，顺序按首次出现。断电留下的半行会被忽略。
 - 冗余行超过“记录数 × 2 + 100”，或记录数超过上限时，整体重写（先写临时文件再改名），超出上限丢弃最早的记录。
@@ -241,7 +244,7 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
 - **删除**：只把文件改名为 `<id>.deleted-<时间>.json`；不能删除当前方案。
 - **保存**：界面修改 300ms 防抖后自动保存；运行、单步、打开浏览器前与关闭窗口前会先写完。保存带方案 id，切换前的旧保存不会写进新方案。
 - **切换方案**：要求流程空闲；关闭浏览器，原先开着则按新方案设置重新打开；界面整体重新挂载。
-- **密码加密**（`electron/secrets.ts`）：密码类变量的值（含账号覆盖的值）与代理密码写盘前用 AES-256-GCM 加密（`enc:` + base64），`Workspace` 读出时解密，界面、运行与导出拿到的都是明文。密钥是 `secret.key`：防的是方案文件或备份被单独看到、传出去；拿到整个数据目录仍能解密。没用系统钥匙串，因为应用没有 Apple 证书，每次更新后签名都变，macOS 会反复要求输入登录密码授权。
+- **密码加密**（`core/secrets.ts`）：密码类变量的值（含账号覆盖的值）与代理密码写盘前用 AES-256-GCM 加密（`enc:` + base64），`Workspace` 读出时解密，界面、运行与导出拿到的都是明文。密钥是 `secret.key`：防的是方案文件或备份被单独看到、传出去；拿到整个数据目录仍能解密。没用系统钥匙串，因为应用没有 Apple 证书，每次更新后签名都变，macOS 会反复要求输入登录密码授权。
 - **导出 / 导入**：格式为 `{ format: 'snoopy-scheme', version: 1, name, config, packs }`，`packs` 是方案引用的包；可选择不含密码（方案和包里的密码都清空）。导入只接受这个格式：本机没有的包装上，内容相同的不动，同 id 内容不同时询问覆盖（旧文件改名为 `<id>.replaced-<时间>.json`）还是用本机的；方案校验后作为新方案加入。
 
 ## 11. 共享包
@@ -260,13 +263,13 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
 ```
 
 - 包 id 只含小写字母、数字和横线（`PACK_ID`）。`requires` 只用来校验和提示。
-- **存储**（`electron/packs.ts`）：应用本身不带包，包由用户新建、复制、随方案导入，或直接放进文件夹。每个包是 `packs/<id>/`：`pack.json` 里脚本只记元数据和 `file`（相对路径，必须在包文件夹内；也可以直接写 `code`），代码在 `scripts/*.js`。
+- **存储**（`core/packs.ts`）：应用本身不带包，包由用户新建、复制、随方案导入，或直接放进文件夹。每个包是 `packs/<id>/`：`pack.json` 里脚本只记元数据和 `file`（相对路径，必须在包文件夹内；也可以直接写 `code`），代码在 `scripts/*.js`。
   - 保存：先写脚本文件（沿用上次的文件名，git 里看得清改动）、删掉不再引用的，再原子写 `pack.json`；每次保存递增版本号。
   - 监听：`fs.watch` 递归监听 `packs/`（忽略 `.git`），防抖 300ms 重读；内容真变了才递增版本、通知界面。应用自己写的过程中不读。
   - 读不了的包（JSON 坏、格式不符、文件夹名与 id 不一致）只提示（同一问题一次），不改名，继续用上次读到的版本。
   - 删除把文件夹改名为 `<id>.deleted-<时间>`；导入覆盖时旧文件夹改名为 `<id>.replaced-<时间>`（带点的名字不当成包）。
 - **导入确认**：`shared/scheme-file.ts` 的 `codeInScheme` 列出方案文件（含包）里有代码的脚本和条件里的页面表达式，有就弹窗请用户确认来源可信。
-- `electron/packs.ts` 的 `PackStore` 统一读取，经 IPC 发给界面，有改动时推送。“复制”换 id 时用 `retargetPack` 改写包里所有带前缀的引用；当前方案引用着原包时一并改为引用副本。
+- `core/packs.ts` 的 `PackStore` 统一读取，经 IPC 发给界面，有改动时推送。“复制”换 id 时用 `retargetPack` 改写包里所有带前缀的引用；当前方案引用着原包时一并改为引用副本。
 - 引用的先后顺序没有优先级，同名冲突一律列为问题。
 
 ### 11.2 有效配置的合成

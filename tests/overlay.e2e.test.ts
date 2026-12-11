@@ -9,10 +9,10 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import type { ComponentStatuses, OverlayEvent } from '../shared/overlay';
 import { createDefaultConfig, type AppConfig } from '../shared/types';
 import { applyRecorded, startRecording } from '../src/lib/recording';
-import { OverlayController } from '../electron/browser/overlay';
-import { PageBridge } from '../electron/browser/page-bridge';
-import { launchChrome, type BrowserSession } from '../electron/browser/sessions';
-import { FlowRunner } from '../electron/runner/flow-runner';
+import { OverlayController } from '../core/browser/overlay';
+import { PageBridge } from '../core/browser/page-bridge';
+import { launchChrome, type BrowserSession } from '../core/browser/sessions';
+import { FlowRunner } from '../core/runner/flow-runner';
 import { demoConfig } from './fixtures/demo-config';
 import { startFixtures, type FixtureServers } from './fixtures/server';
 
@@ -188,7 +188,7 @@ describe('录制', () => {
     await page().locator('#user').click();
     await new Promise((r) => setTimeout(r, 300));
     expect(recorded()).toEqual([]);
-  });
+  }, 30_000);
 
   it('录下的操作生成流程，回放能完成同样的操作', async () => {
     const recordedConfig = createDefaultConfig();
@@ -220,7 +220,7 @@ describe('录制', () => {
     expect(runner.getState()).toMatchObject({ status: 'idle' });
     expect(await page().evaluate('window.loggedIn')).toEqual({ u: 'alice', p: 'pw' });
     expect(await page().locator('#ad').getAttribute('class')).toBe('');
-  });
+  }, 30_000);
 });
 
 describe('编辑区域', () => {

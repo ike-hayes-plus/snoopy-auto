@@ -3,12 +3,12 @@
  * 后跑自检页。开了反检测时自动化痕迹与身份检查全部通过，挂着的功能照常可用；没开时能查出 webdriver 等痕迹。
  */
 import { afterEach, describe, expect, it } from 'vitest';
-import { DialogGuard } from '../electron/browser/dialogs';
-import { OverlayController } from '../electron/browser/overlay';
-import { PageBridge } from '../electron/browser/page-bridge';
-import { ScriptHost } from '../electron/browser/scripts';
-import { runSelfCheck, type SelfCheckRow } from '../electron/browser/self-check';
-import { launchChrome, type BrowserSession } from '../electron/browser/sessions';
+import { DialogGuard } from '../core/browser/dialogs';
+import { OverlayController } from '../core/browser/overlay';
+import { PageBridge } from '../core/browser/page-bridge';
+import { ScriptHost } from '../core/browser/scripts';
+import { runSelfCheck, type SelfCheckRow } from '../core/browser/self-check';
+import { launchChrome, type BrowserSession } from '../core/browser/sessions';
 import type { LogEntry } from '../shared/ipc';
 import { AppConfigSchema, BrowserSettingsSchema, UserScriptSchema } from '../shared/types';
 

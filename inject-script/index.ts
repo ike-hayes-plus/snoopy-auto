@@ -30,7 +30,7 @@ import type { Size } from '../shared/types';
 import { createRecorder } from './recorder';
 import { selectorFor } from './selector';
 
-/** 主进程注入时在外层定义（见 electron/browser/overlay.ts） */
+/** 主进程注入时在外层定义（见 core/browser/overlay.ts） */
 declare const SNOOPY_BRIDGE_TOKEN: string;
 const bridge = pageBridge(SNOOPY_BRIDGE_TOKEN);
 

@@ -48,8 +48,8 @@ export class WorkerMask {
   private script: string;
   /** 已接管的 Worker：targetId → 负责它的会话 */
   private readonly workerByTarget = new Map<string, string>();
-  /** 负责 Worker 的会话；persistent 为 Service Worker（会重启，断点常驻） */
-  private readonly workerSessions = new Map<string, { targetId: string; persistent: boolean }>();
+  /** 负责 Worker 的会话；persistent 为 Service Worker（会重启，断点常驻）；injected 在首次注入后完成 */
+  private readonly workerSessions = new Map<string, { targetId: string; persistent: boolean; injected: Promise<void>; done(): void }>();
   /** 附加着的页面与 iframe 会话 */
   private readonly pageSessions = new Set<string>();
 
@@ -144,12 +144,16 @@ export class WorkerMask {
     const inScope = this.inScope(target);
     const isWorker = WORKER_TYPES.has(target.type);
     // 同一个 Worker 可能经浏览器与页面两条路径各附加一次，只由先到的会话处理
-    if (!inScope || !isWorker || this.workerByTarget.has(target.targetId)) {
+    const owner = this.workerByTarget.get(target.targetId);
+    if (!inScope || !isWorker || owner) {
       if (inScope && !isWorker) {
         this.pageSessions.add(sessionId);
         await this.setPageIdentity(sessionId).catch(() => undefined);
         await this.send('Target.setAutoAttach', AUTO_ATTACH, sessionId).catch(() => undefined);
       }
+      // 后到的会话若先放行，Worker 会在先到的会话设好断点之前开跑、读到真实身份：等它注入完（最多 3 秒）再放行
+      const injected = owner ? this.workerSessions.get(owner)?.injected : undefined;
+      if (waiting && injected) await Promise.race([injected, new Promise((r) => setTimeout(r, 3000))]);
       if (waiting) await this.send('Runtime.runIfWaitingForDebugger', {}, sessionId).catch(() => undefined);
       // 页面与 iframe 保持附加，以便接管它们之后创建的 Worker
       if (!inScope || isWorker) await this.send('Target.detachFromTarget', { sessionId }).catch(() => undefined);
@@ -159,15 +163,20 @@ export class WorkerMask {
     // 断点一直保留，每次启动都停在第一行脚本前重新注入
     const persistent = target.type === 'service_worker';
     this.workerByTarget.set(target.targetId, sessionId);
-    this.workerSessions.set(sessionId, { targetId: target.targetId, persistent });
+    let done = () => undefined as void;
+    const injected = new Promise<void>((r) => (done = r));
+    this.workerSessions.set(sessionId, { targetId: target.targetId, persistent, injected, done });
     const send = (method: string, params: object = {}) => this.send(method, params, sessionId).catch(() => undefined);
     // Service Worker 暂停在脚本加载之前，还没有执行环境，命令要等放行后才执行：
     // 所以先排好命令再放行，用"脚本执行前"断点停在第一行脚本之前注入，与 DevTools 在 Worker 启动时设断点的做法一致
-    const queued = [this.setWorkerIdentity(sessionId), send('Target.setAutoAttach', AUTO_ATTACH)];
+    // Playwright 自己的调试连接也附加着同一个 Worker，不管理的类型（如共享 Worker）会立刻放行，
+    // 任何一方放行 Worker 就开跑：断点必须抢在前面设好，所以最先发，UA 等其余命令排在后面（注入的脚本也会改写 navigator）
+    const queued: Promise<unknown>[] = [];
     if (waiting || persistent) queued.push(send('Debugger.enable'), send('Debugger.setInstrumentationBreakpoint', { instrumentation: 'beforeScriptExecution' }));
+    queued.push(this.setWorkerIdentity(sessionId), send('Target.setAutoAttach', AUTO_ATTACH));
     if (waiting) queued.push(send('Runtime.runIfWaitingForDebugger'));
     // 附加时已在运行（如上次留下的 Service Worker）：立即补注入；脚本自身防重入，之后断点再停也不会重复改写
-    else queued.push(send('Runtime.evaluate', { expression: this.script }));
+    else queued.push(send('Runtime.evaluate', { expression: this.script }).then(() => done()));
     await Promise.all(queued);
   }
 
@@ -183,6 +192,7 @@ export class WorkerMask {
     const send = (method: string, params: object = {}) => this.send(method, params, sessionId).catch(() => undefined);
     if (reason === 'instrumentation') {
       await send('Runtime.evaluate', { expression: this.script });
+      worker.done();
       if (!worker.persistent) {
         // 专用 / 共享 Worker 只启动一次，注入后关掉调试，避免之后每段脚本都停一下
         await send('Debugger.removeInstrumentationBreakpoint', { instrumentation: 'beforeScriptExecution' });

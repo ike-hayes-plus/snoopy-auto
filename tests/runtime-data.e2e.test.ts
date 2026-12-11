@@ -7,11 +7,11 @@ import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from 'vitest';
 import type { LogEntry } from '../shared/ipc';
 import { AppConfigSchema, StepSchema, type AppConfig } from '../shared/types';
-import { ScriptHost } from '../electron/browser/scripts';
-import { PageBridge } from '../electron/browser/page-bridge';
-import { launchChrome, type BrowserSession } from '../electron/browser/sessions';
-import { FlowRunner } from '../electron/runner/flow-runner';
-import { RuntimeData } from '../electron/runtime-data';
+import { ScriptHost } from '../core/browser/scripts';
+import { PageBridge } from '../core/browser/page-bridge';
+import { launchChrome, type BrowserSession } from '../core/browser/sessions';
+import { FlowRunner } from '../core/runner/flow-runner';
+import { RuntimeData } from '../core/runtime-data';
 import { startFixtures, type FixtureServers } from './fixtures/server';
 
 let fx: FixtureServers;
