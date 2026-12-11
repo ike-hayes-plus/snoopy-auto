@@ -7,7 +7,7 @@
  * - 自动化痕迹：navigator.webdriver 报 false（开了调试端口 Chromium 会置为 true）；页面里本脚本最后注入，
  *   把页面通道与 Playwright 留下的全局收进闭包、从 window 删掉（见 shared/page-bridge.ts），
  *   已被替换的 alert / confirm / prompt 伪装成原生；
- * - 机型：CPU 核数、内存按机型报（Safari 身份没有 deviceMemory 和 window.chrome）；
+ * - 机型：CPU 核数、内存按机型报（Safari 身份没有 deviceMemory 和 window.chrome）；Android 身份不报语音合成的语音；
  * - 显卡：WebGL / WebGL2 的 UNMASKED_VENDOR_WEBGL / UNMASKED_RENDERER_WEBGL 与 WebGPU 适配器信息报固定值；
  * - Canvas：读出像素（getImageData、readPixels、toDataURL、toBlob、convertToBlob）时加噪声；
  * - Audio：AudioBuffer 的采样与 AnalyserNode 的频谱加噪声。
@@ -34,6 +34,8 @@ export interface FingerprintMask {
     hardware?: BrowserIdentity['hardware'];
     /** Safari 身份：去掉 window.chrome */
     safari: boolean;
+    /** 语音合成不报语音（Android 身份：本机是 macOS / Windows 的语音，一看就不是手机） */
+    noVoices: boolean;
   };
   /** 仅页面：收起页面通道。token 为取 kit 的暗号，hide 为要删掉的全局，binding / kit / controller 为其中各自的名字 */
   bridge?: { token: string; hide: string[]; binding: string; kit: string; controller: string };
@@ -191,6 +193,9 @@ export function maskFingerprint(mask: FingerprintMask): void {
       if (proto && Object.getOwnPropertyDescriptor(proto, 'deviceMemory')) delete proto.deviceMemory;
     } else patchGetter(proto, 'deviceMemory', (real) => hardware()?.memory ?? real());
   }
+  // ── 语音列表 ──
+  patch(g.SpeechSynthesis?.prototype, 'getVoices', (t, self, args) => (cfg.stealth?.noVoices ? [] : Reflect.apply(t, self, args)));
+
   // Safari 身份：没有 window.chrome，也没有 Client Hints（navigator.userAgentData 整个不存在，页面与 Worker）
   if (cfg.stealth?.safari) {
     if (g.window === g && Object.getOwnPropertyDescriptor(g, 'chrome')?.configurable) delete g.chrome;

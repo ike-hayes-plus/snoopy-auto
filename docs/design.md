@@ -29,14 +29,15 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
   - 存储分区按方案隔离（`persist:snoopy-<方案id>`）。
 - **外部 Chrome**：Playwright 以 `channel: 'chrome'` 启动本机已安装的 Chrome，独立窗口，每次打开都是全新的上下文。Playwright 默认已关闭后台节流。
 - **点击方式**：H5 模式发送触摸点按（浏览器随后合成 click），Web 模式发送鼠标点击。坐标统一为顶层视口 CSS 像素。
-- **已知风险**：远程调试端口只监听本机，但本机其他程序可连上并操控内置浏览器中的页面。
+- **已知风险**：远程调试端口（启动时随机分配）只监听本机，但本机其他程序可连上并操控内置浏览器中的页面，也能连到应用自己的界面窗口、经预加载接口读到解密后的配置。与“能读数据目录就能解密密码”是同一信任边界：本机以用户身份运行的程序。README 的「安全说明」写给用户。
 - **反检测**（`browser.antiDetect`，按方案，默认关）：开启时在页面代码之前注入 `electron/browser/fingerprint-mask.ts`：
   - `navigator.webdriver` 报 false（开了调试端口 Chromium 会置为 true）；WebGL / WebGPU 报机型对应的固定显卡；Canvas / Audio 读数加按账号固定的噪声。
-  - 机型的核数与内存（`shared/devices.ts` 的 `hardware`：iPhone / iPad 按 Safari 报 4 核、没有 `deviceMemory`，Android 8 核 8GB），屏幕报机型尺寸（自定义 / 自适应视口时不等于视口）；Safari 身份去掉 `window.chrome` 和 `navigator.userAgentData`。
+  - 机型的核数与内存（`shared/devices.ts` 的 `hardware`：iPhone / iPad 按 Safari 报 4 核、没有 `deviceMemory`，Android 8 核 8GB），屏幕报机型尺寸（自定义 / 自适应视口时不等于视口）；Safari 身份去掉 `window.chrome` 和 `navigator.userAgentData`；Android 身份 `speechSynthesis.getVoices()` 报空（本机语音一看就不是手机，Android Chrome 语音常为空或稍后才加载）。
   - 改写过的函数是 Proxy：`toString` 显示 `[native code]`，原生抛错时栈不露注入脚本；别的 iframe 的 `toString` 交回函数所属 realm 处理，也看不出来。
   - 收起注入留下的痕迹，见 4.1。
   - 拟人输入（`electron/runner/humanize.ts`）：执行器的点击 / 输入 / 按键 / 滚动换成真人的方式——落点在目标中间一带正态随机（Canvas 区域按点击点离边距离收窄），触摸按住 60–140ms 带半径与力度（Apple 身份力度 0），鼠标沿贝塞尔曲线移动后按下松开，逐字键入带间隔、清空用全选退格，滚动用 `Input.synthesizeScrollGesture`（滚轮或手指，不带惯性）。鼠标移动要几百毫秒，Web 模式先移到目标再重新定位（重查遮挡、关弹窗）才点。
   关闭时页面不注入；Worker 仍由 `WorkerMask` 注入同一段脚本以保持与页面一致的机型身份（UA、Client Hints），反检测部分在调用时按当前配置放行。切换后浏览器重开生效。
+- **已知限制**（README「反检测的已知限制」）：Playwright 必然开启 CDP 的 Runtime 等域，有公开的检测手法（不换打补丁的自动化库就改不掉，不做）；Electron 内核与同版本 Chrome 有少量接口差异；字体、iPhone 身份的语音是本机的；TLS / HTTP2 指纹是 Chromium 的。
 - **反检测自检**（`electron/browser/self-check.ts`，「更多」菜单）：在当前页面打开本机 127.0.0.1 的检测页，查自动化痕迹（webdriver、全局变量、页面元素、关键函数是否像原生、出错栈）和身份自洽（UA / platform / Client Hints / `window.chrome` / 显卡 / 核数内存 / 屏幕 / 触摸，页面、iframe、Worker 一致）。结果显示在页面上并写日志。
 
 ## 2.1 网络与代理

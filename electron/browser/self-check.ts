@@ -111,6 +111,9 @@ const PAGE_SCRIPT = `window.selfCheck = (async () => {
   else add(I, '核数与内存', page.cores > 0 && (page.memory === null || page.memory <= 8), page.cores + ' 核，' + (page.memory ?? '无') + ' GB');
   const scr = screen.width + '×' + screen.height + '，视口 ' + innerWidth + '×' + innerHeight + '，像素比 ' + devicePixelRatio;
   add(I, '屏幕与视口', screen.width >= innerWidth && screen.height >= innerHeight && (!mobile || screen.width <= 1366), scr);
+  const voices = speechSynthesis.getVoices();
+  if (os === 'android') add(I, 'Android：语音合成没有本机语音', voices.length === 0, voices.length + ' 个');
+  else add('环境', '语音合成', null, voices.length + ' 个');
   if (mobile) add(I, '移动端触摸', navigator.maxTouchPoints > 0 && 'ontouchstart' in window, navigator.maxTouchPoints + ' 个触摸点');
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   const diff = (a, b) => Object.keys(a).filter((k) => !same(a[k], b[k])).map((k) => k + '：' + a[k] + ' / ' + b[k]).join('；');

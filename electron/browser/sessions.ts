@@ -20,7 +20,15 @@ import { WorkerMask, type WorkerIdentity } from './worker-mask';
 /** 反检测改写；方案未开启时为 undefined */
 function stealthMask(settings: BrowserSettings, identity: BrowserIdentity, seed: string): FingerprintMask {
   if (!settings.antiDetect) return {};
-  return { stealth: { gpu: identity.gpu, seed: fingerprintSeed(seed), hardware: identity.hardware, safari: !identity.userAgentMetadata } };
+  return {
+    stealth: {
+      gpu: identity.gpu,
+      seed: fingerprintSeed(seed),
+      hardware: identity.hardware,
+      safari: !identity.userAgentMetadata,
+      noVoices: identity.userAgentMetadata?.platform === 'Android',
+    },
+  };
 }
 
 /**
