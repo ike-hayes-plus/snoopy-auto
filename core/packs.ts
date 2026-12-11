@@ -4,19 +4,21 @@
  * 每个包是数据目录 packs/<id>/ 下的一个文件夹：
  * - pack.json：包的内容，脚本只记元数据和 file（相对路径，如 "scripts/判定.js"）；也可以直接写 code
  * - scripts/*.js：脚本代码，一个脚本一个文件，便于手改和放进 git
+ * 一个仓库可以放多个包（包集合）：packs/<集合名>/<id>/，集合文件夹自己没有 pack.json、一级子文件夹里有。
  *
  * - 文件夹里的文件改了自动重新读入（防抖 300ms），内容真有变化才递增 revision、通知界面；
  *   读不了的包（JSON 写坏、格式不符）只提示，不改名不移动，继续用上次读到的版本，改好后自动恢复。
  * - 应用保存时先写脚本文件再原子写 pack.json，删掉不再引用的脚本文件；脚本文件名沿用上次的，git 里看得清改动。
  * - 删除包把文件夹改名为 <id>.deleted-<时间>；导入方案覆盖时旧文件夹改名为 <id>.replaced-<时间>（名字带点，不会被当成包读入）。
  * - version 在任何包变化时递增，供有效配置的缓存判断。
- * - 从 git 安装：浅克隆到 packs 下的隐藏临时文件夹，读出包、确认可信后改名放进来；文件夹就是 git 仓库，
- *   更新即在里面 pull（只快进）。仓库地址从 .git/config 读，界面据此显示来源和“更新”。
+ * - 从 git 安装：浅克隆到 packs 下的隐藏临时文件夹，读出包、确认可信后改名放进来（根目录有 pack.json 为单个包，
+ *   放到 packs/<id>/；否则一级子文件夹里的包作为集合，放到 packs/<仓库名>/）。文件夹就是 git 仓库，
+ *   更新即在里面 pull（只快进，集合里的包一起更新）。仓库地址从 .git/config 读，界面据此显示来源和“更新”。
  */
 import { execFile } from 'node:child_process';
 import { watch, type FSWatcher } from 'node:fs';
 import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
-import { join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual, promisify } from 'node:util';
 import { z } from 'zod';
 import { t } from '../shared/i18n';
@@ -64,6 +66,19 @@ async function gitSource(folder: string): Promise<string | undefined> {
 }
 
 type Read = { pack: Pack; files: Map<string, string>; source?: string } | { problem: string };
+/** 读到的包和它在哪：folder 为包文件夹，repo 为它所在的 git 仓库（单个包就是 folder，集合里的是集合文件夹） */
+type Located = Read & { folder: string; repo: string };
+
+const hasPackFile = (folder: string) => readFile(join(folder, PACK_FILE)).then(() => true, () => false);
+
+/** 包集合（自己没有 pack.json）里的包文件夹名 */
+async function collectionPacks(folder: string): Promise<string[]> {
+  if (await hasPackFile(folder)) return [];
+  const subs = await readdir(folder, { withFileTypes: true }).catch(() => []);
+  const names: string[] = [];
+  for (const s of subs) if (s.isDirectory() && PACK_ID.test(s.name) && (await hasPackFile(join(folder, s.name)))) names.push(s.name);
+  return names.sort();
+}
 
 /** 读一个包文件夹；problem 为读不了的原因 */
 export async function readPackFolder(folder: string): Promise<Read> {
@@ -96,7 +111,7 @@ export async function readPackFolder(folder: string): Promise<Read> {
 }
 
 export class PackStore {
-  private local = new Map<string, { pack: Pack; revision: number; files: Map<string, string>; source?: string }>();
+  private local = new Map<string, { pack: Pack; revision: number; files: Map<string, string>; source?: string; folder: string; repo: string }>();
   private changes = 0;
   /** 每个包上次的问题，同一问题只提示一次 */
   private problems = new Map<string, string>();
@@ -133,10 +148,10 @@ export class PackStore {
     if (this.timer) clearTimeout(this.timer);
   }
 
-  /** 包文件夹路径 */
+  /** 包文件夹路径（集合里的包在集合文件夹下；新包放在 packs/<id>/） */
   folder(id: string): string {
     if (!PACK_ID.test(id)) throw new Error(t('包 id 不合法', 'Invalid pack id'));
-    return join(this.dir, id);
+    return this.local.get(id)?.folder ?? join(this.dir, id);
   }
 
   /** 任何包变化都会递增 */
@@ -197,46 +212,65 @@ export class PackStore {
   }
 
   /**
-   * 从 git 仓库安装包（spec 为「地址」或「地址#分支或标签」）。读出包后先交给 confirm（确认来源可信），
-   * 不同意返回 null；本机已有同 id 的包时报错。
+   * 从 git 仓库安装包（spec 为「地址」或「地址#分支或标签」）。仓库根目录有 pack.json 是单个包，
+   * 否则一级子文件夹里的包作为集合一起装。读出包后先交给 confirm（确认来源可信），不同意返回 null；
+   * 本机已有同 id 的包时报错。
    */
-  async installFromGit(spec: string, confirm: (pack: Pack) => Promise<boolean>): Promise<PackInfo | null> {
+  async installFromGit(spec: string, confirm: (packs: Pack[]) => Promise<boolean>): Promise<PackInfo[] | null> {
     const { url, ref } = parseGitSpec(spec);
     const tmp = join(this.dir, `.git-install-${stamp()}`);
     try {
       await git(['clone', '--depth', '1', ...(ref ? ['--branch', ref] : []), '--', url, tmp]);
-      const r = await readPackFolder(tmp);
-      if ('problem' in r) throw new Error(t(`仓库里的包读不了（${r.problem}）`, `Can't read the pack in the repository (${r.problem})`));
-      const { id } = r.pack;
-      const taken = () => {
-        if (this.get(id)) throw new Error(this.get(id)!.source
-          ? t(`本机已有包「${id}」，要换新版本请点“更新”`, `Pack "${id}" is already installed; click "Update" to get a newer version`)
-          : t(`本机已有包「${id}」：先删除本机的再安装`, `Pack "${id}" already exists locally: delete it first, then install`));
-        return this.checkNewId(id);
+      const names = await collectionPacks(tmp);
+      const single = !names.length;
+      const packs: Pack[] = [];
+      for (const folder of single ? [tmp] : names.map((n) => join(tmp, n))) {
+        const r = await readPackFolder(folder);
+        if ('problem' in r) {
+          throw new Error(single
+            ? t(`仓库里的包读不了（${r.problem}）`, `Can't read the pack in the repository (${r.problem})`)
+            : t(`仓库里的包「${basename(folder)}」读不了（${r.problem}）`, `Can't read pack "${basename(folder)}" in the repository (${r.problem})`));
+        }
+        if (!single && r.pack.id !== basename(folder)) throw new Error(t(`仓库里的文件夹「${basename(folder)}」与包 id「${r.pack.id}」不一致`, `Folder "${basename(folder)}" in the repository doesn't match pack id "${r.pack.id}"`));
+        packs.push(r.pack);
+      }
+      // 集合放在 packs/<仓库名>/
+      const target = single ? join(this.dir, packs[0]!.id) : join(this.dir, basename(url).replace(/\.git$/i, '').toLowerCase());
+      const check = async () => {
+        for (const { id } of packs) {
+          if (this.get(id)) throw new Error(this.get(id)!.source
+            ? t(`本机已有包「${id}」，要换新版本请点“更新”`, `Pack "${id}" is already installed; click "Update" to get a newer version`)
+            : t(`本机已有包「${id}」：先删除本机的再安装`, `Pack "${id}" already exists locally: delete it first, then install`));
+          if (single) await this.checkNewId(id);
+        }
+        if (!single) {
+          const name = basename(target);
+          if (!PACK_ID.test(name)) throw new Error(t(`仓库名「${name}」只能含小写字母、数字和横线`, `Repository name "${name}" may contain only lowercase letters, digits and hyphens`));
+          if ((await readdir(this.dir)).includes(name)) throw new Error(t(`packs 目录里已有文件夹「${name}」`, `The packs folder already contains a folder named "${name}"`));
+        }
       };
-      await taken();
-      if (!(await confirm(r.pack))) return null;
-      await taken();
+      await check();
+      if (!(await confirm(packs))) return null;
+      await check();
       this.writing++;
       this.writes++;
       try {
-        await rename(tmp, this.folder(id));
+        await rename(tmp, target);
       } finally {
         this.writing--;
       }
-      this.local.set(id, { pack: r.pack, revision: 1, files: r.files, source: r.source });
-      this.problems.delete(id);
-      this.changed();
-      return this.get(id)!;
+      await this.reload();
+      return packs.map((p) => this.get(p.id)!);
     } finally {
       await rm(tmp, { recursive: true, force: true });
     }
   }
 
-  /** 更新从 git 安装的包：拉取当前分支（只快进）后重新读入 */
+  /** 更新从 git 安装的包：拉取当前分支（只快进）后重新读入；集合里的包一起更新 */
   async updateFromGit(id: string): Promise<PackInfo> {
-    if (!this.get(id)?.source) throw new Error(t(`包「${id}」不是从 git 安装的`, `Pack "${id}" was not installed from git`));
-    const folder = this.folder(id);
+    const entry = this.local.get(id);
+    if (!entry?.source) throw new Error(t(`包「${id}」不是从 git 安装的`, `Pack "${id}" was not installed from git`));
+    const folder = entry.repo;
     if ((await git(['rev-parse', '--abbrev-ref', 'HEAD'], folder)) === 'HEAD') {
       throw new Error(t(`包「${id}」装的是固定的标签或提交，不能更新；要换版本，删除后按新的标签重新安装`, `Pack "${id}" is pinned to a tag or commit and can't be updated; to change versions, delete it and reinstall with the new tag`));
     }
@@ -265,7 +299,8 @@ export class PackStore {
     this.writing++;
     this.writes++;
     try {
-      await rename(this.folder(id), join(this.dir, `${id}.${why}-${stamp()}`)).catch((e: NodeJS.ErrnoException) => {
+      const folder = this.folder(id);
+      await rename(folder, join(dirname(folder), `${id}.${why}-${stamp()}`)).catch((e: NodeJS.ErrnoException) => {
         if (e.code !== 'ENOENT') throw e;
       });
     } finally {
@@ -304,24 +339,42 @@ export class PackStore {
     } finally {
       this.writing--;
     }
-    this.local.set(pack.id, { pack, revision, files, source: this.local.get(pack.id)?.source });
+    const prev = this.local.get(pack.id);
+    this.local.set(pack.id, { pack, revision, files, source: prev?.source, folder, repo: prev?.repo ?? folder });
     this.problems.delete(pack.id);
     this.changed();
     return { pack, revision };
   }
 
-  /** 读一遍 packs 目录里的每个包文件夹（只读，不改内存） */
-  private async read(): Promise<Map<string, Read>> {
-    const out = new Map<string, Read>();
+  /** 读一遍 packs 目录里的每个包文件夹，包括集合里的（只读，不改内存） */
+  private async read(): Promise<Map<string, Located>> {
+    const out = new Map<string, Located>();
+    const put = (id: string, r: Located) => {
+      const other = out.get(id);
+      out.set(id, other
+        ? { problem: t(`包 id 重复：${relative(this.dir, other.folder)} 和 ${relative(this.dir, r.folder)}`, `Duplicate pack id: ${relative(this.dir, other.folder)} and ${relative(this.dir, r.folder)}`), folder: other.folder, repo: other.repo }
+        : r);
+    };
     const entries = await readdir(this.dir, { withFileTypes: true }).catch(() => []);
     for (const e of entries) {
-      if (e.isDirectory() && PACK_ID.test(e.name)) out.set(e.name, await readPackFolder(join(this.dir, e.name)));
+      if (!e.isDirectory() || !PACK_ID.test(e.name)) continue;
+      const folder = join(this.dir, e.name);
+      const names = await collectionPacks(folder);
+      if (!names.length) {
+        put(e.name, { ...(await readPackFolder(folder)), folder, repo: folder });
+        continue;
+      }
+      const source = await gitSource(folder);
+      for (const n of names) {
+        const r = await readPackFolder(join(folder, n));
+        put(n, { ...r, ...('pack' in r && { source }), folder: join(folder, n), repo: folder });
+      }
     }
     return out;
   }
 
   /** 把读到的结果与内存比对、更新；返回新出现的问题 */
-  private apply(read: Map<string, Read>): string[] {
+  private apply(read: Map<string, Located>): string[] {
     const issues: string[] = [];
     let changed = false;
     const seen = new Set(read.keys());
@@ -336,12 +389,12 @@ export class PackStore {
         continue;
       }
       this.problems.delete(id);
-      const ok = r as Exclude<Read, { problem: string }>;
+      const ok = r as Exclude<Read, { problem: string }> & Located;
       if (prev && isDeepStrictEqual(prev.pack, ok.pack) && prev.source === ok.source) {
-        prev.files = ok.files;
+        Object.assign(prev, { files: ok.files, folder: ok.folder, repo: ok.repo });
         continue;
       }
-      this.local.set(id, { pack: ok.pack, revision: (prev?.revision ?? 0) + 1, files: ok.files, source: ok.source });
+      this.local.set(id, { pack: ok.pack, revision: (prev?.revision ?? 0) + 1, files: ok.files, source: ok.source, folder: ok.folder, repo: ok.repo });
       changed = true;
     }
     for (const id of [...this.local.keys()]) {
@@ -389,7 +442,7 @@ export class PackStore {
     this.take(await this.read());
   }
 
-  private take(read: Map<string, Read>): void {
+  private take(read: Map<string, Located>): void {
     const before = this.changes;
     for (const m of this.apply(read)) this.onIssue(m);
     if (this.changes !== before) this.onChange();

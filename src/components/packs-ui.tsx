@@ -302,8 +302,8 @@ export function PacksManager({ onEdit }: { onEdit(): void }) {
           <Field
             label={t('从 git 安装', 'Install from git')}
             hint={t(
-              '仓库根目录要有 pack.json。可在地址后加 #标签 固定版本（固定后不能“更新”，换版本要重新安装）；私有仓库要先在系统里配好 git 凭据。',
-              'The repository root must contain pack.json. Append #tag to pin a version (pinned packs can\'t "Update"; reinstall to change versions); private repositories need git credentials set up on the system first.',
+              '仓库根目录有 pack.json 是一个包；一个仓库放多个包时，每个包一个一级子文件夹，一起安装、一起更新。可在地址后加 #标签 固定版本（固定后不能“更新”，换版本要重新安装）；私有仓库要先在系统里配好 git 凭据（如 SSH 地址 git@github.com:…）。',
+              'A repository with pack.json at its root is one pack; to keep several packs in one repository, put each in a top-level folder: they install and update together. Append #tag to pin a version (pinned packs can\'t "Update"; reinstall to change versions); private repositories need git credentials set up on the system first (e.g. an SSH URL git@github.com:…).',
             )}
           >
             <Input aria-label={t('包的 git 仓库地址', 'Pack git repository URL')} className="font-mono" placeholder="https://github.com/someone/pack.git#v1.0.0" value={gitSpec} onChange={(e) => setGitSpec(e.target.value)} />

@@ -219,7 +219,7 @@ export interface AppApi {
   createPack(id: string, name: string): Promise<PackInfo>;
   deletePack(id: string): Promise<void>;
   /** 从 git 仓库安装包（「地址」或「地址#分支或标签」）；包里有代码时先确认，取消返回 null */
-  installPackFromGit(spec: string): Promise<PackInfo | null>;
+  installPackFromGit(spec: string): Promise<PackInfo[] | null>;
   /** 更新从 git 安装的包（拉取当前分支） */
   updatePack(id: string): Promise<PackInfo>;
   copyPack(fromId: string, id: string, name?: string): Promise<AppConfig | null>;

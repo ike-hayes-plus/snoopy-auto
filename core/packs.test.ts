@@ -165,11 +165,11 @@ describe('从 git 安装包', () => {
     const { store } = await open(dir);
     const asked: string[] = [];
 
-    expect(await store.installFromGit(src, async (p) => (asked.push(p.id), false))).toBeNull();
+    expect(await store.installFromGit(src, async ([p]) => (asked.push(p!.id), false))).toBeNull();
     expect(store.list()).toEqual([]);
     expect(await readdir(join(dir, 'packs'))).toEqual([]);
 
-    const info = await store.installFromGit(src, async (p) => (asked.push(p.id), true));
+    const [info] = (await store.installFromGit(src, async ([p]) => (asked.push(p!.id), true)))!;
     expect(asked).toEqual(['shop', 'shop']);
     expect(info).toMatchObject({ source: src, pack: { id: 'shop', version: '1.0.0', scripts: [{ code: 'return 1;' }] } });
     expect(await readdir(join(dir, 'packs'))).toEqual(['shop']);
@@ -192,8 +192,56 @@ describe('从 git 安装包', () => {
 
     const pinned = await tempDir();
     const other = (await open(pinned)).store;
-    expect((await other.installFromGit(`${src}#v1.0.0`, async () => true))?.pack.version).toBe('1.0.0');
+    expect((await other.installFromGit(`${src}#v1.0.0`, async () => true))?.[0]?.pack.version).toBe('1.0.0');
     await expect(other.updateFromGit('shop')).rejects.toThrow('固定的标签或提交');
+  });
+
+  it('一个仓库多个包：一级子文件夹里的包一起装在 packs/<仓库名>/ 下，一起更新；删除、保存在集合里进行', async () => {
+    const src = join(await tempDir(), 'my-packs');
+    await mkdir(src);
+    git(src, 'init', '-q', '-b', 'main');
+    const put = async (id: string, version: string, requires = {}) => {
+      await mkdir(join(src, id), { recursive: true });
+      await writeFile(join(src, id, 'pack.json'), JSON.stringify({ id, name: id.toUpperCase(), version, requires, scripts: [{ id: 'k', name: 'k', timing: 'library', code: `return '${id}';` }] }));
+    };
+    await put('base', '1.0.0');
+    await put('game', '1.0.0', { base: '^1.0.0' });
+    await mkdir(join(src, 'archive'));
+    await writeFile(join(src, 'archive', 'notes.md'), '旧材料');
+    git(src, 'add', '-A');
+    git(src, 'commit', '-q', '-m', '1');
+
+    const dir = await tempDir();
+    const { store } = await open(dir);
+    const asked: string[][] = [];
+    const list = await store.installFromGit(src, async (packs) => (asked.push(packs.map((p) => p.id)), true));
+    expect(asked).toEqual([['base', 'game']]);
+    expect(list?.map((i) => [i.pack.id, i.source])).toEqual([['base', src], ['game', src]]);
+    expect(await readdir(join(dir, 'packs'))).toEqual(['my-packs']);
+    expect(store.folder('game')).toBe(join(dir, 'packs', 'my-packs', 'game'));
+    await expect(store.installFromGit(src, async () => true)).rejects.toThrow('本机已有包「base」');
+
+    // 更新：整个仓库拉取，两个包都换成新版本
+    await put('base', '1.1.0');
+    await put('game', '2.0.0', { base: '^1.1.0' });
+    git(src, 'add', '-A');
+    git(src, 'commit', '-q', '-m', '2');
+    await store.updateFromGit('game');
+    expect([store.get('base')?.pack.version, store.get('game')?.pack.version]).toEqual(['1.1.0', '2.0.0']);
+
+    // 保存写回集合里的文件夹；删除在集合里改名保留
+    await store.save({ ...store.get('base')!.pack, name: '改过' });
+    expect(JSON.parse(await readFile(join(dir, 'packs', 'my-packs', 'base', 'pack.json'), 'utf8')).name).toBe('改过');
+    await store.remove('game');
+    expect((await readdir(join(dir, 'packs', 'my-packs'))).filter((f) => f.startsWith('game.deleted-'))).toHaveLength(1);
+
+    // 重新打开仍认得集合；另放一个同 id 的包时提示重复
+    store.close();
+    await mkdir(join(dir, 'packs', 'base'));
+    await writeFile(join(dir, 'packs', 'base', 'pack.json'), JSON.stringify({ id: 'base' }));
+    const again = await open(dir);
+    expect(again.store.get('base')).toBeUndefined();
+    expect(again.issues.join('\n')).toContain('包 id 重复');
   });
 
   it('仓库里没有包、地址写法不对时报错，不留临时文件夹', async () => {

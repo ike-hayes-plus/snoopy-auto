@@ -389,10 +389,14 @@ export class AppController {
   }
 
   /** 从 git 仓库安装包；包里有代码时先确认来源可信，取消返回 null */
-  async installPackFromGit(spec: string): Promise<PackInfo | null> {
-    const info = await this.packs.installFromGit(spec, (pack) => this.confirmCode(codeInScheme(createDefaultConfig(), [pack]), 'pack'));
-    if (info) this.log('info', t(`已从 ${info.source} 安装包「${info.pack.name || info.pack.id}」${info.pack.version}`, `Installed pack "${info.pack.name || info.pack.id}" ${info.pack.version} from ${info.source}`));
-    return info;
+  async installPackFromGit(spec: string): Promise<PackInfo[] | null> {
+    const list = await this.packs.installFromGit(spec, (packs) => this.confirmCode(codeInScheme(createDefaultConfig(), packs), 'pack'));
+    if (list?.length) {
+      const names = list.map((i) => `「${i.pack.name || i.pack.id}」${i.pack.version}`).join('、');
+      const namesEn = list.map((i) => `"${i.pack.name || i.pack.id}" ${i.pack.version}`).join(', ');
+      this.log('info', t(`已从 ${list[0]!.source} 安装包${names}`, `Installed ${list.length === 1 ? 'pack' : 'packs'} ${namesEn} from ${list[0]!.source}`));
+    }
+    return list;
   }
 
   async updatePack(id: string): Promise<PackInfo> {
