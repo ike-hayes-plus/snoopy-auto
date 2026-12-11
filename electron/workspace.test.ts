@@ -93,7 +93,8 @@ describe('多方案存储', () => {
     for (const pw of ['pw-var', 'pw-account', 'pw-proxy']) expect(file).not.toContain(pw);
     expect(file).toContain('user_a');
     expect(file).toContain('proxy-user');
-    expect((await stat(join(dir, 'secret.key'))).mode & 0o077).toBe(0);
+    // Windows 没有 Unix 权限位（stat 报 0o666），只在其他系统检查
+    if (process.platform !== 'win32') expect((await stat(join(dir, 'secret.key'))).mode & 0o077).toBe(0);
 
     const reopened = (await Workspace.open(dir)).workspace;
     const cfg = (await reopened.load(ws.activeId)).config;

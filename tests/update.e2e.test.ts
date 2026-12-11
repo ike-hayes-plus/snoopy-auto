@@ -99,7 +99,9 @@ describe.runIf(process.platform === 'darwin')('自动更新（Mac）', () => {
   it('没有更新的版本：已是最新', async () => {
     await setFeed('0.0.1');
     await check();
-    expect(await settled()).toMatchObject({ mode: 'auto', current: '0.2.1', status: 'idle' });
+    // 当前版本即本仓库 package.json 的版本（每次发版都会变）
+    const { version } = JSON.parse(await readFile(join(process.cwd(), 'package.json'), 'utf8')) as { version: string };
+    expect(await settled()).toMatchObject({ mode: 'auto', current: version, status: 'idle' });
     expect((await state()).checkedAt).toBeGreaterThan(0);
   });
 
