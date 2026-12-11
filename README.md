@@ -22,6 +22,7 @@ H5 / Web 自动化测试与流程操作桌面工具：能点 DOM，也能点 `<c
 - 不知道 Mac 是哪种芯片：点左上角苹果菜单 →“关于本机”，“芯片”一栏写 Apple M 开头的选 Apple 芯片，写 Intel 的选 Intel。
 - 最新版的更新内容：[最新版本](https://github.com/ike-hayes-plus/snoopy-auto/releases/latest)；要装旧版本：[所有版本](https://github.com/ike-hayes-plus/snoopy-auto/releases)。
 - 使用“外部 Chrome”需要电脑上装有 Chrome；内置浏览器不用另外装。
+- 装好以后会自动更新：启动后和每隔几小时检查一次，有新版本就在后台下载，顶栏出现“重启更新到 x.y.z”，点一下就换成新版本；不点的话下次退出时自动装上。「更多」菜单里可以看当前版本、手动检查更新。Windows 免安装版只提示有新版本，要自己去下载。
 - 安装包没有签名，第一次打开会有系统提示：
   - Windows：SmartScreen 提示“未知发布者”，点“更多信息 → 仍要运行”。
   - macOS：提示“无法验证开发者”，在 Finder 里右键应用 →“打开”。如果提示“已损坏”，在终端执行 `xattr -dr com.apple.quarantine /Applications/snoopy-auto.app`。

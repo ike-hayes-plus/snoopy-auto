@@ -8,6 +8,7 @@ import { HIDE_AUTOMATION } from './browser/sessions';
 import { resolveDataDir } from './config-store';
 import { isFromUi, registerIpc } from './ipc';
 import { LogSink } from './log-sink';
+import { Updater } from './updater';
 
 /** 界面页面地址：开发时为 Vite 开发服务器，打包后为本地 index.html */
 const RENDERER_URL = process.env.ELECTRON_RENDERER_URL || new URL('../renderer/index.html', import.meta.url).href;
@@ -73,7 +74,9 @@ async function createWindow(): Promise<void> {
     datasets: (list) => send(IPC.evDatasets, list),
     packs: (list) => send(IPC.evPacks, list),
   });
-  registerIpc(win, ctl, isAppUrl);
+  const updater = new Updater(dataDir, (s) => send(IPC.evUpdateState, s), (level, message) => logs.write({ time: Date.now(), level, message }));
+  registerIpc(win, ctl, updater, isAppUrl);
+  updater.start();
   await ctl.loadConfig();
   win.on('closed', () => void ctl.shutdown());
 

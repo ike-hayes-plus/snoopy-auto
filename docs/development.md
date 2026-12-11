@@ -32,6 +32,15 @@
 - **CI**（`.github/workflows/ci.yml`）：推送 main 或提 PR 时，在 macOS 与 Windows 上运行类型检查、单元测试和端到端测试。
 - **发布**（`.github/workflows/release.yml`）：推送 `v*` 标签后，在 macOS 与 Windows 上打包，上传到同名的草稿 Release；两个平台都成功后写上更新内容（上个版本以来的提交标题）并自动发布，再删掉比它旧的草稿（只删 Release，标签保留）。
 
+### 自动更新
+
+`electron/updater.ts`（与 Electron 无关的部分在 `update-core.ts`）。发布后用户的应用就能检查到，不用另外操作。
+
+- **Mac**：读 Release 上的 `latest-mac.yml`，下载本机芯片的 zip，校验 sha512、解压后检查版本号和签名完整，然后在应用退出时由脚本替换 `.app`（先改名留旧版，换失败就改回去）。不用 Electron 自带的 Squirrel.Mac，因为它要求 Apple 开发者证书签名；应用自己下载的文件不带隔离标记，换上去打开不会再弹“无法验证开发者”。应用要在可写的位置（如「应用程序」文件夹），从 dmg 里或 App Translocation 下直接运行时不能更新。
+- **Windows 安装版**：electron-updater 读 `latest.yml` 下载安装包，退出时静默安装。**免安装版**只提示有新版本、打开下载页。
+- 开发版（未打包）不检查。测试时用 `SNOOPY_UPDATE_URL` 指定版本信息的地址、`SNOOPY_UPDATE_APP` 指定要替换的应用。
+- 每台电脑第一次装带自动更新的版本（0.2.2 及以后）仍要手动下载安装。
+
 ### 发布新版本
 
 1. 修改 `package.json` 的 `version`，如 `0.2.0`，然后提交。

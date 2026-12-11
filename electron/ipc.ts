@@ -5,6 +5,7 @@ import { ipcMain, type BrowserWindow, type IpcMainEvent, type IpcMainInvokeEvent
 import { z } from 'zod';
 import { IPC } from '../shared/ipc';
 import type { AppController } from './app-controller';
+import type { Updater } from './updater';
 import { StatsQuerySchema } from '../shared/dataset-stats';
 import { PACK_ID } from '../shared/types';
 import { MAX_LIST } from './datasets';
@@ -28,7 +29,7 @@ export function isFromUi(win: BrowserWindow, isAppUrl: (url: string) => boolean,
   return e.sender === win.webContents && !!frame && frame === win.webContents.mainFrame && isAppUrl(frame.url);
 }
 
-export function registerIpc(win: BrowserWindow, ctl: AppController, isAppUrl: (url: string) => boolean): void {
+export function registerIpc(win: BrowserWindow, ctl: AppController, updater: Updater, isAppUrl: (url: string) => boolean): void {
   const fromUi = (e: IpcMainEvent | IpcMainInvokeEvent) => isFromUi(win, isAppUrl, e);
   const handle = <A extends unknown[], R>(channel: string, fn: (...args: A) => R | Promise<R>) =>
     ipcMain.handle(channel, (e: IpcMainInvokeEvent, ...args: unknown[]) => {
@@ -71,6 +72,10 @@ export function registerIpc(win: BrowserWindow, ctl: AppController, isAppUrl: (u
   handle(IPC.deletePack, (id: unknown) => ctl.deletePack(PackId.parse(id)));
   handle(IPC.copyPack, (from: unknown, id: unknown, name: unknown) => ctl.copyPack(PackId.parse(from), PackId.parse(id), z.string().max(40).optional().parse(name)));
   handle(IPC.showFile, (path: unknown) => ctl.showFile(z.string().min(1).parse(path)));
+  handle(IPC.getUpdateState, () => updater.view);
+  handle(IPC.checkForUpdates, () => updater.check(true));
+  handle(IPC.installUpdate, () => updater.install());
+  handle(IPC.openDownloadPage, () => updater.openDownloadPage());
   ipcMain.on(IPC.setViewHidden, (e, hidden: unknown) => {
     if (fromUi(e)) ctl.setViewHidden(z.boolean().parse(hidden));
   });

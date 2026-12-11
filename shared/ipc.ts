@@ -30,6 +30,22 @@ export interface RunnerState {
 
 export type LogLevel = 'info' | 'warn' | 'error';
 
+/** 自动更新的状态 */
+export interface UpdateState {
+  /** auto：下载后重启即可更新；manual：只提示，去下载页下载（Windows 免安装版）；off：开发版不检查 */
+  mode: 'auto' | 'manual' | 'off';
+  /** 当前版本 */
+  current: string;
+  status: 'idle' | 'checking' | 'available' | 'downloading' | 'ready' | 'error';
+  /** 新版本号（available / downloading / ready） */
+  version?: string;
+  /** 下载进度 0–100 */
+  percent?: number;
+  error?: string;
+  /** 上次检查完成的时间 */
+  checkedAt?: number;
+}
+
 export interface LogEntry {
   time: number;
   level: LogLevel;
@@ -197,6 +213,12 @@ export interface SnoopyApi {
   deletePack(id: string): Promise<void>;
   copyPack(fromId: string, id: string, name?: string): Promise<AppConfig | null>;
   onPacks(cb: (list: PackInfo[]) => void): () => void;
+  /** 自动更新：当前状态、手动检查、重启并安装已下载的新版本、打开下载页、状态推送 */
+  getUpdateState(): Promise<UpdateState>;
+  checkForUpdates(): Promise<UpdateState>;
+  installUpdate(): Promise<void>;
+  openDownloadPage(): Promise<void>;
+  onUpdateState(cb: (state: UpdateState) => void): () => void;
   closeReady(): void;
 }
 
@@ -253,5 +275,10 @@ export const IPC = {
   deletePack: 'pack:delete',
   copyPack: 'pack:copy',
   evPacks: 'event:packs',
+  getUpdateState: 'update:state',
+  checkForUpdates: 'update:check',
+  installUpdate: 'update:install',
+  openDownloadPage: 'update:open-download-page',
+  evUpdateState: 'event:update-state',
   closeReady: 'app:close-ready',
 } as const;

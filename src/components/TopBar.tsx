@@ -13,6 +13,7 @@ import { IssuesButton, PackBadge } from './packs-ui';
 import { useStore } from '../store';
 import { NetworkDialog } from './NetworkDialog';
 import { MoreMenu } from './MoreMenu';
+import { UpdateNotice, updateMenuItems, useUpdateState } from './Update';
 import { Button, cx, Input, NumberInput, Segmented, Select, Toggle } from './ui';
 
 const PICK_HINT = {
@@ -36,6 +37,7 @@ function readZoom(): ViewZoom {
 export function TopBar() {
   const store = useStore();
   const { config, update, flush, browser, runner, run, saveError, statuses, pick, cancelPick } = store;
+  const updateState = useUpdateState();
   const [zoom, setZoom] = useState<ViewZoom>(readZoom);
   useEffect(() => {
     localStorage.setItem(ZOOM_KEY, String(zoom));
@@ -377,6 +379,7 @@ export function TopBar() {
                 },
               ],
             },
+            { title: '关于', items: updateMenuItems(updateState, run) },
           ]}
         />
         {saveError && (
@@ -395,6 +398,7 @@ export function TopBar() {
             </span>
           ) : null}
         </div>
+        <UpdateNotice state={updateState} />
         <span className="flex shrink-0 items-center gap-2 text-slate-400" title={runner.status === 'paused' ? runner.error : undefined}>
           状态：
           <span className={cx('font-medium', { idle: 'text-slate-200', running: 'text-green-400', paused: 'text-amber-400', stopping: 'text-red-400' }[runner.status])}>
