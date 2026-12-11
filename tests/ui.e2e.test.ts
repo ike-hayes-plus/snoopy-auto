@@ -4,7 +4,7 @@
 import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import electronPath from 'electron';
 import { _electron, type ElectronApplication, type Page } from 'playwright-core';
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
@@ -505,10 +505,12 @@ it('包：从 git 仓库安装（确认代码后装上，显示版本与来源�
   await ui.getByRole('button', { name: '管理' }).click();
   await ui.getByLabel('包的 git 仓库地址').fill(src);
   await ui.getByRole('button', { name: '安装', exact: true }).click();
-  await ui.getByText(`已从 ${src} 安装包「商城」1.0.0`).waitFor();
+  // git 记下的地址写法随平台不同（Windows 上斜杠方向、短路径名），按仓库文件夹名找
+  const repo = basename(src);
+  await ui.getByText(new RegExp(`已从 .*${repo} 安装包「商城」1\\.0\\.0`)).waitFor();
   expect(await app.evaluate(() => (globalThis as { asked?: string[] }).asked)).toEqual(['仓库里的包里有会执行的代码']);
   expect(await ui.getByLabel('包的 git 仓库地址').inputValue()).toBe('');
-  await ui.getByTitle(src).waitFor();
+  await ui.locator(`[title$="${repo}"]`).first().waitFor();
 
   await publish('1.1.0');
   await ui.getByRole('button', { name: '更新', exact: true }).click();
