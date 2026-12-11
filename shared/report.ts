@@ -48,6 +48,8 @@ export interface RunReport {
   /** 中止原因 */
   error?: string;
   steps: StepResult[];
+  /** 步骤太多（长时间循环）时只保留最近的，这是丢掉的条数 */
+  omitted?: number;
   /** 运行期间的警告与错误日志 */
   logs: LogEntry[];
   /** 数据驱动时这一次用的数据行（列名 → 值） */

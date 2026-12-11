@@ -9,7 +9,7 @@ import { datasetStats, type DatasetStats, type StatsQuery } from '../shared/data
 import { blockingIssues, callTree, composeConfig, datasetOwners, retargetPack, type Composition } from '../shared/packs';
 import type { ComponentStatuses, OverlayEvent, PickMode } from '../shared/overlay';
 import { acceptedClientHints, clientHintHeaders, sendsClientHints, type BrowserIdentity } from '../shared/devices';
-import { activeProxy, exitProblem, parseExitInfo, proxyLabel, regionOf, resolveNetwork, type ExitInfo, type NetworkPlan, type ProxyConfig, type Region } from '../shared/network';
+import { activeProxy, proxyLabel, regionOf, resolveNetwork, type ExitInfo, type NetworkPlan, type ProxyConfig, type Region } from '../shared/network';
 import { createDefaultConfig, NETWORK_DATA_KEY, type Account, type AppConfig, type PackInfo, type UserScript } from '../shared/types';
 import { interpolate, resolveAccount, variablesFor } from '../shared/variables';
 import { DialogGuard } from '../core/browser/dialogs';
@@ -18,6 +18,7 @@ import { PageBridge } from '../core/browser/page-bridge';
 import { runSelfCheck, summarize } from '../core/browser/self-check';
 import { ScriptHost } from '../core/browser/scripts';
 import { EmbeddedSession, launchChrome, WEBRTC_PROXY_ONLY, type BrowserSession } from '../core/browser/sessions';
+import { checkExit } from '../core/browser/exit-check';
 import { ComputeHost } from './compute-host';
 import { DatasetRouter, MAX_DATASET_ROWS, toCsv, type Datasets } from '../core/datasets';
 import { PackStore } from '../core/packs';
@@ -589,7 +590,7 @@ export class AppController {
     this.emitBrowserState();
     if (plan.checkUrl) {
       try {
-        await this.checkExit(plan);
+        await this.checkExit({ ...plan, checkUrl: plan.checkUrl });
       } catch (e) {
         await this.dropSession();
         throw e;
@@ -601,27 +602,12 @@ export class AppController {
   }
 
   /** 在页面里（经同一代理）访问查 IP 的地址，记下出口；地区不符或时区跟随出口却查不到时报错 */
-  private async checkExit(plan: NetworkPlan): Promise<void> {
-    const session = this.session!;
+  private async checkExit(plan: NetworkPlan & { checkUrl: string }): Promise<void> {
     this.busy = `正在检查出口 IP（经代理「${this.proxyName}」）…`;
     this.emitBrowserState();
-    let exit: ExitInfo;
-    try {
-      const res = await session.page.goto(plan.checkUrl!, { waitUntil: 'domcontentloaded', timeout: 20_000 });
-      if (!res) throw new Error('没有响应');
-      if (!res.ok()) throw new Error(`返回 ${res.status()}${res.status() === 407 ? '（代理账号或密码不对）' : ''}`);
-      exit = parseExitInfo(JSON.parse(await res.text()));
-    } catch (e) {
-      const msg = (e as Error).message.split('\n')[0] ?? '';
-      throw new Error(`出口检查失败：${msg}${plan.proxy && /PROXY|TUNNEL|ERR_/.test(msg) ? '。代理连不上，或账号密码不对' : ''}`);
-    } finally {
-      await session.page.goto('about:blank').catch(() => undefined);
-    }
-    const problem = exitProblem(plan, exit);
-    if (problem) throw new Error(problem);
+    const exit = await checkExit(this.session!, plan);
     this.exit = exit;
     this.runtimeData?.set(NETWORK_DATA_KEY, { ok: true, proxy: plan.proxy?.server ?? null, ...exit, at: Date.now() });
-    if (plan.timezone === 'auto') await session.setRegion(regionOf(plan, exit));
     this.log('info', `出口 IP ${exit.ip}（${exit.country || '未知地区'}${exit.timezone ? `，${exit.timezone}` : ''}）`);
     this.emitBrowserState();
   }

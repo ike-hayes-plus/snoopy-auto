@@ -9,26 +9,50 @@ import { join, relative, sep } from 'node:path';
 import type { LogEntry } from '../shared/ipc';
 import type { ReportStatus, RunReport, StepResult } from '../shared/report';
 
+/** 一次运行最多保留的步骤结果与日志条数（长时间循环的流程只留最近的） */
+export const MAX_REPORT_STEPS = 5000;
+const MAX_REPORT_LOGS = 1000;
+
 export class ReportRecorder {
-  private readonly steps: StepResult[] = [];
-  private readonly logs: LogEntry[] = [];
+  private steps: StepResult[] = [];
+  private logs: LogEntry[] = [];
+  private omitted = 0;
+  private failed = false;
   private readonly startedAt = Date.now();
 
   constructor(private readonly meta: Pick<RunReport, 'scheme' | 'flowId' | 'flow' | 'row'>) {}
 
   step(r: StepResult): void {
+    if (r.outcome === 'failed') this.failed = true;
     this.steps.push(r);
+    // 超出两成再成批丢弃，避免每步都搬动数组
+    if (this.steps.length > MAX_REPORT_STEPS * 1.2) {
+      const drop = this.steps.length - MAX_REPORT_STEPS;
+      this.steps = this.steps.slice(drop);
+      this.omitted += drop;
+    }
   }
 
   log(entry: LogEntry): void {
-    if (entry.level !== 'info') this.logs.push(entry);
+    if (entry.level === 'info') return;
+    this.logs.push(entry);
+    if (this.logs.length > MAX_REPORT_LOGS * 1.2) this.logs = this.logs.slice(-MAX_REPORT_LOGS);
   }
 
   /** 运行结束：stopped 为手动停止；error 为中止原因；否则按有没有失败的步骤判定通过与否 */
   finish(result: { stopped?: boolean; error?: string }): RunReport {
-    const failed = result.error !== undefined || this.steps.some((s) => s.outcome === 'failed');
+    const failed = result.error !== undefined || this.failed;
     const status: ReportStatus = result.stopped ? 'stopped' : failed ? 'failed' : 'passed';
-    return { ...this.meta, startedAt: this.startedAt, endedAt: Date.now(), status, error: result.error, steps: [...this.steps], logs: [...this.logs] };
+    return {
+      ...this.meta,
+      startedAt: this.startedAt,
+      endedAt: Date.now(),
+      status,
+      error: result.error,
+      steps: [...this.steps],
+      ...(this.omitted ? { omitted: this.omitted } : {}),
+      logs: [...this.logs],
+    };
   }
 }
 
@@ -51,7 +75,12 @@ function shotHref(dir: string, file: string): string {
   return rel.startsWith('..') ? `file://${file}` : rel.split(sep).map(encodeURIComponent).join('/');
 }
 
-export function renderHtml(report: RunReport, dir: string): string {
+const rowText = (row: Record<string, string>) =>
+  Object.entries(row)
+    .map(([k, v]) => `<b>${esc(k)}</b> ${esc(v)}`)
+    .join('　');
+
+function runSection(report: RunReport, dir: string, i: number, many: boolean): string {
   const n = summarize(report.steps);
   const rows = report.steps
     .map((s) => {
@@ -62,16 +91,45 @@ export function renderHtml(report: RunReport, dir: string): string {
     })
     .join('\n');
   const logs = report.logs.length
-    ? `<h2>警告与错误</h2><ul class="logs">${report.logs.map((l) => `<li class="${l.level}"><time>${time(l.time)}</time> ${esc(l.message)}</li>`).join('')}</ul>`
+    ? `<h3>警告与错误</h3><ul class="logs">${report.logs.map((l) => `<li class="${l.level}"><time>${time(l.time)}</time> ${esc(l.message)}</li>`).join('')}</ul>`
     : '';
-  const row = report.row ? `<p class="row">数据：${Object.entries(report.row).map(([k, v]) => `<b>${esc(k)}</b> ${esc(v)}`).join('　')}</p>` : '';
+  const row = report.row ? `<p class="row">数据：${rowText(report.row)}</p>` : '';
+  const omitted = report.omitted ? `<p class="meta">步骤太多，只列出最近 ${report.steps.length} 步（前面 ${report.omitted} 步未列出）</p>` : '';
+  return `<section id="run-${i + 1}">
+<${many ? 'h2' : 'h1'}>${many ? `#${i + 1} ` : ''}${esc(report.flow)}<span class="status ${report.status}">${STATUS_TEXT[report.status]}</span></${many ? 'h2' : 'h1'}>
+<p class="meta">方案「${esc(report.scheme)}」　${time(report.startedAt)} 开始，用时 ${secs(report.endedAt - report.startedAt)}</p>
+${row}
+${report.error ? `<p class="error">${esc(report.error)}</p>` : ''}
+<p class="counts"><span>完成 ${n.done}</span><span>失败 ${n.failed}</span><span>跳过 ${n.skipped}</span>${n.interrupted ? `<span>中断 ${n.interrupted}</span>` : ''}</p>
+${omitted}
+<table><thead><tr><th>轮</th><th>位置</th><th>步骤</th><th>结果</th><th class="num">用时</th></tr></thead><tbody>
+${rows}
+</tbody></table>
+${logs}
+</section>`;
+}
+
+/** 单个 HTML 文件；多次运行（数据驱动）时先列总览，再逐次列出 */
+export function renderHtml(reports: readonly RunReport[], dir: string): string {
+  const many = reports.length > 1;
+  const failed = reports.filter((r) => r.status !== 'passed').length;
+  const overall: ReportStatus = reports.some((r) => r.status === 'failed') ? 'failed' : reports.some((r) => r.status === 'stopped') ? 'stopped' : 'passed';
+  const first = reports[0]!;
+  const summary = many
+    ? `<h1>${esc(first.flow)}<span class="status ${overall}">${STATUS_TEXT[overall]}</span></h1>
+<p class="meta">方案「${esc(first.scheme)}」　共 ${reports.length} 次，通过 ${reports.length - failed}，未通过 ${failed}</p>
+<table><thead><tr><th>#</th><th>数据</th><th>结果</th><th class="num">用时</th></tr></thead><tbody>
+${reports.map((r, i) => `<tr class="${r.status === 'passed' ? 'done' : r.status === 'failed' ? 'failed' : 'skipped'}"><td><a href="#run-${i + 1}">${i + 1}</a></td><td>${r.row ? rowText(r.row) : ''}${r.error ? `<div class="reason">${esc(r.error)}</div>` : ''}</td><td><span class="tag">${STATUS_TEXT[r.status]}</span></td><td class="num">${secs(r.endedAt - r.startedAt)}</td></tr>`).join('\n')}
+</tbody></table>`
+    : '';
   return `<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc(report.flow)} · ${STATUS_TEXT[report.status]}</title>
+<title>${esc(first.flow)} · ${STATUS_TEXT[overall]}</title>
 <style>
 :root { color-scheme: light dark; --ok: #16a34a; --bad: #dc2626; --skip: #a3a3a3; --warn: #d97706; }
 body { font: 14px/1.6 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; margin: 24px auto; max-width: 1100px; padding: 0 16px; }
-h1 { font-size: 20px; margin: 0 0 4px; } h2 { font-size: 16px; margin-top: 28px; }
+h1 { font-size: 20px; margin: 0 0 4px; } h2 { font-size: 17px; margin: 36px 0 4px; } h3 { font-size: 15px; margin-top: 24px; }
+section + section { border-top: 1px solid #8884; margin-top: 28px; }
 .status { display: inline-block; padding: 2px 10px; border-radius: 4px; color: #fff; font-weight: 600; margin-left: 8px; }
 .status.passed { background: var(--ok); } .status.failed { background: var(--bad); } .status.stopped { background: var(--skip); }
 .meta, .row { color: #737373; margin: 4px 0; } .error { color: var(--bad); font-weight: 600; }
@@ -85,15 +143,8 @@ th { font-weight: 600; color: #737373; } .num { text-align: right; white-space: 
 img { display: block; max-width: 360px; max-height: 240px; margin-top: 6px; border: 1px solid #8886; }
 .logs { padding-left: 18px; } .logs .error { color: var(--bad); font-weight: normal; } .logs .warn { color: var(--warn); } time { color: #737373; }
 </style></head><body>
-<h1>${esc(report.flow)}<span class="status ${report.status}">${STATUS_TEXT[report.status]}</span></h1>
-<p class="meta">方案「${esc(report.scheme)}」　${time(report.startedAt)} 开始，用时 ${secs(report.endedAt - report.startedAt)}</p>
-${row}
-${report.error ? `<p class="error">${esc(report.error)}</p>` : ''}
-<p class="counts"><span>完成 ${n.done}</span><span>失败 ${n.failed}</span><span>跳过 ${n.skipped}</span>${n.interrupted ? `<span>中断 ${n.interrupted}</span>` : ''}</p>
-<table><thead><tr><th>轮</th><th>位置</th><th>步骤</th><th>结果</th><th class="num">用时</th></tr></thead><tbody>
-${rows}
-</tbody></table>
-${logs}
+${summary}
+${reports.map((r, i) => runSection(r, dir, i, many)).join('\n')}
 </body></html>
 `;
 }
@@ -129,10 +180,10 @@ ${cases.join('\n')}${err}
   return `<?xml version="1.0" encoding="UTF-8"?>\n<testsuites name="snoopy">\n${suites.join('\n')}\n</testsuites>\n`;
 }
 
-/** 写出一次运行的 report.json / report.html / junit.xml */
-export async function writeReport(dir: string, report: RunReport): Promise<void> {
+/** 写出 report.json（运行的数组）/ report.html / junit.xml */
+export async function writeReport(dir: string, reports: readonly RunReport[]): Promise<void> {
   await mkdir(dir, { recursive: true });
-  await writeFile(join(dir, 'report.json'), JSON.stringify(report, null, 2));
-  await writeFile(join(dir, 'report.html'), renderHtml(report, dir));
-  await writeFile(join(dir, 'junit.xml'), renderJunit([report]));
+  await writeFile(join(dir, 'report.json'), JSON.stringify(reports, null, 2));
+  await writeFile(join(dir, 'report.html'), renderHtml(reports, dir));
+  await writeFile(join(dir, 'junit.xml'), renderJunit(reports));
 }

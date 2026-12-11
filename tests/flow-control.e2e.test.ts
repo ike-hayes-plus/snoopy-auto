@@ -14,7 +14,7 @@ import { DatasetStore } from '../core/datasets';
 import { FlowRunner } from '../core/runner/flow-runner';
 import { RuntimeData } from '../core/runtime-data';
 import { startFixtures, type FixtureServers } from './fixtures/server';
-import { vmCompute } from './helpers/compute-vm';
+import { NodeComputeHost } from '../core/compute/node-host';
 
 let fx: FixtureServers;
 beforeAll(async () => {
@@ -33,11 +33,11 @@ async function harness(input: unknown) {
   const data = new RuntimeData();
   const datasets = new DatasetStore(await mkdtemp(join(tmpdir(), 'snoopy-ds-')));
   const host = await ScriptHost.attach(session.page, await PageBridge.attach(session.page), (level, message) => logs.push({ time: Date.now(), level, message }), data, () => datasets);
-  const compute = vmCompute({ getData: () => data, getDatasets: () => datasets, log: (level, message) => logs.push({ time: Date.now(), level, message }) }, '甲');
+  const compute = new NodeComputeHost({ getData: () => data, getDatasets: () => datasets, log: (level, message) => logs.push({ time: Date.now(), level, message }) });
   const runner = new FlowRunner({
     getSession: () => session,
     getScriptHost: () => host,
-    compute: (job) => compute(job),
+    compute: (job, timeoutMs, signal) => compute.run({ ...job, account: '甲' }, timeoutMs, signal),
     getData: () => data,
     getConfig: () => config,
     screenshotDir: await mkdtemp(join(tmpdir(), 'snoopy-shot-')),
@@ -57,6 +57,7 @@ async function harness(input: unknown) {
     count: (name: string) => session.page.evaluate(`window.${name}`),
     text: () => logs.map((l) => `${l.level} ${l.message}`).join('\n'),
     close: async () => {
+      compute.dispose();
       data.dispose();
       await session.close();
     },

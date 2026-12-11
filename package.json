@@ -15,6 +15,7 @@
     "test:e2e": "electron-vite build && vitest run --project e2e --no-file-parallelism",
     "test:e2e:full": "electron-vite build && vitest run --project e2e --project e2e-slow --no-file-parallelism",
     "check-scheme": "electron-vite build --logLevel silent && node out/main/cli.js check",
+    "run-scheme": "electron-vite build --logLevel silent && node out/main/cli.js run",
     "schema": "vitest run shared/scheme-schema.test.ts -u",
     "dist:mac": "electron-vite build && electron-builder --mac --publish never",
     "dist:win": "electron-vite build && electron-builder --win --publish never"

@@ -57,6 +57,8 @@ export interface FlowRunnerDeps {
   notify?(title: string, body: string): void;
   /** 每一步结束时的结果（运行报告用） */
   onStep?(result: StepResult): void;
+  /** 没人能点「继续」（命令行运行）：失败策略为“暂停”的步骤按“中止”处理 */
+  noHumanResume?: boolean;
 }
 
 class AbortRun extends Error {}
@@ -530,7 +532,7 @@ export class FlowRunner {
           this.log('warn', `${label} 失败，已跳过：${reason}`);
           return;
         }
-        if (policy === 'pause') {
+        if (policy === 'pause' && !this.deps.noHumanResume) {
           await this.waitForHuman(ctx, label, reason);
           this.setStepStatus(step.id, 'running');
           this.log('info', `${label} 重新执行`);

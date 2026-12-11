@@ -12,6 +12,7 @@
 | `pnpm typecheck` | 类型检查 |
 | `pnpm test` | 单元测试（`shared/`、`electron/`、`src/` 下的 `*.test.ts`） |
 | `pnpm check-scheme <文件>` | 检查方案文件（格式、引用、子流程调用、缺选择器），不打开浏览器；入口 `core/cli.ts`，用 Node 运行 `out/main/cli.js` |
+| `pnpm run-scheme <文件> [选项]` | 不开界面运行一个流程并写出报告（`core/scheme-run.ts`），选项见 README「命令行运行」或不带参数运行查看 |
 | `pnpm schema` | 改了 `shared/types.ts` 后重新生成 `docs/scheme.schema.json`（单元测试会核对它与 schema 一致） |
 | `pnpm test:e2e` | 先构建，再用本机 Chrome 与 Electron 跑快的端到端测试（约 2 分钟） |
 | `pnpm test:e2e:full` | 跑全部端到端测试（约 5 分钟）；快慢分组见 `vitest.config.ts` |
@@ -67,7 +68,8 @@
 
 | 文件 | 覆盖内容 |
 |---|---|
-| `runner.e2e.test.ts` | 执行器：H5 / Web 完整流程、弹窗、循环、暂停、失败策略 |
+| `runner.e2e.test.ts` | 执行器：H5 / Web 完整流程、弹窗、断言条件、循环、暂停、失败策略与步骤结果 |
+| `cli.e2e.test.ts` | 命令行 run：退出码、报告、数据驱动、变量覆盖、用法错误 |
 | `overlay.e2e.test.ts` | 注入脚本：门禁、取色器、iframe 内点选与画框、编辑、运行锁定 |
 | `scripts.e2e.test.ts` | 脚本注入：WebSocket 拦截、去重与替换、自动注入 |
 | `reliability.e2e.test.ts` | 区域颜色、原生对话框、崩溃 / 卡死恢复、失败截图、运行中改配置 |

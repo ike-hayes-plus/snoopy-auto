@@ -1,20 +1,24 @@
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
-import { vmCompute } from '../../tests/helpers/compute-vm';
+import { afterAll, describe, expect, it } from 'vitest';
+import { NodeComputeHost } from './node-host';
 import { AppConfigSchema } from '../../shared/types';
 import { DatasetStore } from '../datasets';
 import { RuntimeData } from '../runtime-data';
 import { readPlan } from '../runner/steps';
 
+const hosts: NodeComputeHost[] = [];
+afterAll(() => hosts.forEach((h) => h.dispose()));
+
 async function setup() {
   const data = new RuntimeData();
   const datasets = new DatasetStore(await mkdtemp(join(tmpdir(), 'snoopy-ds-')));
   const logs: string[] = [];
-  const run = vmCompute({ getData: () => data, getDatasets: () => datasets, log: (l, m) => logs.push(`${l} ${m}`) }, '甲');
-  const job = (code: string, libs: Record<string, string> = {}, extra: Record<string, unknown> = {}) =>
-    run({ script: '测试', code, libs, data: { round: { id: 7 } }, vars: { 账号: 'u1' }, observing: false, ...extra });
+  const host = new NodeComputeHost({ getData: () => data, getDatasets: () => datasets, log: (l, m) => logs.push(`${l} ${m}`) });
+  hosts.push(host);
+  const job = (code: string, libs: Record<string, string> = {}, extra: Record<string, unknown> = {}, timeoutMs = 0) =>
+    host.run({ script: '测试', code, libs, data: { round: { id: 7 } }, vars: { 账号: 'u1' }, account: '甲', observing: false, ...extra }, timeoutMs);
   return { data, datasets, logs, job };
 }
 
@@ -29,6 +33,12 @@ describe('计算脚本运行时', () => {
       d: '1970-01-01T00:00:00.000Z',
     });
     expect(await job('const x = 1;')).toBeUndefined();
+  });
+
+  it('死循环超时结束线程，之后重建照常运行', async () => {
+    const { job } = await setup();
+    await expect(job('while (true) {}', {}, {}, 300)).rejects.toThrow(/计算超时（300ms）/);
+    expect(await job('return 1 + 1;')).toBe(2);
   });
 
   it('lib：exports 与 return 两种导出、库之间引用、同一次运行缓存；不存在、循环引用、库出错时说明', async () => {
