@@ -14,7 +14,7 @@ import { describeCondition, DOM_STATE_LABEL } from '../../shared/describe';
 import { OVERLAY_ATTR } from '../../shared/overlay';
 import { matchUrl } from '../../shared/url-matcher';
 import { interpolate } from '../../shared/variables';
-import type { CanvasRegion, Condition, DomComponent, Target, UrlBinding } from '../../shared/types';
+import type { CanvasRegion, Condition, DomComponent, OcrMode, Target, UrlBinding } from '../../shared/types';
 import { fail, ok, type Probe, type RunContext } from './context';
 import { matchRatio } from './region-color';
 import { contrast, decodePng, encodePng, findTemplate, resize, type Image } from './template-match';
@@ -255,6 +255,29 @@ function cssImage(png: Buffer, clip: { width: number; height: number }): Image {
   return resize(decodePng(png), Math.max(1, Math.round(clip.width)), Math.max(1, Math.round(clip.height)));
 }
 
+/** 识别区域里的文字（OCR） */
+export async function readRegionText(ctx: RunContext, r: CanvasRegion, mode: OcrMode): Promise<Probe<string>> {
+  if (!ctx.ocr) throw new ConfigError('文字识别不可用');
+  const c = await regionCanvas(ctx, r);
+  if (!c.ok) return c;
+  const shot = await canvasShot(ctx, r.rect, c.value.box, 1);
+  if (!shot) return fail('区域太小或不在可视范围内');
+  return ok(await ctx.ocr(shot.png, mode));
+}
+
+/** 文字与 pattern（可含 {{变量}}）按方式比较 */
+function textMatches(ctx: RunContext, text: string, raw: string, mode: 'equals' | 'contains' | 'regex'): boolean {
+  const pattern = resolveText(ctx, raw);
+  if (!pattern.ok) throw new ConfigError(pattern.reason);
+  if (mode === 'equals') return text === pattern.value;
+  if (mode === 'contains') return text.includes(pattern.value);
+  try {
+    return new RegExp(pattern.value).test(text);
+  } catch {
+    throw new ConfigError(`正则表达式不正确：${pattern.value}`);
+  }
+}
+
 /** 模板最大边长（CSS 像素）与最低对比度 */
 export const MAX_TEMPLATE_SIDE = 300;
 const MIN_TEMPLATE_CONTRAST = 6;
@@ -364,8 +387,6 @@ async function evaluateRaw(ctx: RunContext, c: Condition): Promise<{ value: bool
       const loc = domLocator(ctx, comp);
       if (c.read === 'attr' && !c.attr.trim()) throw new ConfigError(`未填写「${comp.name}」要比较的属性名`);
       if ((await loc.count()) === 0) return { value: false, detail: '未找到元素' };
-      const pattern = resolveText(ctx, c.pattern);
-      if (!pattern.ok) throw new ConfigError(pattern.reason);
       let text: string;
       if (c.read === 'value') text = await loc.inputValue(QUICK).catch(() => {
         throw new ConfigError(`「${comp.name}」不是输入框、文本框或下拉框，读不了值`);
@@ -375,12 +396,7 @@ async function evaluateRaw(ctx: RunContext, c: Condition): Promise<{ value: bool
         if (v === null) return { value: false, detail: `没有属性 ${c.attr.trim()}` };
         text = v;
       } else text = ((await loc.textContent(QUICK)) ?? '').trim();
-      const value =
-        c.matchMode === 'equals'
-          ? text === pattern.value
-          : c.matchMode === 'contains'
-            ? text.includes(pattern.value)
-            : new RegExp(pattern.value).test(text);
+      const value = textMatches(ctx, text, c.pattern, c.matchMode);
       return { value, detail: `当前${c.read === 'value' ? '值' : c.read === 'attr' ? `属性 ${c.attr.trim()}` : '文本'}「${text.slice(0, 40)}」` };
     }
     case 'domCount': {
@@ -430,6 +446,12 @@ async function evaluateRaw(ctx: RunContext, c: Condition): Promise<{ value: bool
       if (!found.ok) return { value: false, detail: found.reason };
       const { score } = found.value;
       return { value: score >= r.template.threshold, detail: `最高相似度 ${score.toFixed(2)}，需 ≥${r.template.threshold}` };
+    }
+    case 'regionText': {
+      const r = findRegion(ctx, c.regionId);
+      const read = await readRegionText(ctx, r, c.mode);
+      if (!read.ok) return { value: false, detail: read.reason };
+      return { value: textMatches(ctx, read.value, c.pattern, c.matchMode), detail: `识别出「${read.value.slice(0, 40)}」` };
     }
     case 'regionColor': {
       const r = findRegion(ctx, c.regionId);

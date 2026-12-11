@@ -19,6 +19,7 @@ import { PageBridge } from './browser/page-bridge';
 import { ScriptHost } from './browser/scripts';
 import { launchChrome, type BrowserSession } from './browser/sessions';
 import { NodeComputeHost } from './compute/node-host';
+import { OcrEngine } from './ocr';
 import type { DataRow } from './data-rows';
 import { DatasetRouter } from './datasets';
 import { ReportRecorder } from './report';
@@ -45,6 +46,8 @@ export interface RunOptions {
   reportDir: string;
   /** 数据集目录 */
   stateDir: string;
+  /** 文字识别模型的缓存目录 */
+  ocrCacheDir: string;
   signal: AbortSignal;
   onLog(e: LogEntry): void;
   /** 每次运行结束 */
@@ -159,6 +162,7 @@ async function runOnce({ opts, base, flowId, flowName, account: initial, row, da
 
   const data = new RuntimeData();
   const compute = new NodeComputeHost({ getData: () => data, getDatasets: () => datasets, log });
+  const ocr = new OcrEngine(opts.ocrCacheDir, log);
   let session: BrowserSession | null = null;
   let scripts: ScriptHost | null = null;
   let dialogs: DialogGuard | null = null;
@@ -225,6 +229,7 @@ async function runOnce({ opts, base, flowId, flowName, account: initial, row, da
       await open();
     },
     compute: (job, timeoutMs, signal) => compute.run({ ...job, account: account?.name ?? '' }, timeoutMs, signal),
+    ocr: (png, mode) => ocr.read(png, mode),
     screenshotDir: join(opts.reportDir, 'shots'),
     onLog: emit,
     onState: () => undefined,
@@ -249,6 +254,7 @@ async function runOnce({ opts, base, flowId, flowName, account: initial, row, da
     opts.signal.removeEventListener('abort', stop);
     await close();
     compute.dispose();
+    await ocr.dispose();
     data.dispose();
   }
 }

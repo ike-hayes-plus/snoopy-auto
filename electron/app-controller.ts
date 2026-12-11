@@ -19,6 +19,7 @@ import { runSelfCheck, summarize } from '../core/browser/self-check';
 import { ScriptHost } from '../core/browser/scripts';
 import { EmbeddedSession, launchChrome, WEBRTC_PROXY_ONLY, type BrowserSession } from '../core/browser/sessions';
 import { checkExit } from '../core/browser/exit-check';
+import { OcrEngine } from '../core/ocr';
 import { ComputeHost } from './compute-host';
 import { DatasetRouter, MAX_DATASET_ROWS, toCsv, type Datasets } from '../core/datasets';
 import { PackStore } from '../core/packs';
@@ -113,6 +114,8 @@ export class AppController {
   private tryAbort: AbortController | null = null;
   /** 计算脚本宿主（隐藏的沙箱进程，首次使用时创建）：流程与手动试运行各用一个，试运行时间长或被停止不影响流程 */
   private readonly computeHost = new ComputeHost(this.computeDeps());
+  /** 文字识别：模型下载到数据目录的 ocr/ */
+  private readonly ocr: OcrEngine;
   private readonly tryHost = new ComputeHost(this.computeDeps());
   private loadIssue: string | undefined;
 
@@ -137,6 +140,7 @@ export class AppController {
   ) {
     const ctl = this;
     this.datasetRouter = new DatasetRouter(join(dataDir, 'datasets'), () => this.pushDatasets());
+    this.ocr = new OcrEngine(join(dataDir, 'ocr'), (level, message) => this.log(level, message));
     this.runner = new FlowRunner({
       getSession: () => this.session,
       getScriptHost: () => this.scripts,
@@ -148,6 +152,7 @@ export class AppController {
       getAccountId: () => this.account?.id ?? null,
       switchAccount: (id) => this.replaceSession(id),
       compute: (job, timeoutMs, signal) => this.computeHost.run({ ...job, account: this.account?.name ?? '' }, timeoutMs, signal),
+      ocr: (png, mode) => this.ocr.read(png, mode),
       get screenshotDir() {
         return ctl.screenshotDir;
       },

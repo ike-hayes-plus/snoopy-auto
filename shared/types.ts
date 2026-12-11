@@ -161,6 +161,10 @@ export type Target = z.infer<typeof TargetSchema>;
 
 const negate = z.boolean().default(false);
 
+/** 文字识别方式：digits 只认数字与 .,:-+%/，eng 英文与数字，chi_sim 中文（含英文数字） */
+export const OcrModeSchema = z.enum(['digits', 'eng', 'chi_sim']);
+export type OcrMode = z.infer<typeof OcrModeSchema>;
+
 /** 运行数据匹配：数据名、字段路径（点分，可空）、比较方式、比较值（可含 {{变量}} / {{data.xxx}}） */
 const dataMatch = {
   key: z.string().default(''),
@@ -204,6 +208,16 @@ export const ConditionSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('canvasReady'), regionId: ref('region'), negate }),
   /** 画面里找得到区域的图像模板 */
   z.object({ kind: z.literal('regionImage'), regionId: ref('region'), negate }),
+  /** 识别区域里的文字（OCR）与 pattern 比较 */
+  z.object({
+    kind: z.literal('regionText'),
+    regionId: ref('region'),
+    mode: OcrModeSchema.default('digits'),
+    /** 可含 {{变量}} */
+    pattern: z.string().default(''),
+    matchMode: z.enum(['equals', 'contains', 'regex']).default('contains'),
+    negate,
+  }),
   /** 区域截图中与 color 接近（各通道差 ≤ tolerance）的像素占比 ≥ minRatio，例如按钮由灰变亮 */
   z.object({
     kind: z.literal('regionColor'),
@@ -295,6 +309,8 @@ export const StepSchema = z.discriminatedUnion('type', [
   z.object({ ...stepBase, type: z.literal('waitData'), ...dataMatch, consume: z.boolean().default(false) }),
   /** key 为空时清空全部运行数据 */
   z.object({ ...stepBase, type: z.literal('clearData'), key: z.string().default('') }),
+  /** 识别 Canvas 区域里的文字（OCR）存入运行数据 saveAs；digits 方式能解析成数字时存数字 */
+  z.object({ ...stepBase, type: z.literal('readText'), regionId: ref('region'), mode: OcrModeSchema.default('digits'), saveAs: z.string().default('') }),
   /**
    * 运行计算脚本（隔离环境，不在被测页面里）：可读运行数据、数据集，用 lib() 引用库脚本；
    * 返回值存入运行数据 saveAs。约定返回 decide({ plan, reason }) / skip(reason) 时可交给“执行点击计划”

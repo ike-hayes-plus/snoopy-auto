@@ -1,6 +1,6 @@
 import type { Page } from 'playwright-core';
 import type { LogLevel } from '../../shared/ipc';
-import type { AppConfig } from '../../shared/types';
+import type { AppConfig, OcrMode } from '../../shared/types';
 import type { ComputeJob } from '../compute/runtime';
 import type { ScriptHost } from '../browser/scripts';
 import type { RuntimeData } from '../runtime-data';
@@ -27,6 +27,8 @@ export interface RunContext {
   progress?(): void;
   /** 在隔离环境中执行计算脚本（账号由宿主补上）；未接入时为 undefined */
   compute?(job: StepComputeJob, timeoutMs: number, signal: AbortSignal): Promise<unknown>;
+  /** 识别图片（PNG）里的文字；未接入时为 undefined */
+  ocr?(png: Buffer, mode: OcrMode): Promise<string>;
 }
 
 export type StepComputeJob = Omit<ComputeJob, 'id' | 'account'>;

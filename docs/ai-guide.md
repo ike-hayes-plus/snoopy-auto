@@ -73,6 +73,7 @@
 | `injectScript` | 执行脚本库里的页面脚本 | `scriptId`、`saveAs` |
 | `compute` | 运行计算脚本 | `scriptId`、`saveAs` |
 | `waitData` / `clearData` | 等运行数据 / 清运行数据 | `key`、`op`、`value` |
+| `readText` | 识别 Canvas 区域里的文字存入运行数据 | `regionId`、`mode`（`digits` / `eng` / `chi_sim`）、`saveAs` |
 | `clickPlan` | 按计算脚本给的计划依次点击 | `key`、`path` |
 
 流程的 `repeat` 控制循环：`{ "mode": "times", "times": 5, "intervalMs": 2000 }`，或 `"mode": "forever"` 配合 `stopWhen` 条件。
@@ -89,6 +90,7 @@
 | `data` | 运行数据满足比较 | `key`、`path`、`op`、`value` |
 | `script` | 页面里的表达式为真 | `expression`，如 `document.readyState === 'complete'` |
 | `canvasReady` / `regionColor` | 画布就绪 / 区域颜色 | `regionId` 等 |
+| `regionText` | 识别区域里的文字（OCR）后比较 | `regionId`、`mode`（`digits` / `eng` / `chi_sim`）、`pattern`、`matchMode`（默认 `contains`） |
 | `regionImage` | 画面里找得到区域的图像模板 | `regionId`。模板（区域的 `template`）要在应用里截取，不要手写 |
 
 每种条件都可加 `"negate": true` 取反。能用 `domVisible`、`domText` 表达的不要写 `script`：导入时脚本和表达式需要人确认，也更难看懂。

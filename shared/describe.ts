@@ -18,6 +18,7 @@ export const STEP_TYPE_LABEL: Record<StepType, string> = {
   injectScript: '注入脚本',
   waitData: '等待数据更新',
   clearData: '清空数据',
+  readText: '识别文字',
   scroll: '滚动',
   compute: '运行计算脚本',
   clickPlan: '执行点击计划',
@@ -39,9 +40,12 @@ export const CONDITION_KIND_LABEL: Record<Condition['kind'], string> = {
   canvasReady: 'Canvas 就绪',
   regionColor: 'Canvas 区域颜色',
   regionImage: 'Canvas 区域图像',
+  regionText: 'Canvas 区域文字',
   data: '运行数据',
   script: '页面脚本为真',
 };
+
+export const OCR_MODE_LABEL = { digits: '数字', eng: '英文', chi_sim: '中文' } as const;
 
 export const DOM_STATE_LABEL = { enabled: '可用', checked: '已勾选', editable: '可编辑', focused: '有焦点' } as const;
 
@@ -79,6 +83,10 @@ export function describeCondition(cfg: Lookup, c: Condition): string {
       return `${not}${regionLabel(cfg, c.regionId)} 画布就绪`;
     case 'regionImage':
       return `${not}画面里有 ${regionLabel(cfg, c.regionId)} 的图像`;
+    case 'regionText': {
+      const op = { equals: '等于', contains: '包含', regex: '匹配' }[c.matchMode];
+      return `${not}${regionLabel(cfg, c.regionId)} 识别出的${OCR_MODE_LABEL[c.mode]}${op}「${c.pattern}」`;
+    }
     case 'regionColor':
       return `${not}${regionLabel(cfg, c.regionId)} 颜色接近 ${c.color || '（未设置）'}（≥${Math.round(c.minRatio * 100)}%）`;
     case 'data':
@@ -117,6 +125,8 @@ export function describeStep(cfg: Lookup, step: Step): string {
     }
     case 'clearData':
       return step.key ? `清空数据 ${step.key}` : '清空全部运行数据';
+    case 'readText':
+      return `识别 ${regionLabel(cfg, step.regionId)} 的${OCR_MODE_LABEL[step.mode]} → ${step.saveAs || '（未填写数据名）'}`;
     case 'compute': {
       if (!step.scriptId) return '运行计算脚本（未选择）';
       const name = cfg.scripts?.find((s) => s.id === step.scriptId)?.name || '已删除';

@@ -10,7 +10,7 @@ import type { Flow, Step, StepType } from '../../shared/types';
 import { api } from '../lib/api';
 import { newCondition, newFlow, newRecoveryRule, newScript, newStep, uid } from '../lib/factory';
 import { useStore, type UiLog } from '../store';
-import { ConditionEditor, DataMatchFields, DomSelect, TargetSelect } from './editors';
+import { ConditionEditor, DataMatchFields, DomSelect, OcrModeSelect, RegionSelect, TargetSelect } from './editors';
 import { Badge, Button, Check, cx, Field, IconButton, Input, NumberInput, Select, Toggle } from './ui';
 import { PackBadge, ReadOnly } from './packs-ui';
 import { PackPanels } from './PackPanel';
@@ -102,6 +102,19 @@ function StepEditor({ step, onChange }: { step: Step; onChange(s: Step): void })
       {step.type === 'injectScript' && <ScriptStepFields step={step} onChange={onChange} />}
       {step.type === 'runFlow' && <RunFlowFields step={step} onChange={onChange} />}
       {step.type === 'compute' && <ComputeStepFields step={step} onChange={onChange} />}
+      {step.type === 'readText' && (
+        <>
+          <Field label="Canvas 区域" hint="区域只框住要读的文字，识别更准；首次使用会下载识别模型">
+            <div className="flex gap-1.5">
+              <RegionSelect value={step.regionId} onChange={(regionId) => onChange({ ...step, regionId })} />
+              <OcrModeSelect value={step.mode} onChange={(mode) => onChange({ ...step, mode })} />
+            </div>
+          </Field>
+          <Field label="存入运行数据" hint="“数字”方式能解析成数字时存数字（去掉千分位逗号），否则存文字">
+            <Input aria-label="存入的数据名" className="font-mono" value={step.saveAs} onChange={(e) => onChange({ ...step, saveAs: e.target.value.replace(/[\s.{}]/g, '') })} />
+          </Field>
+        </>
+      )}
       {step.type === 'clickPlan' && (
         <>
           <div className="grid grid-cols-2 gap-2">

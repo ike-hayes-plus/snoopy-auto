@@ -99,6 +99,8 @@ export function newStep(type: StepType, cfg: AppConfig): Step {
       return StepSchema.parse({ ...base, scriptId: cfg.scripts.find((s) => s.timing === 'compute')?.id ?? '', saveAs: 'decision' });
     case 'clickPlan':
       return StepSchema.parse({ ...base, observed: true });
+    case 'readText':
+      return StepSchema.parse({ ...base, regionId: cfg.canvasRegions[0]?.id ?? '', saveAs: 'text' });
     default:
       return StepSchema.parse(base);
   }

@@ -9,7 +9,7 @@ import type { DataEntry } from '../runtime-data';
 import { fail, ok, poll, sleep, type Probe, type RunContext, type StepComputeJob } from './context';
 import { PopupGuard, popupEnabled } from './popup-guard';
 import { humanized, humanMove, humanPress, humanScroll, humanType } from './humanize';
-import { checkCondition, checkDataValue, clickAt, domLocator, findDom, locateTarget, resolveFrame, resolveText, scrollPoint } from './targets';
+import { checkCondition, checkDataValue, clickAt, domLocator, findDom, findRegion, locateTarget, readRegionText, resolveFrame, resolveText, scrollPoint } from './targets';
 
 const ACTION_POLL_MS = 200;
 /** 等待数据更新：匹配由写入事件触发，这里只决定发现匹配后的响应延迟 */
@@ -336,6 +336,20 @@ export async function executeStep(ctx: RunContext, step: Step, guard: PopupGuard
       const data = requireData(ctx);
       if (step.key.trim()) data.delete(step.key.trim());
       else data.clear();
+      return;
+    }
+
+    case 'readText': {
+      const data = requireData(ctx);
+      const key = step.saveAs.trim();
+      if (!key) throw new Error('未填写存入的数据名');
+      const r = findRegion(ctx, step.regionId);
+      const read = await poll(ctx, step.timeoutMs, 300, () => readRegionText(ctx, r, step.mode));
+      const text = read.trim();
+      // 数字方式：去掉千分位逗号后是数字就存数字，方便比较大小
+      const num = step.mode === 'digits' && /^[-+]?\d+(\.\d+)?$/.test(text.replace(/,/g, '')) ? Number(text.replace(/,/g, '')) : null;
+      data.set(key, num ?? text);
+      ctx.log('info', `识别「${r.name}」：${text || '（空）'} → ${key}`);
       return;
     }
 

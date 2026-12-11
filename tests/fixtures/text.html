@@ -1,0 +1,21 @@
+<!doctype html>
+<html>
+<head><meta name="viewport" content="width=device-width,initial-scale=1" /></head>
+<body style="margin:0">
+  <!-- 文字识别测试：画布上三块文字。深底浅字的金额、浅底深字的英文、中文；?amount= 改金额 -->
+  <canvas id="c" width="360" height="240" style="width:360px;height:240px;display:block"></canvas>
+  <script>
+    const q = new URLSearchParams(location.search);
+    const g = document.getElementById('c').getContext('2d');
+    g.fillStyle = '#1e293b'; g.fillRect(0, 0, 360, 80);
+    g.fillStyle = '#facc15'; g.font = 'bold 36px Arial, sans-serif'; g.textBaseline = 'middle';
+    g.fillText(q.get('amount') || '1,234.50', 20, 40);
+    g.fillStyle = '#f8fafc'; g.fillRect(0, 80, 360, 80);
+    g.fillStyle = '#111827'; g.font = '32px Arial, sans-serif';
+    g.fillText('Start Game', 20, 120);
+    g.fillStyle = '#ffffff'; g.fillRect(0, 160, 360, 80);
+    g.fillStyle = '#000000'; g.font = '34px "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif';
+    g.fillText('开始游戏', 20, 200);
+  </script>
+</body>
+</html>

@@ -12,6 +12,8 @@ import { CanvasRegionSchema, DomComponentSchema, FlowSchema, StepSchema, type Ap
 import { launchChrome, type BrowserSession } from '../core/browser/sessions';
 import { FlowRunner, type FlowRunnerDeps } from '../core/runner/flow-runner';
 import { captureTemplate } from '../core/runner/targets';
+import { OcrEngine } from '../core/ocr';
+import { RuntimeData } from '../core/runtime-data';
 import { startFixtures, type FixtureServers } from './fixtures/server';
 import { demoConfig } from './fixtures/demo-config';
 
@@ -173,6 +175,43 @@ describe('图像模板', () => {
       await h.session.close();
     }
   }, 60_000);
+});
+
+describe('文字识别', () => {
+  it('识别数字存入运行数据（去千分位、存数字）；英文、中文条件；识别不符时断言失败', async () => {
+    const base = demoConfig(fx.host);
+    const region = (id: string, y: number) => CanvasRegionSchema.parse({ id, name: id, canvasSelector: '#c', rect: { x: 0, y, w: 1, h: 1 / 3 } });
+    const ocr = new OcrEngine(join(tmpdir(), 'snoopy-ocr-cache'));
+    const data = new RuntimeData();
+    const step = (id: string, extra: object) => StepSchema.parse({ id, timeoutMs: 20_000, ...extra });
+    const flows = [
+      FlowSchema.parse({
+        id: 'read',
+        steps: [
+          step('go', { type: 'navigate', url: `${fx.host}/text.html` }),
+          step('r1', { type: 'readText', regionId: 'amount', mode: 'digits', saveAs: 'balance' }),
+          step('a1', { type: 'assert', condition: { kind: 'data', key: 'balance', op: 'gt', value: '1000' } }),
+          step('a2', { type: 'assert', condition: { kind: 'regionText', regionId: 'label', mode: 'eng', pattern: 'Start Game', matchMode: 'contains' } }),
+          step('a3', { type: 'assert', condition: { kind: 'regionText', regionId: 'zh', mode: 'chi_sim', pattern: '开始', matchMode: 'contains' } }),
+        ],
+      }),
+      FlowSchema.parse({
+        id: 'wrong',
+        steps: [step('go', { type: 'navigate', url: `${fx.host}/text.html?amount=88` }), step('a', { type: 'assert', timeoutMs: 1000, condition: { kind: 'regionText', regionId: 'amount', mode: 'digits', pattern: '^1,234', matchMode: 'regex' } })],
+      }),
+    ];
+    const h = await harness({ ...base, canvasRegions: [region('amount', 0), region('label', 1 / 3), region('zh', 2 / 3)], flows }, { ocr: (png, mode) => ocr.read(png, mode), getData: () => data });
+    try {
+      await h.runner.start('read');
+      expect(data.get('balance')?.value).toBe(1234.5);
+      expect(h.text()).toContain('识别「amount」：1,234.50 → balance');
+      await expect(h.runner.start('wrong')).rejects.toThrow(/识别出「88」/);
+    } finally {
+      await h.session.close();
+      await ocr.dispose();
+      data.dispose();
+    }
+  }, 120_000);
 });
 
 describe('循环、暂停、单步、失败策略', () => {

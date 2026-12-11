@@ -22,7 +22,7 @@ import { join } from 'node:path';
 import { preview } from '../../shared/data-match';
 import type { LogEntry, LogLevel, RunnerState } from '../../shared/ipc';
 import type { StepOutcome, StepResult } from '../../shared/report';
-import type { AppConfig, Flow, RecoveryRule, Step, StepType } from '../../shared/types';
+import type { AppConfig, Flow, OcrMode, RecoveryRule, Step, StepType } from '../../shared/types';
 import type { DialogGuard } from '../browser/dialogs';
 import type { ScriptHost } from '../browser/scripts';
 import type { BrowserSession } from '../browser/sessions';
@@ -53,6 +53,8 @@ export interface FlowRunnerDeps {
   onState(state: RunnerState): void;
   /** 在隔离环境中执行计算脚本 */
   compute?(job: StepComputeJob, timeoutMs: number, signal: AbortSignal): Promise<unknown>;
+  /** 文字识别 */
+  ocr?(png: Buffer, mode: OcrMode): Promise<string>;
   /** 系统通知（运行中止、失效恢复、空闲告警） */
   notify?(title: string, body: string): void;
   /** 每一步结束时的结果（运行报告用） */
@@ -224,6 +226,7 @@ export class FlowRunner {
       waitIfPaused: () => this.waitIfPaused(),
       progress: () => void this.progressTick++,
       compute: deps.compute?.bind(deps),
+      ocr: deps.ocr?.bind(deps),
     };
     this.running = this.run(ctx, flow).finally(() => {
       this.running = null;

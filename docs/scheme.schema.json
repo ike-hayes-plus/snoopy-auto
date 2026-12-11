@@ -165,21 +165,21 @@
           "default": [],
           "type": "array",
           "items": {
-            "$ref": "#/$defs/__schema12"
+            "$ref": "#/$defs/__schema13"
           }
         },
         "domComponents": {
           "default": [],
           "type": "array",
           "items": {
-            "$ref": "#/$defs/__schema13"
+            "$ref": "#/$defs/__schema14"
           }
         },
         "canvasRegions": {
           "default": [],
           "type": "array",
           "items": {
-            "$ref": "#/$defs/__schema14"
+            "$ref": "#/$defs/__schema15"
           }
         },
         "dialogs": {
@@ -205,14 +205,14 @@
           "default": [],
           "type": "array",
           "items": {
-            "$ref": "#/$defs/__schema18"
+            "$ref": "#/$defs/__schema19"
           }
         },
         "scripts": {
           "default": [],
           "type": "array",
           "items": {
-            "$ref": "#/$defs/__schema27"
+            "$ref": "#/$defs/__schema28"
           }
         },
         "keepAlive": {
@@ -353,28 +353,28 @@
             "default": [],
             "type": "array",
             "items": {
-              "$ref": "#/$defs/__schema12"
+              "$ref": "#/$defs/__schema13"
             }
           },
           "scripts": {
             "default": [],
             "type": "array",
             "items": {
-              "$ref": "#/$defs/__schema27"
+              "$ref": "#/$defs/__schema28"
             }
           },
           "domComponents": {
             "default": [],
             "type": "array",
             "items": {
-              "$ref": "#/$defs/__schema13"
+              "$ref": "#/$defs/__schema14"
             }
           },
           "canvasRegions": {
             "default": [],
             "type": "array",
             "items": {
-              "$ref": "#/$defs/__schema14"
+              "$ref": "#/$defs/__schema15"
             }
           },
           "popupRules": {
@@ -388,7 +388,7 @@
             "default": [],
             "type": "array",
             "items": {
-              "$ref": "#/$defs/__schema18"
+              "$ref": "#/$defs/__schema19"
             }
           },
           "datasets": {
@@ -590,7 +590,7 @@
                   "const": "click"
                 },
                 "target": {
-                  "$ref": "#/$defs/__schema11"
+                  "$ref": "#/$defs/__schema12"
                 }
               },
               "required": [
@@ -820,6 +820,43 @@
           "properties": {
             "kind": {
               "type": "string",
+              "const": "regionText"
+            },
+            "regionId": {
+              "default": "",
+              "type": "string",
+              "ref": "region"
+            },
+            "mode": {
+              "default": "digits",
+              "$ref": "#/$defs/__schema7"
+            },
+            "pattern": {
+              "default": "",
+              "type": "string"
+            },
+            "matchMode": {
+              "default": "contains",
+              "type": "string",
+              "enum": [
+                "equals",
+                "contains",
+                "regex"
+              ]
+            },
+            "negate": {
+              "$ref": "#/$defs/__schema3"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
               "const": "regionColor"
             },
             "regionId": {
@@ -860,16 +897,16 @@
               "const": "data"
             },
             "key": {
-              "$ref": "#/$defs/__schema7"
-            },
-            "path": {
               "$ref": "#/$defs/__schema8"
             },
-            "op": {
+            "path": {
               "$ref": "#/$defs/__schema9"
             },
-            "value": {
+            "op": {
               "$ref": "#/$defs/__schema10"
+            },
+            "value": {
+              "$ref": "#/$defs/__schema11"
             },
             "negate": {
               "$ref": "#/$defs/__schema3"
@@ -947,14 +984,22 @@
       "minLength": 1
     },
     "__schema7": {
-      "default": "",
-      "type": "string"
+      "type": "string",
+      "enum": [
+        "digits",
+        "eng",
+        "chi_sim"
+      ]
     },
     "__schema8": {
       "default": "",
       "type": "string"
     },
     "__schema9": {
+      "default": "",
+      "type": "string"
+    },
+    "__schema10": {
       "default": "exists",
       "type": "string",
       "enum": [
@@ -968,11 +1013,11 @@
         "lte"
       ]
     },
-    "__schema10": {
+    "__schema11": {
       "default": "",
       "type": "string"
     },
-    "__schema11": {
+    "__schema12": {
       "oneOf": [
         {
           "type": "object",
@@ -1010,7 +1055,7 @@
         }
       ]
     },
-    "__schema12": {
+    "__schema13": {
       "type": "object",
       "properties": {
         "id": {
@@ -1059,7 +1104,7 @@
         "id"
       ]
     },
-    "__schema13": {
+    "__schema14": {
       "type": "object",
       "properties": {
         "id": {
@@ -1085,7 +1130,7 @@
         "id"
       ]
     },
-    "__schema14": {
+    "__schema15": {
       "type": "object",
       "properties": {
         "id": {
@@ -1118,16 +1163,16 @@
           "type": "object",
           "properties": {
             "x": {
-              "$ref": "#/$defs/__schema15"
-            },
-            "y": {
-              "$ref": "#/$defs/__schema15"
-            },
-            "w": {
               "$ref": "#/$defs/__schema16"
             },
-            "h": {
+            "y": {
+              "$ref": "#/$defs/__schema16"
+            },
+            "w": {
               "$ref": "#/$defs/__schema17"
+            },
+            "h": {
+              "$ref": "#/$defs/__schema18"
             }
           },
           "required": [
@@ -1145,10 +1190,10 @@
           "type": "object",
           "properties": {
             "x": {
-              "$ref": "#/$defs/__schema15"
+              "$ref": "#/$defs/__schema16"
             },
             "y": {
-              "$ref": "#/$defs/__schema15"
+              "$ref": "#/$defs/__schema16"
             }
           },
           "required": [
@@ -1210,20 +1255,20 @@
         "rect"
       ]
     },
-    "__schema15": {
+    "__schema16": {
       "type": "number",
       "minimum": 0,
       "maximum": 1
     },
-    "__schema16": {
-      "exclusiveMinimum": 0,
-      "$ref": "#/$defs/__schema15"
-    },
     "__schema17": {
       "exclusiveMinimum": 0,
-      "$ref": "#/$defs/__schema15"
+      "$ref": "#/$defs/__schema16"
     },
     "__schema18": {
+      "exclusiveMinimum": 0,
+      "$ref": "#/$defs/__schema16"
+    },
+    "__schema19": {
       "type": "object",
       "properties": {
         "id": {
@@ -1245,28 +1290,28 @@
                     "$ref": "#/$defs/__schema0"
                   },
                   "name": {
-                    "$ref": "#/$defs/__schema19"
-                  },
-                  "enabled": {
                     "$ref": "#/$defs/__schema20"
                   },
-                  "autoClosePopup": {
+                  "enabled": {
                     "$ref": "#/$defs/__schema21"
                   },
-                  "timeoutMs": {
+                  "autoClosePopup": {
                     "$ref": "#/$defs/__schema22"
                   },
-                  "onFailure": {
+                  "timeoutMs": {
                     "$ref": "#/$defs/__schema23"
                   },
-                  "runIf": {
+                  "onFailure": {
                     "$ref": "#/$defs/__schema24"
                   },
-                  "observed": {
+                  "runIf": {
                     "$ref": "#/$defs/__schema25"
                   },
-                  "onceKey": {
+                  "observed": {
                     "$ref": "#/$defs/__schema26"
+                  },
+                  "onceKey": {
+                    "$ref": "#/$defs/__schema27"
                   },
                   "type": {
                     "type": "string",
@@ -1289,35 +1334,35 @@
                     "$ref": "#/$defs/__schema0"
                   },
                   "name": {
-                    "$ref": "#/$defs/__schema19"
-                  },
-                  "enabled": {
                     "$ref": "#/$defs/__schema20"
                   },
-                  "autoClosePopup": {
+                  "enabled": {
                     "$ref": "#/$defs/__schema21"
                   },
-                  "timeoutMs": {
+                  "autoClosePopup": {
                     "$ref": "#/$defs/__schema22"
                   },
-                  "onFailure": {
+                  "timeoutMs": {
                     "$ref": "#/$defs/__schema23"
                   },
-                  "runIf": {
+                  "onFailure": {
                     "$ref": "#/$defs/__schema24"
                   },
-                  "observed": {
+                  "runIf": {
                     "$ref": "#/$defs/__schema25"
                   },
-                  "onceKey": {
+                  "observed": {
                     "$ref": "#/$defs/__schema26"
+                  },
+                  "onceKey": {
+                    "$ref": "#/$defs/__schema27"
                   },
                   "type": {
                     "type": "string",
                     "const": "click"
                   },
                   "target": {
-                    "$ref": "#/$defs/__schema11"
+                    "$ref": "#/$defs/__schema12"
                   }
                 },
                 "required": [
@@ -1333,28 +1378,28 @@
                     "$ref": "#/$defs/__schema0"
                   },
                   "name": {
-                    "$ref": "#/$defs/__schema19"
-                  },
-                  "enabled": {
                     "$ref": "#/$defs/__schema20"
                   },
-                  "autoClosePopup": {
+                  "enabled": {
                     "$ref": "#/$defs/__schema21"
                   },
-                  "timeoutMs": {
+                  "autoClosePopup": {
                     "$ref": "#/$defs/__schema22"
                   },
-                  "onFailure": {
+                  "timeoutMs": {
                     "$ref": "#/$defs/__schema23"
                   },
-                  "runIf": {
+                  "onFailure": {
                     "$ref": "#/$defs/__schema24"
                   },
-                  "observed": {
+                  "runIf": {
                     "$ref": "#/$defs/__schema25"
                   },
-                  "onceKey": {
+                  "observed": {
                     "$ref": "#/$defs/__schema26"
+                  },
+                  "onceKey": {
+                    "$ref": "#/$defs/__schema27"
                   },
                   "type": {
                     "type": "string",
@@ -1386,28 +1431,28 @@
                     "$ref": "#/$defs/__schema0"
                   },
                   "name": {
-                    "$ref": "#/$defs/__schema19"
-                  },
-                  "enabled": {
                     "$ref": "#/$defs/__schema20"
                   },
-                  "autoClosePopup": {
+                  "enabled": {
                     "$ref": "#/$defs/__schema21"
                   },
-                  "timeoutMs": {
+                  "autoClosePopup": {
                     "$ref": "#/$defs/__schema22"
                   },
-                  "onFailure": {
+                  "timeoutMs": {
                     "$ref": "#/$defs/__schema23"
                   },
-                  "runIf": {
+                  "onFailure": {
                     "$ref": "#/$defs/__schema24"
                   },
-                  "observed": {
+                  "runIf": {
                     "$ref": "#/$defs/__schema25"
                   },
-                  "onceKey": {
+                  "observed": {
                     "$ref": "#/$defs/__schema26"
+                  },
+                  "onceKey": {
+                    "$ref": "#/$defs/__schema27"
                   },
                   "type": {
                     "type": "string",
@@ -1436,28 +1481,28 @@
                     "$ref": "#/$defs/__schema0"
                   },
                   "name": {
-                    "$ref": "#/$defs/__schema19"
-                  },
-                  "enabled": {
                     "$ref": "#/$defs/__schema20"
                   },
-                  "autoClosePopup": {
+                  "enabled": {
                     "$ref": "#/$defs/__schema21"
                   },
-                  "timeoutMs": {
+                  "autoClosePopup": {
                     "$ref": "#/$defs/__schema22"
                   },
-                  "onFailure": {
+                  "timeoutMs": {
                     "$ref": "#/$defs/__schema23"
                   },
-                  "runIf": {
+                  "onFailure": {
                     "$ref": "#/$defs/__schema24"
                   },
-                  "observed": {
+                  "runIf": {
                     "$ref": "#/$defs/__schema25"
                   },
-                  "onceKey": {
+                  "observed": {
                     "$ref": "#/$defs/__schema26"
+                  },
+                  "onceKey": {
+                    "$ref": "#/$defs/__schema27"
                   },
                   "type": {
                     "type": "string",
@@ -1480,28 +1525,28 @@
                     "$ref": "#/$defs/__schema0"
                   },
                   "name": {
-                    "$ref": "#/$defs/__schema19"
-                  },
-                  "enabled": {
                     "$ref": "#/$defs/__schema20"
                   },
-                  "autoClosePopup": {
+                  "enabled": {
                     "$ref": "#/$defs/__schema21"
                   },
-                  "timeoutMs": {
+                  "autoClosePopup": {
                     "$ref": "#/$defs/__schema22"
                   },
-                  "onFailure": {
+                  "timeoutMs": {
                     "$ref": "#/$defs/__schema23"
                   },
-                  "runIf": {
+                  "onFailure": {
                     "$ref": "#/$defs/__schema24"
                   },
-                  "observed": {
+                  "runIf": {
                     "$ref": "#/$defs/__schema25"
                   },
-                  "onceKey": {
+                  "observed": {
                     "$ref": "#/$defs/__schema26"
+                  },
+                  "onceKey": {
+                    "$ref": "#/$defs/__schema27"
                   },
                   "type": {
                     "type": "string",
@@ -1532,28 +1577,28 @@
                     "$ref": "#/$defs/__schema0"
                   },
                   "name": {
-                    "$ref": "#/$defs/__schema19"
-                  },
-                  "enabled": {
                     "$ref": "#/$defs/__schema20"
                   },
-                  "autoClosePopup": {
+                  "enabled": {
                     "$ref": "#/$defs/__schema21"
                   },
-                  "timeoutMs": {
+                  "autoClosePopup": {
                     "$ref": "#/$defs/__schema22"
                   },
-                  "onFailure": {
+                  "timeoutMs": {
                     "$ref": "#/$defs/__schema23"
                   },
-                  "runIf": {
+                  "onFailure": {
                     "$ref": "#/$defs/__schema24"
                   },
-                  "observed": {
+                  "runIf": {
                     "$ref": "#/$defs/__schema25"
                   },
-                  "onceKey": {
+                  "observed": {
                     "$ref": "#/$defs/__schema26"
+                  },
+                  "onceKey": {
+                    "$ref": "#/$defs/__schema27"
                   },
                   "type": {
                     "type": "string",
@@ -1601,28 +1646,28 @@
                     "$ref": "#/$defs/__schema0"
                   },
                   "name": {
-                    "$ref": "#/$defs/__schema19"
-                  },
-                  "enabled": {
                     "$ref": "#/$defs/__schema20"
                   },
-                  "autoClosePopup": {
+                  "enabled": {
                     "$ref": "#/$defs/__schema21"
                   },
-                  "timeoutMs": {
+                  "autoClosePopup": {
                     "$ref": "#/$defs/__schema22"
                   },
-                  "onFailure": {
+                  "timeoutMs": {
                     "$ref": "#/$defs/__schema23"
                   },
-                  "runIf": {
+                  "onFailure": {
                     "$ref": "#/$defs/__schema24"
                   },
-                  "observed": {
+                  "runIf": {
                     "$ref": "#/$defs/__schema25"
                   },
-                  "onceKey": {
+                  "observed": {
                     "$ref": "#/$defs/__schema26"
+                  },
+                  "onceKey": {
+                    "$ref": "#/$defs/__schema27"
                   },
                   "type": {
                     "type": "string",
@@ -1645,28 +1690,28 @@
                     "$ref": "#/$defs/__schema0"
                   },
                   "name": {
-                    "$ref": "#/$defs/__schema19"
-                  },
-                  "enabled": {
                     "$ref": "#/$defs/__schema20"
                   },
-                  "autoClosePopup": {
+                  "enabled": {
                     "$ref": "#/$defs/__schema21"
                   },
-                  "timeoutMs": {
+                  "autoClosePopup": {
                     "$ref": "#/$defs/__schema22"
                   },
-                  "onFailure": {
+                  "timeoutMs": {
                     "$ref": "#/$defs/__schema23"
                   },
-                  "runIf": {
+                  "onFailure": {
                     "$ref": "#/$defs/__schema24"
                   },
-                  "observed": {
+                  "runIf": {
                     "$ref": "#/$defs/__schema25"
                   },
-                  "onceKey": {
+                  "observed": {
                     "$ref": "#/$defs/__schema26"
+                  },
+                  "onceKey": {
+                    "$ref": "#/$defs/__schema27"
                   },
                   "type": {
                     "type": "string",
@@ -1685,28 +1730,28 @@
                     "$ref": "#/$defs/__schema0"
                   },
                   "name": {
-                    "$ref": "#/$defs/__schema19"
-                  },
-                  "enabled": {
                     "$ref": "#/$defs/__schema20"
                   },
-                  "autoClosePopup": {
+                  "enabled": {
                     "$ref": "#/$defs/__schema21"
                   },
-                  "timeoutMs": {
+                  "autoClosePopup": {
                     "$ref": "#/$defs/__schema22"
                   },
-                  "onFailure": {
+                  "timeoutMs": {
                     "$ref": "#/$defs/__schema23"
                   },
-                  "runIf": {
+                  "onFailure": {
                     "$ref": "#/$defs/__schema24"
                   },
-                  "observed": {
+                  "runIf": {
                     "$ref": "#/$defs/__schema25"
                   },
-                  "onceKey": {
+                  "observed": {
                     "$ref": "#/$defs/__schema26"
+                  },
+                  "onceKey": {
+                    "$ref": "#/$defs/__schema27"
                   },
                   "type": {
                     "type": "string",
@@ -1734,44 +1779,44 @@
                     "$ref": "#/$defs/__schema0"
                   },
                   "name": {
-                    "$ref": "#/$defs/__schema19"
-                  },
-                  "enabled": {
                     "$ref": "#/$defs/__schema20"
                   },
-                  "autoClosePopup": {
+                  "enabled": {
                     "$ref": "#/$defs/__schema21"
                   },
-                  "timeoutMs": {
+                  "autoClosePopup": {
                     "$ref": "#/$defs/__schema22"
                   },
-                  "onFailure": {
+                  "timeoutMs": {
                     "$ref": "#/$defs/__schema23"
                   },
-                  "runIf": {
+                  "onFailure": {
                     "$ref": "#/$defs/__schema24"
                   },
-                  "observed": {
+                  "runIf": {
                     "$ref": "#/$defs/__schema25"
                   },
-                  "onceKey": {
+                  "observed": {
                     "$ref": "#/$defs/__schema26"
+                  },
+                  "onceKey": {
+                    "$ref": "#/$defs/__schema27"
                   },
                   "type": {
                     "type": "string",
                     "const": "waitData"
                   },
                   "key": {
-                    "$ref": "#/$defs/__schema7"
-                  },
-                  "path": {
                     "$ref": "#/$defs/__schema8"
                   },
-                  "op": {
+                  "path": {
                     "$ref": "#/$defs/__schema9"
                   },
-                  "value": {
+                  "op": {
                     "$ref": "#/$defs/__schema10"
+                  },
+                  "value": {
+                    "$ref": "#/$defs/__schema11"
                   },
                   "consume": {
                     "default": false,
@@ -1790,28 +1835,28 @@
                     "$ref": "#/$defs/__schema0"
                   },
                   "name": {
-                    "$ref": "#/$defs/__schema19"
-                  },
-                  "enabled": {
                     "$ref": "#/$defs/__schema20"
                   },
-                  "autoClosePopup": {
+                  "enabled": {
                     "$ref": "#/$defs/__schema21"
                   },
-                  "timeoutMs": {
+                  "autoClosePopup": {
                     "$ref": "#/$defs/__schema22"
                   },
-                  "onFailure": {
+                  "timeoutMs": {
                     "$ref": "#/$defs/__schema23"
                   },
-                  "runIf": {
+                  "onFailure": {
                     "$ref": "#/$defs/__schema24"
                   },
-                  "observed": {
+                  "runIf": {
                     "$ref": "#/$defs/__schema25"
                   },
-                  "onceKey": {
+                  "observed": {
                     "$ref": "#/$defs/__schema26"
+                  },
+                  "onceKey": {
+                    "$ref": "#/$defs/__schema27"
                   },
                   "type": {
                     "type": "string",
@@ -1834,28 +1879,81 @@
                     "$ref": "#/$defs/__schema0"
                   },
                   "name": {
-                    "$ref": "#/$defs/__schema19"
-                  },
-                  "enabled": {
                     "$ref": "#/$defs/__schema20"
                   },
-                  "autoClosePopup": {
+                  "enabled": {
                     "$ref": "#/$defs/__schema21"
                   },
-                  "timeoutMs": {
+                  "autoClosePopup": {
                     "$ref": "#/$defs/__schema22"
                   },
-                  "onFailure": {
+                  "timeoutMs": {
                     "$ref": "#/$defs/__schema23"
                   },
-                  "runIf": {
+                  "onFailure": {
                     "$ref": "#/$defs/__schema24"
                   },
-                  "observed": {
+                  "runIf": {
                     "$ref": "#/$defs/__schema25"
                   },
-                  "onceKey": {
+                  "observed": {
                     "$ref": "#/$defs/__schema26"
+                  },
+                  "onceKey": {
+                    "$ref": "#/$defs/__schema27"
+                  },
+                  "type": {
+                    "type": "string",
+                    "const": "readText"
+                  },
+                  "regionId": {
+                    "default": "",
+                    "type": "string",
+                    "ref": "region"
+                  },
+                  "mode": {
+                    "default": "digits",
+                    "$ref": "#/$defs/__schema7"
+                  },
+                  "saveAs": {
+                    "default": "",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "type"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "$ref": "#/$defs/__schema0"
+                  },
+                  "name": {
+                    "$ref": "#/$defs/__schema20"
+                  },
+                  "enabled": {
+                    "$ref": "#/$defs/__schema21"
+                  },
+                  "autoClosePopup": {
+                    "$ref": "#/$defs/__schema22"
+                  },
+                  "timeoutMs": {
+                    "$ref": "#/$defs/__schema23"
+                  },
+                  "onFailure": {
+                    "$ref": "#/$defs/__schema24"
+                  },
+                  "runIf": {
+                    "$ref": "#/$defs/__schema25"
+                  },
+                  "observed": {
+                    "$ref": "#/$defs/__schema26"
+                  },
+                  "onceKey": {
+                    "$ref": "#/$defs/__schema27"
                   },
                   "type": {
                     "type": "string",
@@ -1883,28 +1981,28 @@
                     "$ref": "#/$defs/__schema0"
                   },
                   "name": {
-                    "$ref": "#/$defs/__schema19"
-                  },
-                  "enabled": {
                     "$ref": "#/$defs/__schema20"
                   },
-                  "autoClosePopup": {
+                  "enabled": {
                     "$ref": "#/$defs/__schema21"
                   },
-                  "timeoutMs": {
+                  "autoClosePopup": {
                     "$ref": "#/$defs/__schema22"
                   },
-                  "onFailure": {
+                  "timeoutMs": {
                     "$ref": "#/$defs/__schema23"
                   },
-                  "runIf": {
+                  "onFailure": {
                     "$ref": "#/$defs/__schema24"
                   },
-                  "observed": {
+                  "runIf": {
                     "$ref": "#/$defs/__schema25"
                   },
-                  "onceKey": {
+                  "observed": {
                     "$ref": "#/$defs/__schema26"
+                  },
+                  "onceKey": {
+                    "$ref": "#/$defs/__schema27"
                   },
                   "type": {
                     "type": "string",
@@ -1937,28 +2035,28 @@
                     "$ref": "#/$defs/__schema0"
                   },
                   "name": {
-                    "$ref": "#/$defs/__schema19"
-                  },
-                  "enabled": {
                     "$ref": "#/$defs/__schema20"
                   },
-                  "autoClosePopup": {
+                  "enabled": {
                     "$ref": "#/$defs/__schema21"
                   },
-                  "timeoutMs": {
+                  "autoClosePopup": {
                     "$ref": "#/$defs/__schema22"
                   },
-                  "onFailure": {
+                  "timeoutMs": {
                     "$ref": "#/$defs/__schema23"
                   },
-                  "runIf": {
+                  "onFailure": {
                     "$ref": "#/$defs/__schema24"
                   },
-                  "observed": {
+                  "runIf": {
                     "$ref": "#/$defs/__schema25"
                   },
-                  "onceKey": {
+                  "observed": {
                     "$ref": "#/$defs/__schema26"
+                  },
+                  "onceKey": {
+                    "$ref": "#/$defs/__schema27"
                   },
                   "type": {
                     "type": "string",
@@ -2117,15 +2215,15 @@
         "id"
       ]
     },
-    "__schema19": {
+    "__schema20": {
       "default": "",
       "type": "string"
     },
-    "__schema20": {
+    "__schema21": {
       "default": true,
       "type": "boolean"
     },
-    "__schema21": {
+    "__schema22": {
       "default": "inherit",
       "type": "string",
       "enum": [
@@ -2134,13 +2232,13 @@
         "off"
       ]
     },
-    "__schema22": {
+    "__schema23": {
       "default": 10000,
       "type": "integer",
       "minimum": 0,
       "maximum": 9007199254740991
     },
-    "__schema23": {
+    "__schema24": {
       "default": {},
       "type": "object",
       "properties": {
@@ -2168,18 +2266,18 @@
         }
       }
     },
-    "__schema24": {
+    "__schema25": {
       "$ref": "#/$defs/__schema2"
     },
-    "__schema25": {
+    "__schema26": {
       "default": false,
       "type": "boolean"
     },
-    "__schema26": {
+    "__schema27": {
       "default": "",
       "type": "string"
     },
-    "__schema27": {
+    "__schema28": {
       "type": "object",
       "properties": {
         "id": {

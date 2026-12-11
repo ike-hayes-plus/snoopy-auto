@@ -7,7 +7,7 @@ import { DATA_OP_LABEL, DATA_OPS, type DataOp } from '../../shared/data-match';
 import { CONDITION_KIND_LABEL, DOM_STATE_LABEL } from '../../shared/describe';
 import { validateBinding } from '../../shared/url-matcher';
 import { interpolate } from '../../shared/variables';
-import type { Condition, Target, UrlBinding } from '../../shared/types';
+import type { Condition, OcrMode, Target, UrlBinding } from '../../shared/types';
 import { api } from '../lib/api';
 import { newCondition, pathOf } from '../lib/factory';
 import { useStore } from '../store';
@@ -185,7 +185,18 @@ export function DataMatchFields<T extends DataMatchValue>({ value, onChange, key
   );
 }
 
-function RegionSelect({ value, onChange }: { value: string; onChange(id: string): void }) {
+/** 文字识别方式 */
+export function OcrModeSelect({ value, onChange }: { value: OcrMode; onChange(m: OcrMode): void }) {
+  return (
+    <Select aria-label="识别方式" className="w-24" value={value} onChange={(e) => onChange(e.target.value as OcrMode)}>
+      <option value="digits">数字</option>
+      <option value="eng">英文</option>
+      <option value="chi_sim">中文</option>
+    </Select>
+  );
+}
+
+export function RegionSelect({ value, onChange }: { value: string; onChange(id: string): void }) {
   const { view: config } = useStore();
   return (
     <Select value={value} onChange={(e) => onChange(e.target.value)}>
@@ -320,6 +331,21 @@ export function ConditionEditor({ value, onChange }: { value: Condition; onChang
       )}
       {value.kind === 'urlMatch' && <BindingEditor label="网址规则" value={value.binding} onChange={(binding) => onChange({ ...value, binding })} />}
       {value.kind === 'canvasReady' && <RegionSelect value={value.regionId} onChange={(regionId) => onChange({ ...value, regionId })} />}
+      {value.kind === 'regionText' && (
+        <>
+          <RegionSelect value={value.regionId} onChange={(regionId) => onChange({ ...value, regionId })} />
+          <div className="flex gap-1.5">
+            <OcrModeSelect value={value.mode} onChange={(mode) => onChange({ ...value, mode })} />
+            <Select aria-label="比较方式" className="w-20" value={value.matchMode} onChange={(e) => onChange({ ...value, matchMode: e.target.value as typeof value.matchMode })}>
+              <option value="contains">包含</option>
+              <option value="equals">等于</option>
+              <option value="regex">正则</option>
+            </Select>
+            <Input aria-label="文字" value={value.pattern} placeholder="如 0 或 {{变量}}" onChange={(e) => onChange({ ...value, pattern: e.target.value })} />
+          </div>
+          <p className="text-[11.5px] leading-snug text-slate-500">对区域截图做文字识别（首次使用会下载识别模型）。区域只框住要读的文字，识别更准。</p>
+        </>
+      )}
       {value.kind === 'regionImage' && (
         <>
           <RegionSelect value={value.regionId} onChange={(regionId) => onChange({ ...value, regionId })} />

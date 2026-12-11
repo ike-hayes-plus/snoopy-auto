@@ -2,7 +2,7 @@
  * 命令行入口（用 Node 运行 out/main/cli.js，不需要 Electron）。用法见 USAGE。
  */
 import { mkdtemp, readdir, readFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import type { LogEntry } from '../shared/ipc';
@@ -146,6 +146,7 @@ async function run(args: string[]): Promise<number> {
     headless: !values.headed,
     reportDir,
     stateDir,
+    ocrCacheDir: join(process.env.SNOOPY_DATA_DIR || join(homedir(), '.snoopy-auto'), 'ocr'),
     signal: abort.signal,
     onLog: printLog,
     onRun: async (r, i) => {

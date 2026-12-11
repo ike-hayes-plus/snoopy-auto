@@ -16,12 +16,13 @@ describe('引用字段清单', () => {
     'flows[].steps[]<scroll>.containerId component',
     'flows[].steps[]<injectScript>.scriptId script',
     'flows[].steps[]<compute>.scriptId script',
+    'flows[].steps[]<readText>.regionId region',
     'flows[].steps[]<runFlow>.flowId flow',
     'flows[].repeat.fromStepId step',
     'flows[].unattended.rules[].restartFromStepId step',
     'keepAlive.scriptId script',
   ];
-  const conditionRefs = ['<domVisible>.componentId component', '<domText>.componentId component', '<domCount>.componentId component', '<domState>.componentId component', '<canvasReady>.regionId region', '<regionImage>.regionId region', '<regionColor>.regionId region'];
+  const conditionRefs = ['<domVisible>.componentId component', '<domText>.componentId component', '<domCount>.componentId component', '<domState>.componentId component', '<canvasReady>.regionId region', '<regionImage>.regionId region', '<regionText>.regionId region', '<regionColor>.regionId region'];
   /** 条件出现的位置 */
   const conditionAt = [
     'popup.rules[].detect',
