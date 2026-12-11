@@ -1,6 +1,7 @@
 /**
  * 指纹端到端：本机 Chrome（无头）按机型模拟时，页面、JS 新建的 iframe、专用 / 共享 / Service Worker
- * 报出同一套身份与显卡（Service Worker 重启后也一样）；webdriver 为 false；Canvas / Audio 噪声按种子固定且纯色区域不变。
+ * 报出同一套身份；开了反检测时显卡也一致（Service Worker 重启后也一样）、webdriver 为 false、
+ * Canvas / Audio 噪声按种子固定且纯色区域不变；没开时这些都保持浏览器原样。
  */
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -21,13 +22,35 @@ beforeAll(async () => {
 });
 afterAll(() => new Promise<void>((r) => server.close(() => r())));
 
-async function open(seed: string, viewport = { width: 360, height: 800 }): Promise<BrowserSession> {
-  const session = await launchChrome(BrowserSettingsSchema.parse({ kind: 'chrome', pageMode: 'h5', viewport }), { headless: true, seed });
+async function open(seed: string, viewport = { width: 360, height: 800 }, antiDetect = true): Promise<BrowserSession> {
+  const session = await launchChrome(BrowserSettingsSchema.parse({ kind: 'chrome', pageMode: 'h5', viewport, antiDetect }), { headless: true, seed });
   await session.page.goto(base);
   return session;
 }
 
 describe('外部 Chrome 指纹', () => {
+  it('默认不开反检测：机型身份照常模拟，webdriver、显卡、Canvas 读数保持原样', async () => {
+    const read = async (seed: string) => {
+      const session = await open(seed, undefined, false);
+      try {
+        const r = await session.page.evaluate(() => (window as unknown as { measure(): Promise<Record<string, any>> }).measure());
+        const n = await session.page.evaluate(() => (window as unknown as { noise(): Promise<{ canvas: string }> }).noise());
+        return { r, n };
+      } finally {
+        await session.close();
+      }
+    };
+    const a = await read('a');
+    const b = await read('b');
+    for (const scope of ['page', 'iframe', 'worker', 'shared', 'service']) {
+      expect(a.r[scope].ua, scope).toContain('Android 10; K');
+      expect(a.r[scope].renderer, scope).not.toBe('Mali-G78');
+    }
+    expect(a.r.webdriver).toBe(true);
+    // 不同账号读出的 Canvas 完全一样：没有加噪声
+    expect(b.n.canvas).toBe(a.n.canvas);
+  }, 90_000);
+
   it('页面、iframe、各类 Worker 报同一套身份与显卡（Android 机型）', async () => {
     const session = await open('a');
     try {
@@ -66,11 +89,11 @@ describe('外部 Chrome 指纹', () => {
     }
   }, 60_000);
 
-  it('iPhone 机型：Worker 里也没有 Client Hints', async () => {
+  it('iPhone 机型：页面与各类 Worker 都没有 navigator.userAgentData（Safari 没有 Client Hints）', async () => {
     const session = await open('a', { width: 390, height: 844 });
     try {
       const r = await session.page.evaluate(() => (window as unknown as { measure(): Promise<Record<string, unknown>> }).measure());
-      const expected = { ua: expect.stringContaining('iPhone'), platform: 'iPhone', uaPlatform: '', renderer: 'Apple GPU' };
+      const expected = { ua: expect.stringContaining('iPhone'), platform: 'iPhone', uaPlatform: null, renderer: 'Apple GPU' };
       for (const scope of ['page', 'worker', 'shared', 'service']) expect(r[scope], scope).toEqual(expected);
     } finally {
       await session.close();

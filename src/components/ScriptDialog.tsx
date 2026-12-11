@@ -178,7 +178,7 @@ export function ScriptDialog() {
               {pack && (
                 <p className="flex items-center gap-1.5 rounded bg-blue-500/10 px-2 py-1 text-[12px] text-blue-300">
                   <PackBadge label={pack} />
-                  包里的脚本：只读，可以试运行；要改请去编辑包（内置包先复制为本地包）。
+                  包里的脚本：这里只读，可以试运行；要改请去编辑包。
                 </p>
               )}
               <ReadOnly on={!!pack}>

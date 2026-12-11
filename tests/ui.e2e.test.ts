@@ -25,13 +25,25 @@ beforeAll(async () => {
   config.activeFlowId = 'main';
   await mkdir(join(dataDir, 'schemes'));
   await writeFile(join(dataDir, 'schemes', 'demo01.json'), JSON.stringify(config));
-  // 子流程方案：分别调用本方案、本地包、内置包里的流程（「编辑」按钮的用例用）
+  // 子流程方案：分别调用本方案、包里的流程（「编辑」按钮的用例用）
   await mkdir(join(dataDir, 'packs'));
   await writeFile(join(dataDir, 'packs', 'sub01.json'), JSON.stringify({ id: 'sub01', name: '子包', flows: [{ id: 'other', name: '包里另一个' }, { id: 'inner', name: '包里的流程' }] }));
+  // 带脚本的包（脚本列表里包的脚本只读、可试运行的用例用）
+  await writeFile(
+    join(dataDir, 'packs', 'lib01.json'),
+    JSON.stringify({
+      id: 'lib01',
+      name: '工具包',
+      scripts: [
+        { id: 'util', name: '判定', timing: 'library', code: 'return { ready: (d) => !!d.result };' },
+        { id: 'rec', name: '结果记录', timing: 'compute', code: "if (!lib('判定').ready(data)) return skip('还没有结果');\nreturn true;" },
+      ],
+    }),
+  );
   await writeFile(
     join(dataDir, 'schemes', 'subf01.json'),
     JSON.stringify({
-      packs: [{ id: 'sub01' }, { id: 'baccarat' }, { id: 'baccarat-bet' }],
+      packs: [{ id: 'sub01' }],
       activeFlowId: 'main',
       flows: [
         {
@@ -39,8 +51,7 @@ beforeAll(async () => {
           name: '主流程',
           steps: [
             { id: 'a', type: 'runFlow', name: '调本方案', flowId: 'helper' },
-            { id: 'b', type: 'runFlow', name: '调本地包', flowId: 'sub01:inner' },
-            { id: 'c', type: 'runFlow', name: '调内置包', flowId: 'baccarat-bet:round' },
+            { id: 'b', type: 'runFlow', name: '调包', flowId: 'sub01:inner' },
           ],
         },
         { id: 'helper', name: '辅助流程' },
@@ -157,7 +168,7 @@ it('取色器采集回填为新 DOM 组件（含绑定网址）', async () => {
   await ui.getByText('取色器：在页面中点击要采集的元素').waitFor();
   const view = await viewPage();
   // 在页面内模拟一次点击采集（真实点击已在 overlay 端到端测试覆盖）
-  await view.evaluate(() => (window as any).__snoopyEmit({ type: 'domPicked', selector: '#status', text: '已登录' }));
+  await view.evaluate(() => (window as any).__snoopyKit.send({ ch: 'overlay', id: 0, payload: { type: 'domPicked', selector: '#status', text: '已登录' } }));
   await ui.getByText('已采集 DOM：#status').waitFor();
   await new Promise((r) => setTimeout(r, 600));
   const cfg = await savedConfig();
@@ -171,7 +182,9 @@ it('展开 Canvas 区域进入编辑，页面拖动结果回写配置', async ()
   await captureView('snoopy-ui-view-editing.png');
   const view = await viewPage();
   const game = view.frames().find((f) => f.url().includes('game.html'))!;
-  await game.evaluate(() => (window as any).__snoopyEmit({ type: 'regionEdited', id: 'claim', rect: { x: 0.2, y: 0.7, w: 0.6, h: 0.12 }, size: { width: 300, height: 400 } }));
+  await game.evaluate(() =>
+    (window as any).__snoopyKit.send({ ch: 'overlay', id: 0, payload: { type: 'regionEdited', id: 'claim', rect: { x: 0.2, y: 0.7, w: 0.6, h: 0.12 }, size: { width: 300, height: 400 } } }),
+  );
   await new Promise((r) => setTimeout(r, 800));
   const cfg = await savedConfig();
   expect(cfg.canvasRegions.find((r) => r.id === 'claim')!.rect).toEqual({ x: 0.2, y: 0.7, w: 0.6, h: 0.12 });
@@ -332,19 +345,19 @@ it('库与计算脚本：在隔离进程中试运行；死循环超时后结束�
 
   await dlg.getByRole('button', { name: '完成' }).click();
 
-  // 引用内置包：包里的脚本列在后面，带包名标记、只读，可以试运行（库按名称在合成后的配置里找）
+  // 引用包：包里的脚本列在后面，带包名标记、只读，可以试运行（库按名称在合成后的配置里找）
   await ui.getByRole('button', { name: '管理' }).click();
-  await ui.getByLabel('引用包').selectOption({ label: '百家乐（内置）' });
+  await ui.getByLabel('引用包').selectOption({ label: '工具包' });
   await ui.getByTitle('关闭（Esc）').click();
   await ui.getByRole('button', { name: /^脚本/ }).click();
   const list = dlg.locator('button div.truncate');
-  for (const name of ['台桌', '胜率', '牌靴', '开奖记录', '期望扫描']) await expect.poll(() => list.getByText(name, { exact: true }).count()).toBe(1);
-  await list.getByText('开奖记录', { exact: true }).click();
-  await dlg.getByText('包里的脚本：只读').waitFor();
+  for (const name of ['判定', '结果记录']) await expect.poll(() => list.getByText(name, { exact: true }).count()).toBe(1);
+  await list.getByText('结果记录', { exact: true }).click();
+  await dlg.getByText('包里的脚本：这里只读').waitFor();
   expect(await dlg.getByLabel('脚本代码').getAttribute('readonly')).not.toBeNull();
   await expect.poll(() => dlg.getByRole('button', { name: '删除脚本' }).count()).toBe(0);
   await dlg.getByRole('button', { name: '试运行' }).click();
-  await ui.getByText('计算脚本「开奖记录」决定不执行：还没有开奖结果').waitFor({ timeout: 10_000 });
+  await ui.getByText('计算脚本「结果记录」决定不执行：还没有结果').waitFor({ timeout: 10_000 });
   await dlg.getByRole('button', { name: '完成' }).click();
   await ui.getByRole('button', { name: '管理' }).click();
   await ui.getByTitle('移除引用').click();
@@ -382,10 +395,12 @@ it('网络：存多个代理，顶栏切换代理或直连，选择保存在方�
   expect(await pick.locator('option').allTextContents()).toEqual(['直连', '印度移动', '印度移动 2']);
   await expect.poll(async () => (await savedConfig()).browser.network.activeProxyId).not.toBe('');
   const net = (await savedConfig()).browser.network;
-  expect(net.proxies.map((p) => [p.name, p.proxy, p.username, p.password, p.expectCountry, p.timezone])).toEqual([
-    ['印度移动', 'http://127.0.0.1:9', 'user-sid-1', 'pw-literal', 'IN', 'auto'],
-    ['印度移动 2', 'http://127.0.0.1:9', 'user-sid-1', 'pw-second', 'IN', 'auto'],
+  // 密码加密存盘（界面里看到的是明文，见上面对话框里的断言）
+  expect(net.proxies.map((p) => [p.name, p.proxy, p.username, p.password.startsWith('enc:'), p.expectCountry, p.timezone])).toEqual([
+    ['印度移动', 'http://127.0.0.1:9', 'user-sid-1', true, 'IN', 'auto'],
+    ['印度移动 2', 'http://127.0.0.1:9', 'user-sid-1', true, 'IN', 'auto'],
   ]);
+  expect(JSON.stringify(net)).not.toMatch(/pw-literal|pw-second/);
   expect(net.activeProxyId).toBe(net.proxies[1]!.id);
   expect(await pick.inputValue()).toBe(net.proxies[1]!.id);
 
@@ -551,7 +566,7 @@ it('主窗口不会被拖入的文件或链接替换，界面调用仍可用', a
   await ui.getByText('环境与变量配置').waitFor();
 });
 
-it('调用子流程的「编辑」：本方案的流程直接切过去，本地包的流程进入编辑包并打开它，内置包要先复制', async () => {
+it('调用子流程的「编辑」：本方案的流程直接切过去，包里的流程进入编辑包并打开它', async () => {
   const scheme = ui.getByLabel('当前方案', { exact: true });
   const before = await scheme.inputValue();
   await scheme.selectOption({ label: '子流程' });
@@ -566,14 +581,9 @@ it('调用子流程的「编辑」：本方案的流程直接切过去，本地�
   await (await editOf('调本方案')()).click();
   await expect.poll(() => flowSelect.locator('option:checked').textContent()).toMatch(/^辅助流程/);
 
-  // 内置包：不能直接改
-  await flowSelect.selectOption({ label: '主流程（3 步）' });
-  const builtin = await editOf('调内置包')();
-  expect(await builtin.isDisabled()).toBe(true);
-  expect(await builtin.getAttribute('title')).toContain('复制为本地包');
-
-  // 本地包：进入编辑包，打开被调用的那个流程（不是包里的第一个）
-  await (await editOf('调本地包')()).click();
+  // 包：进入编辑包，打开被调用的那个流程（不是包里的第一个）
+  await flowSelect.selectOption({ label: '主流程（2 步）' });
+  await (await editOf('调包')()).click();
   await ui.getByText('正在编辑包').waitFor();
   const packFlow = ui.locator('aside select').filter({ has: ui.locator('option', { hasText: '包里的流程' }) }).first();
   await expect.poll(() => packFlow.locator('option:checked').textContent()).toMatch(/^包里的流程/);

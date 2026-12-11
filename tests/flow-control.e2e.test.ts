@@ -8,6 +8,7 @@ import { afterAll, beforeAll, expect, it } from 'vitest';
 import type { LogEntry } from '../shared/ipc';
 import { AppConfigSchema, type AppConfig } from '../shared/types';
 import { ScriptHost } from '../electron/browser/scripts';
+import { PageBridge } from '../electron/browser/page-bridge';
 import { launchChrome } from '../electron/browser/sessions';
 import { DatasetStore } from '../electron/datasets';
 import { FlowRunner } from '../electron/runner/flow-runner';
@@ -31,7 +32,7 @@ async function harness(input: unknown) {
   const logs: LogEntry[] = [];
   const data = new RuntimeData();
   const datasets = new DatasetStore(await mkdtemp(join(tmpdir(), 'snoopy-ds-')));
-  const host = await ScriptHost.attach(session.page, (level, message) => logs.push({ time: Date.now(), level, message }), data, () => datasets);
+  const host = await ScriptHost.attach(session.page, await PageBridge.attach(session.page), (level, message) => logs.push({ time: Date.now(), level, message }), data, () => datasets);
   const compute = vmCompute({ getData: () => data, getDatasets: () => datasets, log: (level, message) => logs.push({ time: Date.now(), level, message }) }, '甲');
   const runner = new FlowRunner({
     getSession: () => session,

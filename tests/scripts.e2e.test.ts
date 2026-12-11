@@ -8,6 +8,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from 'vitest';
 import type { LogEntry } from '../shared/ipc';
 import { AppConfigSchema, StepSchema, type AppConfig } from '../shared/types';
 import { ScriptHost } from '../electron/browser/scripts';
+import { PageBridge } from '../electron/browser/page-bridge';
 import { launchChrome, type BrowserSession } from '../electron/browser/sessions';
 import { FlowRunner } from '../electron/runner/flow-runner';
 import { SCRIPT_TEMPLATES } from '../src/lib/scriptTemplates';
@@ -51,7 +52,7 @@ beforeEach(async () => {
   session = await launchChrome(config.browser, { headless: true });
   logs = [];
   const push = (level: LogEntry['level'], message: string) => logs.push({ time: Date.now(), level, message });
-  host = await ScriptHost.attach(session.page, push);
+  host = await ScriptHost.attach(session.page, await PageBridge.attach(session.page), push);
   runner = new FlowRunner({
     getSession: () => session,
     getScriptHost: () => host,

@@ -195,13 +195,12 @@ function StepEditor({ step, onChange }: { step: Step; onChange(s: Step): void })
 
 /** 调用子流程：从方案与包的流程里选（不能选自己所在的流程） */
 function RunFlowFields({ step, onChange }: { step: Extract<Step, { type: 'runFlow' }>; onChange(s: Step): void }) {
-  const { view, packLabel, packs, update, editPack, runner } = useStore();
+  const { view, packLabel, update, editPack, runner } = useStore();
   const own = view.flows.find((f) => f.steps.some((s) => s.id === step.id));
   const flows = view.flows.filter((f) => f !== own);
   const target = flows.find((f) => f.id === step.flowId);
-  // 方案（或正在编辑的包）自己的流程直接切过去；别的包里的流程进入编辑那个包并打开它；内置包要先复制为本地包
+  // 方案（或正在编辑的包）自己的流程直接切过去；别的包里的流程进入编辑那个包并打开它
   const pack = target ? packOf(target.id) : null;
-  const builtin = !!pack && !!packs.find((p) => p.pack.id === pack)?.builtin;
   const idle = runner.status === 'idle';
   const open = () => {
     if (!target) return;
@@ -227,16 +226,8 @@ function RunFlowFields({ step, onChange }: { step: Extract<Step, { type: 'runFlo
       {target && (
         <Button
           className="px-2"
-          disabled={!idle || builtin}
-          title={
-            builtin
-              ? `内置包「${packLabel(target.id)}」不能直接改：先在「管理」里复制为本地包`
-              : !idle
-                ? '流程运行中不能切换'
-                : pack
-                  ? `进入编辑包「${packLabel(target.id)}」并打开这个流程`
-                  : '切到这个流程'
-          }
+          disabled={!idle}
+          title={!idle ? '流程运行中不能切换' : pack ? `进入编辑包「${packLabel(target.id)}」并打开这个流程` : '切到这个流程'}
           onClick={open}
         >
           编辑

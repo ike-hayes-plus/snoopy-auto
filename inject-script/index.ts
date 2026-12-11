@@ -25,15 +25,13 @@ import {
   type PickMode,
   type RegionMarker,
 } from '../shared/overlay';
+import { pageBridge } from '../shared/page-bridge';
 import type { Size } from '../shared/types';
 import { selectorFor } from './selector';
 
-declare global {
-  interface Window {
-    __snoopy?: InjectApi;
-    __snoopyEmit?: (e: InjectEvent) => unknown;
-  }
-}
+/** 主进程注入时在外层定义（见 electron/browser/overlay.ts） */
+declare const SNOOPY_BRIDGE_TOKEN: string;
+const bridge = pageBridge(SNOOPY_BRIDGE_TOKEN);
 
 const HANDLES: ResizeHandle[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
 const MIN_DRAW = 4;
@@ -77,7 +75,7 @@ function install(): InjectApi {
     | { kind: 'edit'; id: string; canvas: Element; handle: ResizeHandle | 'move'; origin: { x: number; y: number }; start: Rect; current: Rect }
     | null = null;
 
-  const emit = (e: InjectEvent) => void window.__snoopyEmit?.(e);
+  const emit = (e: InjectEvent) => bridge.send('overlay', e);
 
   function ensureRoot(): ShadowRoot | null {
     if (host?.isConnected && root) return root;
@@ -215,6 +213,12 @@ function install(): InjectApi {
       }
     }
     for (const [key, box] of boxes) if (!used.has(key)) box.classList.remove('show');
+    // 没东西显示时把宿主元素移出页面，不在 DOM 里留痕迹；要显示时 boxFor 再建
+    if (!used.size && host) {
+      host.remove();
+      host = root = null;
+      boxes.clear();
+    }
     return ready;
   }
 
@@ -354,10 +358,17 @@ function install(): InjectApi {
 
   return {
     setMode(next) {
+      // 每次同步都会调；模式没变时不碰页面（改 cursor 会给 <html> 留下 style 属性）
+      if (next === mode) return;
       mode = next;
       hover = null;
       if (drag?.kind === 'draw') drag = null;
-      document.documentElement?.style.setProperty('cursor', next === 'idle' ? '' : 'crosshair');
+      const html = document.documentElement;
+      if (html && next !== 'idle') html.style.setProperty('cursor', 'crosshair');
+      else if (html) {
+        html.style.removeProperty('cursor');
+        if (!html.style.length) html.removeAttribute('style');
+      }
       kick();
     },
     setMarkers(next) {
@@ -370,4 +381,6 @@ function install(): InjectApi {
   };
 }
 
-if (!window.__snoopy) window.__snoopy = install();
+// 接口记在通道的 kit 里，不留全局
+const store = bridge.kit().store;
+if (!store.overlay) store.overlay = install();

@@ -4,6 +4,7 @@
  */
 import type { PopupOverride, PopupRule } from '../../shared/types';
 import { sleep, StopError, type RunContext } from './context';
+import { humanized, humanPress } from './humanize';
 import { checkCondition, clickAt, locateTarget } from './targets';
 
 /** 同一规则两次触发的最小间隔，避免关闭无效时刷屏 */
@@ -38,7 +39,8 @@ export class PopupGuard {
       try {
         if (rule.close.kind === 'key') {
           if (!rule.close.key.trim()) throw new Error('未设置按键');
-          await this.ctx.page.keyboard.press(rule.close.key);
+          if (humanized(this.ctx.config)) await humanPress(this.ctx, rule.close.key);
+          else await this.ctx.page.keyboard.press(rule.close.key);
         } else {
           const at = await locateTarget(this.ctx, rule.close.target);
           if (!at.ok) {

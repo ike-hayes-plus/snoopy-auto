@@ -10,6 +10,7 @@ import type { AppConfig, Condition } from '../shared/types';
 import { AppConfigSchema } from '../shared/types';
 import { DialogGuard } from '../electron/browser/dialogs';
 import { OverlayController } from '../electron/browser/overlay';
+import { PageBridge } from '../electron/browser/page-bridge';
 import { launchChrome, type BrowserSession } from '../electron/browser/sessions';
 import { FlowRunner, HANG_GRACE_MS } from '../electron/runner/flow-runner';
 import { dominantColor, parseHex } from '../electron/runner/region-color';
@@ -24,6 +25,7 @@ beforeAll(async () => {
 afterAll(() => fx.close());
 
 let session: BrowserSession;
+let bridge: PageBridge;
 let dialogs: DialogGuard;
 let config: AppConfig;
 let logs: LogEntry[];
@@ -40,7 +42,8 @@ beforeEach(async () => {
   logs = [];
   shotDir = await mkdtemp(join(tmpdir(), 'snoopy-shot-'));
   const attach = async () => {
-    dialogs = await DialogGuard.attach(session.page, () => config.dialogs, pushLog);
+    bridge = await PageBridge.attach(session.page);
+    dialogs = await DialogGuard.attach(session.page, bridge, () => config.dialogs, pushLog);
   };
   await attach();
   runner = new FlowRunner({
@@ -83,7 +86,7 @@ it('区域颜色：倒计时期间灰色不成立，变成橙色后成立；取�
   expect(text()).toContain('流程「测试」执行完成');
 
   // 标记框显示在区域上（边框、标签、中心点），取色应隐藏标记层
-  const overlay = await OverlayController.attach(session, () => config, { event: () => undefined, status: () => undefined });
+  const overlay = await OverlayController.attach(session, bridge, () => config, { event: () => undefined, status: () => undefined });
   await overlay.sync();
   const env = { page: session.page, config };
   const shot = await regionShot(env, findRegion(env, 'claim'));

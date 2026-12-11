@@ -44,6 +44,7 @@ const api: SnoopyApi = {
   onRuntimeData: (cb) => subscribe(IPC.evRuntimeData, cb),
   switchAccount: (id) => ipcRenderer.invoke(IPC.switchAccount, id),
   clearBrowserData: () => ipcRenderer.invoke(IPC.clearBrowserData),
+  selfCheck: () => ipcRenderer.invoke(IPC.selfCheck),
   listDatasets: () => ipcRenderer.invoke(IPC.listDatasets),
   datasetRows: (name, limit) => ipcRenderer.invoke(IPC.datasetRows, name, limit),
   datasetStats: (name, query) => ipcRenderer.invoke(IPC.datasetStats, name, query),

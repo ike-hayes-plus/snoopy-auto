@@ -1,9 +1,9 @@
-import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { AppConfigSchema } from '../shared/types';
-import { Workspace } from './workspace';
+import { AppConfigSchema, PackSchema } from '../shared/types';
+import { readSchemeFile, Workspace } from './workspace';
 
 const tempDir = () => mkdtemp(join(tmpdir(), 'snoopy-ws-'));
 
@@ -14,7 +14,7 @@ describe('多方案存储', () => {
     expect(issue).toBeUndefined();
     expect(ws.state().schemes).toEqual([{ id: ws.activeId, name: '默认方案' }]);
     expect((await ws.load(ws.activeId)).config.variables).toEqual([]);
-    expect((await readdir(dir)).sort()).toEqual(['app.json', 'schemes']);
+    expect((await readdir(dir)).sort()).toEqual(['app.json', 'schemes', 'secret.key']);
     // 再次打开直接读索引
     const again = await Workspace.open(dir);
     expect(again.workspace.state()).toEqual(ws.state());
@@ -57,12 +57,16 @@ describe('多方案存储', () => {
       accounts: [{ id: 'a1', name: '甲', values: { u: 'user_a', p: 'pass_a' } }],
     });
     const out = join(dir, '导出.snoopy.json');
-    await ws.exportTo(ws.activeId, out, false);
+    const pack = PackSchema.parse({ id: 'mine', name: '我的包', variables: [{ id: 'k', name: '密钥', kind: 'secret', value: 'pack-secret' }] });
+    await ws.exportTo(ws.activeId, out, false, [pack]);
     const text = await readFile(out, 'utf8');
+    expect(text).not.toContain('pack-secret'); // 包里的密码类变量默认值同样清空
     expect(text).not.toContain('"value": "secret"');
     expect(text).not.toContain('pass_a'); // 账号里的密码类变量值同样清空
     expect(text).toContain('user_a');
-    const imported = await ws.importFrom(out);
+    const file = await readSchemeFile(out);
+    expect(file.packs.map((p) => [p.id, p.name, p.variables[0]!.value])).toEqual([['mine', '我的包', '']]);
+    const imported = await ws.importFrom(file);
     expect(imported.name).toBe('默认方案 (2)');
     const cfg = (await ws.load(imported.id)).config;
     expect(cfg.variables.map((v) => v.value)).toEqual(['user', '']);
@@ -70,7 +74,41 @@ describe('多方案存储', () => {
     // 只接受导出的方案文件
     const raw = join(dir, '裸配置.json');
     await writeFile(raw, JSON.stringify(AppConfigSchema.parse({})));
-    await expect(ws.importFrom(raw)).rejects.toThrow(/格式不符/);
+    await expect(readSchemeFile(raw)).rejects.toThrow(/格式不符/);
+  });
+
+  it('密码加密存盘：文件里没有明文，读出、导出（带密码）是明文；换了密钥读不出', async () => {
+    const dir = await tempDir();
+    const { workspace: ws } = await Workspace.open(dir);
+    const saved = await ws.save(ws.activeId, {
+      variables: [
+        { id: 'u', name: '账号', value: 'user' },
+        { id: 'p', name: '密码', value: 'pw-var', kind: 'secret' },
+      ],
+      accounts: [{ id: 'a1', name: '甲', values: { u: 'user_a', p: 'pw-account' } }],
+      browser: { network: { proxies: [{ id: 'x1', name: '代理', proxy: 'http://127.0.0.1:1', username: 'proxy-user', password: 'pw-proxy' }] } },
+    });
+    expect(saved.variables[1]!.value).toBe('pw-var');
+    const file = await readFile(ws.file(ws.activeId), 'utf8');
+    for (const pw of ['pw-var', 'pw-account', 'pw-proxy']) expect(file).not.toContain(pw);
+    expect(file).toContain('user_a');
+    expect(file).toContain('proxy-user');
+    expect((await stat(join(dir, 'secret.key'))).mode & 0o077).toBe(0);
+
+    const reopened = (await Workspace.open(dir)).workspace;
+    const cfg = (await reopened.load(ws.activeId)).config;
+    expect(cfg.variables[1]!.value).toBe('pw-var');
+    expect(cfg.accounts[0]!.values.p).toBe('pw-account');
+    expect(cfg.browser.network.proxies[0]!.password).toBe('pw-proxy');
+
+    const out = join(dir, '带密码.snoopy.json');
+    await reopened.exportTo(ws.activeId, out, true);
+    const text = await readFile(out, 'utf8');
+    for (const pw of ['pw-var', 'pw-account', 'pw-proxy']) expect(text).toContain(pw);
+
+    await rm(join(dir, 'secret.key'));
+    const rekeyed = (await Workspace.open(dir)).workspace;
+    await expect(rekeyed.load(ws.activeId)).rejects.toThrow(/无法解密/);
   });
 
   it('方案列表文件损坏：备份后按目录重建', async () => {

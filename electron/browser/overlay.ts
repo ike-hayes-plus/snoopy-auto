@@ -1,22 +1,25 @@
 /**
  * 标记与采集管理（主进程侧）。
  *
- * - 在页面所有 frame 注入 inject-script，并通过 Playwright binding 接收其事件。
+ * - 在页面所有 frame 注入 inject-script，经页面通道接收其事件；它的接口记在通道 kit 里（store.overlay）。
  * - 门禁：总开关 / 单条开关开启，且顶层网址匹配绑定、所属 iframe 已找到，才把标记下发到对应 frame；
  *   元素/画布是否就绪由注入脚本逐帧判断，未就绪不显示。
  * - 定时同步（含就绪状态汇总），页面跳转、iframe 加载时立即同步。
  * - 页面发来的事件不可信，经 schema 校验后才补全 framePath 转给界面。
  */
 import type { Frame, Page } from 'playwright-core';
-import injectCode from 'virtual:inject-script';
+import injectBundle from 'virtual:inject-script';
 import { z } from 'zod';
 import type { ComponentStatuses, FrameMarkers, InjectApi, OverlayEvent, PickMode } from '../../shared/overlay';
-import { EMIT_BINDING } from '../../shared/overlay';
 import { RatioRectSchema, SizeSchema, type AppConfig, type UrlBinding } from '../../shared/types';
 import { matchUrl } from '../../shared/url-matcher';
 import { interpolate } from '../../shared/variables';
 import { resolveFrame } from '../runner/targets';
+import { BRIDGE_TOKEN, KIT_STORE_EXPR, type PageBridge } from './page-bridge';
 import { EmbeddedSession, type BrowserSession } from './sessions';
+
+const injectCode = `(() => {\nconst SNOOPY_BRIDGE_TOKEN = ${JSON.stringify(BRIDGE_TOKEN)};\n${injectBundle}\n})();`;
+const API_EXPR = `${KIT_STORE_EXPR}.overlay`;
 
 const SYNC_INTERVAL_MS = 1000;
 
@@ -28,8 +31,6 @@ const InjectEventSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('pickCancelled') }),
 ]);
 
-type Win = Window & { __snoopy?: InjectApi };
-
 /** 调用 frame 内的注入接口；脚本缺失时先注入再重试。frame 已销毁时返回 undefined */
 async function callInject<K extends 'setMode' | 'setMarkers'>(
   frame: Frame,
@@ -37,12 +38,8 @@ async function callInject<K extends 'setMode' | 'setMarkers'>(
   arg: Parameters<InjectApi[K]>[0],
 ): Promise<ReturnType<InjectApi[K]> | undefined> {
   const call = () =>
-    frame.evaluate(
-      ([n, a]) => {
-        const api = (window as Win).__snoopy;
-        return api ? { ok: true as const, value: (api[n] as (x: unknown) => unknown)(a) } : { ok: false as const };
-      },
-      [name, arg] as const,
+    frame.evaluate<{ ok: true; value: unknown } | { ok: false }>(
+      `(() => { const api = ${API_EXPR}; return api ? { ok: true, value: api[${JSON.stringify(name)}](${JSON.stringify(arg)}) } : { ok: false }; })()`,
     );
   try {
     let r = await call();
@@ -57,17 +54,19 @@ async function callInject<K extends 'setMode' | 'setMarkers'>(
 }
 
 async function ensureInjected(frame: Frame): Promise<void> {
-  if (!(await frame.evaluate(() => !!(window as Win).__snoopy))) await frame.evaluate(injectCode);
+  if (!(await frame.evaluate<boolean>(`!!${API_EXPR}`))) await frame.evaluate(injectCode);
 }
 
 /** 从 frame 逐层向上，求出 iframe 路径（每层 iframe 在其父文档中的唯一选择器） */
 export async function framePathOf(frame: Frame): Promise<string[]> {
   const path: string[] = [];
   for (let f = frame; f.parentFrame(); f = f.parentFrame()!) {
-    await ensureInjected(f.parentFrame()!);
+    const parent = f.parentFrame()!;
+    await ensureInjected(parent);
     const handle = await f.frameElement();
-    path.unshift(await handle.evaluate((el) => (window as Win).__snoopy!.selectorFor(el as Element)));
-    await handle.dispose();
+    const api = await parent.evaluateHandle<InjectApi>(API_EXPR);
+    path.unshift(await api.evaluate((a, el) => a.selectorFor(el as Element), handle));
+    await Promise.all([handle.dispose(), api.dispose()]);
   }
   return path;
 }
@@ -97,10 +96,10 @@ export class OverlayController {
     return this.session.page;
   }
 
-  static async attach(session: BrowserSession, getConfig: () => AppConfig, listener: OverlayListener): Promise<OverlayController> {
+  static async attach(session: BrowserSession, bridge: PageBridge, getConfig: () => AppConfig, listener: OverlayListener): Promise<OverlayController> {
     const ctl = new OverlayController(session, getConfig, listener);
     const page = session.page;
-    await page.exposeBinding(EMIT_BINDING, (source, payload: unknown) => void ctl.handle(source.frame, payload));
+    bridge.on('overlay', (frame, payload) => void ctl.handle(frame, payload));
     await page.addInitScript({ content: injectCode });
     await Promise.all(page.frames().map((f) => f.evaluate(injectCode).catch(() => undefined)));
     const resync = () => void ctl.sync();

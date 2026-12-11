@@ -1,15 +1,15 @@
 /**
  * 用户脚本注入。
  *
- * - 用户代码包在 async 函数里执行，可用 snoopy.log / warn / error 写执行日志（经 Playwright binding 回传，校验后截断）。
+ * - 用户代码包在 async 函数里执行，可用 snoopy.log / warn / error 写执行日志（经页面通道回传，校验后截断）。
  * - beforeLoad：addInitScript 安装，之后每个新文档都先于页面代码执行；同时在当前文档执行一次。
  *   同一脚本按内容版本去重：版本未变不重复安装；修改后替换旧的 init script。
- *   同一文档内用 window 标记防重复执行（修改后的新版本会在当前文档再执行一次，刷新页面后只保留新版本）。
+ *   同一文档内用通道 kit 里的标记防重复执行（修改后的新版本会在当前文档再执行一次，刷新页面后只保留新版本）。
  * - now：在当前文档立即执行，返回值交给调用方。
  * - 运行数据：snoopy.set(key, value, { ttl }) / snoopy.get(key) / snoopy.del(key)，均返回 Promise；
  *   写入出错（数据名不合法、过大等）时 Promise 失败，并在执行日志中提示（同一错误 5 秒内只提示一次）。
  * - snoopy.account：当前账号名（未配置账号时为空字符串）。
- * - snoopy.pixels(ctx, x, y, w, h)：读 Canvas 原始像素。页面里的 getImageData 带指纹噪声（边缘像素低位会变），
+ * - snoopy.pixels(ctx, x, y, w, h)：读 Canvas 原始像素。开了反检测时页面里的 getImageData 带指纹噪声（边缘像素低位会变），
  *   按精确颜色判断时用这个。
  * - 持久数据集：snoopy.dataset(name).add(row) / update(id, patch) / get(id) / list({ limit })，按方案保存到磁盘；
  *   get / list 返回记录字段（含 id），出错同上。
@@ -23,10 +23,8 @@ import { MAX_LIST, type Datasets } from '../datasets';
 import { resolveFrame } from '../runner/targets';
 import type { RuntimeData } from '../runtime-data';
 import { RAW_PIXELS } from './fingerprint-mask';
+import { BRIDGE_JS, type PageBridge } from './page-bridge';
 
-const LOG_BINDING = '__snoopyScriptLog';
-const DATA_BINDING = '__snoopyData';
-const DATASET_BINDING = '__snoopyDataset';
 const WARN_DEDUPE_MS = 5000;
 
 const DataCallSchema = z.discriminatedUnion('op', [
@@ -54,11 +52,12 @@ function versionOf(s: UserScript): string {
 
 /** 页面内的 snoopy 日志对象 */
 function prelude(name: string, account: string): string {
-  return `const snoopy = (() => {
+  return `${BRIDGE_JS}
+const snoopy = (() => {
   const fmt = (a) => { if (typeof a === 'string') return a; try { return JSON.stringify(a); } catch { return String(a); } };
-  const send = (level, args) => { try { window.${LOG_BINDING}?.({ script: ${JSON.stringify(name)}, level, text: args.map(fmt).join(' ').slice(0, ${MAX_LOG}) }); } catch {} };
-  const data = (op, key, rest) => window.${DATA_BINDING} ? window.${DATA_BINDING}({ op, script: ${JSON.stringify(name)}, key: String(key), ...rest }) : Promise.reject(new Error('运行数据不可用'));
-  const ds = (op, name, rest) => window.${DATASET_BINDING} ? window.${DATASET_BINDING}({ op, script: ${JSON.stringify(name)}, name: String(name), ...rest }) : Promise.reject(new Error('数据集不可用'));
+  const send = (level, args) => bridge.send('log', { script: ${JSON.stringify(name)}, level, text: args.map(fmt).join(' ').slice(0, ${MAX_LOG}) });
+  const data = (op, key, rest) => bridge.call('data', { op, script: ${JSON.stringify(name)}, key: String(key), ...rest });
+  const ds = (op, name, rest) => bridge.call('dataset', { op, script: ${JSON.stringify(name)}, name: String(name), ...rest });
   return {
     account: ${JSON.stringify(account)},
     dataset: (name) => ({
@@ -76,14 +75,15 @@ function prelude(name: string, account: string): string {
 })();`;
 }
 
-/** 页面加载前注入用：带作用范围判断与同文档防重复 */
+/** 页面加载前注入用：带作用范围判断与同文档防重复（标记记在通道的 kit 里，不留全局） */
 export function initCode(s: UserScript, account = ''): string {
-  const key = JSON.stringify(`__snoopyScript_${s.id}`);
+  const key = JSON.stringify(`script:${s.id}`);
   return `(async () => {
 ${s.scope === 'top' ? 'if (window.top !== window) return;' : ''}
-if (window[${key}] === ${JSON.stringify(versionOf(s))}) return;
-window[${key}] = ${JSON.stringify(versionOf(s))};
 ${prelude(s.name, account)}
+const store = bridge.kit().store;
+if (store[${key}] === ${JSON.stringify(versionOf(s))}) return;
+store[${key}] = ${JSON.stringify(versionOf(s))};
 try {
 ${s.code}
 } catch (e) { snoopy.error('脚本出错：' + (e && e.stack || e)); }
@@ -133,18 +133,19 @@ export class ScriptHost {
   /** @param data 运行数据（随浏览器存在）；为 null 时页面里的 snoopy.set/get/del 会失败 */
   static async attach(
     page: Page,
+    bridge: PageBridge,
     onLog: (level: LogLevel, message: string) => void,
     data: RuntimeData | null = null,
     getDatasets: () => Datasets | null = () => null,
     account = '',
   ): Promise<ScriptHost> {
     const host = new ScriptHost(page, onLog, account);
-    await page.exposeBinding(LOG_BINDING, (_source, payload: unknown) => {
+    bridge.on('log', (_frame, payload) => {
       const p = LogSchema.safeParse(payload);
       if (p.success) onLog(p.data.level, `[脚本「${p.data.script || '未命名'}」] ${p.data.text.slice(0, MAX_LOG)}`);
     });
-    await page.exposeBinding(DATA_BINDING, (_source, payload: unknown) => host.dataCall(data, payload));
-    await page.exposeBinding(DATASET_BINDING, (_source, payload: unknown) => host.datasetCall(getDatasets(), payload));
+    bridge.on('data', (_frame, payload) => host.dataCall(data, payload));
+    bridge.on('dataset', (_frame, payload) => host.datasetCall(getDatasets(), payload));
     return host;
   }
 

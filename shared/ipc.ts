@@ -198,6 +198,8 @@ export interface SnoopyApi {
   switchAccount(id: string): Promise<void>;
   /** 清除内置浏览器中当前方案（及账号）的网站数据 */
   clearBrowserData(): Promise<void>;
+  /** 在当前浏览器页面跑反检测自检，结果显示在页面上并写日志 */
+  selfCheck(): Promise<void>;
   /** 持久数据集（按方案保存）：列表、最近记录、导出 CSV、清空、变化推送 */
   listDatasets(): Promise<DatasetInfo[]>;
   datasetRows(name: string, limit: number): Promise<DatasetRow[]>;
@@ -265,6 +267,7 @@ export const IPC = {
   evDatasets: 'event:datasets',
   switchAccount: 'account:switch',
   clearBrowserData: 'browser:clear-data',
+  selfCheck: 'browser:self-check',
   listDatasets: 'dataset:list',
   datasetRows: 'dataset:rows',
   datasetStats: 'dataset:stats',

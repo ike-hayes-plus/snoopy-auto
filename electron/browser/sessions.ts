@@ -14,10 +14,26 @@ import { acceptLanguage, type ProxyConfig, type Region } from '../../shared/netw
 import type { BrowserSettings } from '../../shared/types';
 import { createServer } from 'node:net';
 import { fingerprintSeed, maskFingerprint, type FingerprintMask } from './fingerprint-mask';
+import { BRIDGE_MASK } from './page-bridge';
 import { WorkerMask, type WorkerIdentity } from './worker-mask';
 
-/** 关闭 Chromium 的自动化标记（navigator.webdriver），两种浏览器共用 */
-export const HIDE_AUTOMATION = ['disable-blink-features', 'AutomationControlled'] as const;
+/** 反检测改写；方案未开启时为 undefined */
+function stealthMask(settings: BrowserSettings, identity: BrowserIdentity, seed: string): FingerprintMask {
+  if (!settings.antiDetect) return {};
+  return { stealth: { gpu: identity.gpu, seed: fingerprintSeed(seed), hardware: identity.hardware, safari: !identity.userAgentMetadata } };
+}
+
+/**
+ * 收起页面通道：带 bridge 再注入一次指纹脚本，排在页面上所有 binding 与注入代码之后（新文档按注册顺序执行），
+ * 当前各 frame 也执行一次（已注入过的只更新配置并收起）。没开反检测时什么都不做。
+ */
+async function sealPage(page: Page, mask: FingerprintMask): Promise<Disposable | null> {
+  if (!mask.stealth) return null;
+  const sealed: FingerprintMask = { ...mask, bridge: BRIDGE_MASK };
+  const handle = await page.addInitScript(maskFingerprint, sealed);
+  await Promise.all(page.frames().map((f) => f.evaluate(maskFingerprint, sealed).catch(() => undefined)));
+  return handle;
+}
 
 /** H5 触摸点数：与真机一致（Playwright hasTouch 只给 1） */
 const MOBILE_TOUCH_POINTS = 5;
@@ -68,6 +84,8 @@ export interface BrowserSession {
   recover(url: string): Promise<void>;
   /** 设置报给页面的时区与语言（页面与 Worker 一起，换页、恢复后保持） */
   setRegion(region: Region): Promise<void>;
+  /** 页面级的 binding 与注入代码都挂好之后调用（每个新页面一次）：开了反检测时把它们留在 window 上的痕迹收起 */
+  seal(): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -101,7 +119,6 @@ export async function launchChrome(
       channel: 'chrome',
       headless: opts.headless ?? false,
       args: [
-        `--${HIDE_AUTOMATION[0]}=${HIDE_AUTOMATION[1]}`,
         `--remote-debugging-port=${port}`,
         ...(proxy ? [`--webrtc-ip-handling-policy=${WEBRTC_PROXY_ONLY}`] : []),
       ],
@@ -132,11 +149,13 @@ async function openChrome(browser: Browser, endpoint: string, settings: BrowserS
     isMobile: h5,
     hasTouch: h5,
     deviceScaleFactor: device?.deviceScaleFactor ?? 1,
+    // 反检测时 screen 报机型的屏幕（默认与视口相同，视口不是整屏时露馅）
+    screen: settings.antiDetect && device ? device.screen : undefined,
   });
-  const mask: FingerprintMask = { gpu: identity.gpu, seed: fingerprintSeed(seed) };
-  await context.addInitScript(maskFingerprint, mask);
+  const mask = stealthMask(settings, identity, seed);
+  if (mask.stealth) await context.addInitScript(maskFingerprint, mask);
   const workers = await WorkerMask.connect(endpoint, () => true, { identity, mask, region });
-  return ChromeSession.open(browser, workers, context, identity, h5, region);
+  return ChromeSession.open(browser, workers, context, identity, mask, h5, region);
 }
 
 /** 取一个本机空闲端口 */
@@ -171,6 +190,7 @@ class ChromeSession implements BrowserSession {
     private readonly browser: Browser,
     private readonly workers: WorkerMask,
     private readonly identity: BrowserIdentity,
+    private readonly mask: FingerprintMask,
     private readonly mobile: boolean,
     private region: Region,
     public page: Page,
@@ -178,9 +198,17 @@ class ChromeSession implements BrowserSession {
     this.watch();
   }
 
-  static async open(browser: Browser, workers: WorkerMask, context: BrowserContext, identity: BrowserIdentity, mobile: boolean, region: Region): Promise<ChromeSession> {
+  static async open(
+    browser: Browser,
+    workers: WorkerMask,
+    context: BrowserContext,
+    identity: BrowserIdentity,
+    mask: FingerprintMask,
+    mobile: boolean,
+    region: Region,
+  ): Promise<ChromeSession> {
     const page = await context.newPage();
-    const session = new ChromeSession(browser, workers, identity, mobile, region, page);
+    const session = new ChromeSession(browser, workers, identity, mask, mobile, region, page);
     // 被测页 window.open 打开的新页面同样要模拟
     context.on('page', (p) => void session.prepare(p).catch(() => undefined));
     await session.prepare(page);
@@ -233,6 +261,10 @@ class ChromeSession implements BrowserSession {
     this.watch();
     await old.close({ runBeforeUnload: false }).catch(() => undefined);
     await gotoIfNeeded(this.page, url);
+  }
+
+  async seal(): Promise<void> {
+    await sealPage(this.page, this.mask);
   }
 
   close(): Promise<void> {
@@ -289,7 +321,10 @@ export class EmbeddedSession implements BrowserSession {
    * 当前页面注入的指纹改写；身份变化时替换。handle 在发起注入时就同步记下：
    * 布局变化会并发调用 emulate，晚到的调用据此跳过或排在前一次之后，不会重复注入
    */
-  private fingerprint: { key: string; handle: Promise<Disposable> } | null = null;
+  private fingerprint: { key: string; handle: Promise<Disposable | null> } | null = null;
+  /** seal 之后收起页面通道的注入；指纹配置变化时随之替换。页面换掉（恢复）后要重新 seal */
+  private sealed: { mask: FingerprintMask; handle: Promise<Disposable | null> } | null = null;
+  private wantSeal = false;
   /** Worker 的身份与指纹，首次 emulate 时连接 */
   private workers: Promise<WorkerMask> | null = null;
   /** 报给页面的时区与语言 */
@@ -332,6 +367,8 @@ export class EmbeddedSession implements BrowserSession {
     // 旧连接里的 Page 已标记崩溃，重新连接拿到新的 Page（注入随旧 Page 失效，emulate 时重新注入）
     this.conn = await connectTarget(this.target);
     this.fingerprint = null;
+    this.sealed = null;
+    this.wantSeal = false;
     this.crashed = false;
     this.watch();
     await old.browser.close().catch(() => undefined);
@@ -351,6 +388,8 @@ export class EmbeddedSession implements BrowserSession {
       deviceScaleFactor: device?.deviceScaleFactor ?? 0,
       mobile: h5,
       scale,
+      // 反检测时 screen 报机型的屏幕（自定义 / 自适应视口时不再等于视口）
+      ...(settings.antiDetect && device ? { screenWidth: device.screen.width, screenHeight: device.screen.height } : {}),
       // 手机竖屏时屏幕方向也要是竖屏，否则与尺寸矛盾
       screenOrientation: h5 ? (height >= width ? { type: 'portraitPrimary', angle: 0 } : { type: 'landscapePrimary', angle: 90 }) : undefined,
     });
@@ -364,15 +403,15 @@ export class EmbeddedSession implements BrowserSession {
     await setIdentity(this.cdp, identity, region);
     await applyRegion(this.cdp, region);
     this.target.view.setClientHints(identity);
-    // 布局变化会反复调用 emulate，指纹不变时不重复注入；新注入从下一次加载文档起生效
-    const mask: FingerprintMask = { gpu: identity.gpu, seed: fingerprintSeed(this.target.seed) };
+    // 布局变化会反复调用 emulate，指纹不变时不重复注入；新注入（或撤掉）从下一次加载文档起生效
+    const mask = stealthMask(settings, identity, this.target.seed);
     const key = JSON.stringify(mask);
     if (this.fingerprint?.key !== key) {
       const prev = this.fingerprint?.handle;
       const page = this.page;
       const handle = (async () => {
-        await prev?.then((h) => h.dispose()).catch(() => undefined);
-        return page.addInitScript(maskFingerprint, mask);
+        await prev?.then((h) => h?.dispose()).catch(() => undefined);
+        return mask.stealth ? page.addInitScript(maskFingerprint, mask) : null;
       })();
       const entry = { key, handle };
       this.fingerprint = entry;
@@ -384,8 +423,41 @@ export class EmbeddedSession implements BrowserSession {
     } else {
       await this.fingerprint.handle;
     }
+    if (this.wantSeal) await this.reseal(mask);
     this.workers ??= this.connectWorkers({ identity, mask, region });
     (await this.workers).update({ identity, mask, region });
+  }
+
+  async seal(): Promise<void> {
+    this.wantSeal = true;
+    // 还没 emulate 过时等首次 emulate 再收起
+    if (this.emulation) {
+      const { settings, scale } = this.emulation;
+      await this.reseal(stealthMask(settings, this.identityOf(settings), this.target.seed));
+    }
+  }
+
+  /** 收起注入的指纹配置与 mask 不同时替换（和 fingerprint 一样同步记下 handle，并发调用排队） */
+  private async reseal(mask: FingerprintMask): Promise<void> {
+    if (this.sealed && JSON.stringify(this.sealed.mask) === JSON.stringify(mask)) return void (await this.sealed.handle);
+    const prev = this.sealed?.handle;
+    const page = this.page;
+    const entry = {
+      mask,
+      handle: (async () => {
+        await prev?.then((h) => h?.dispose()).catch(() => undefined);
+        return sealPage(page, mask);
+      })(),
+    };
+    this.sealed = entry;
+    await entry.handle.catch((e: unknown) => {
+      if (this.sealed === entry) this.sealed = null;
+      throw e;
+    });
+  }
+
+  private identityOf(settings: BrowserSettings): BrowserIdentity {
+    return settings.pageMode === 'h5' ? mobileProfile(settings, this.target.chromeVersion) : desktopIdentity(this.target.userAgent, this.target.chromeVersion, hostOs());
   }
 
   /** 时区与语言随身份一起应用；还没开始模拟时（视图未布局）等首次 emulate 时应用 */

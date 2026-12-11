@@ -5,7 +5,8 @@
  * 并记下原因，由执行器让当前步骤失败（从而走重试 / 跳过 / 中止策略）。
  *
  * 主要在页面内处理：页面加载前（每个 frame）替换 alert / confirm / prompt，按策略同步返回，
- * 经 binding 回报内容。原因是内嵌的 Electron 视图会自己弹出 / 关闭对话框，抢在 CDP 处理之前，
+ * 经页面通道回报内容。策略与原函数记在通道的 kit 里；开了反检测时替换的函数伪装成原生（指纹脚本先注入时
+ * 这里直接伪装，后注入时由它补上）。原因是内嵌的 Electron 视图会自己弹出 / 关闭对话框，抢在 CDP 处理之前，
  * Playwright 的 dialog 事件来不及应答。外部 Chrome 中漏网的原生对话框（如替换前已缓存了原函数）
  * 仍由 dialog 事件兜底；离开页面确认（beforeunload）总是放行。
  */
@@ -13,9 +14,7 @@ import type { Dialog, Disposable, Page } from 'playwright-core';
 import { z } from 'zod';
 import type { LogLevel } from '../../shared/ipc';
 import type { NativeDialogSettings } from '../../shared/types';
-
-const BINDING = '__snoopyDialog';
-const STATE = '__snoopyDialogPolicy';
+import { BRIDGE_JS, type PageBridge } from './page-bridge';
 
 const TYPE_LABEL: Record<string, string> = {
   alert: '提示框',
@@ -25,17 +24,23 @@ const TYPE_LABEL: Record<string, string> = {
 
 const ReportSchema = z.object({ type: z.enum(['alert', 'confirm', 'prompt']), message: z.string() });
 
-/** 页面内替换对话框函数；已替换过时只更新策略 */
+/** 页面内替换对话框函数；已替换过时只更新策略。store.dialog 的结构指纹脚本也认（见 fingerprint-mask.ts） */
 function pageCode(settings: NativeDialogSettings): string {
   return `(() => {
-  const policy = ${JSON.stringify(settings)};
-  if (window[${JSON.stringify(STATE)}]) { window[${JSON.stringify(STATE)}].current = policy; return; }
-  const state = { current: policy };
-  Object.defineProperty(window, ${JSON.stringify(STATE)}, { value: state, configurable: true });
-  const report = (type, message) => { try { window.${BINDING}?.({ type, message: String(message ?? '').slice(0, 500) }); } catch {} };
-  window.alert = function alert(message) { report('alert', message); };
-  window.confirm = function confirm(message) { report('confirm', message); return state.current.policy === 'accept'; };
-  window.prompt = function prompt(message) { report('prompt', message); return state.current.policy === 'accept' ? state.current.promptText : null; };
+  ${BRIDGE_JS}
+  const settings = ${JSON.stringify(settings)};
+  const store = bridge.kit().store;
+  if (store.dialog) { store.dialog.settings = settings; return; }
+  const d = { settings, native: { alert: window.alert, confirm: window.confirm, prompt: window.prompt }, impl: {} };
+  store.dialog = d;
+  const report = (type, message) => bridge.send('dialog', { type, message: String(message ?? '').slice(0, 500) });
+  d.impl.alert = (message) => { report('alert', message); };
+  d.impl.confirm = (message) => { report('confirm', message); return d.settings.policy === 'accept'; };
+  d.impl.prompt = (message) => { report('prompt', message); return d.settings.policy === 'accept' ? d.settings.promptText : null; };
+  const native = bridge.kit().native;
+  for (const k of ['alert', 'confirm', 'prompt']) {
+    window[k] = native ? native(d.native[k], (t, self, args) => d.impl[k](...args)) : { [k]: (...args) => d.impl[k](...args) }[k];
+  }
 })();`;
 }
 
@@ -52,11 +57,12 @@ export class DialogGuard {
 
   static async attach(
     page: Page,
+    bridge: PageBridge,
     getSettings: () => NativeDialogSettings,
     onLog: (level: LogLevel, message: string) => void,
   ): Promise<DialogGuard> {
     const guard = new DialogGuard(page, getSettings, onLog);
-    await page.exposeBinding(BINDING, (_source, payload: unknown) => {
+    bridge.on('dialog', (_frame, payload) => {
       const r = ReportSchema.safeParse(payload);
       if (r.success) guard.report(r.data.type, r.data.message);
     });

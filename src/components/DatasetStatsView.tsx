@@ -136,7 +136,7 @@ export function DatasetStatsView({ name, version }: { name: string; version: str
             </table>
           )}
           {stats.moreGroups && <p className="text-slate-500">分组过多，只显示条数最多的 100 组。</p>}
-          {!query.groupBy && !query.value && <p className="text-slate-500">选择分组字段可按取值计数（如结果、投注区）；选择数值字段可看合计与累计曲线（如输赢）。</p>}
+          {!query.groupBy && !query.value && <p className="text-slate-500">选择分组字段可按取值计数（如结果、类别）；选择数值字段可看合计与累计曲线（如输赢）。</p>}
         </>
       )}
     </div>

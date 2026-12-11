@@ -363,7 +363,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         }
       } else {
         const info = packs.find((p) => p.pack.id === id);
-        if (!info || info.builtin) return;
+        if (!info) return;
         schemeRef.current ??= configRef.current;
         editingRef.current = info;
         setEditingPackId(id);

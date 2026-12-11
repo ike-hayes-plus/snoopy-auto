@@ -2,6 +2,12 @@
  * 指纹改写：浏览器内核改不了的指纹，在页面代码之前注入脚本改写。
  * 页面与各层 iframe（含 JS 新建的空白 iframe）经 addInitScript 注入；Worker 由 WorkerMask 注入同一段脚本。
  *
+ * 反检测（stealth）按方案开关，默认关：关闭时页面不注入；Worker 仍注入以保持与页面相同的机型身份，
+ * 其余改写在调用时按当前配置原样放行。开启时：
+ * - 自动化痕迹：navigator.webdriver 报 false（开了调试端口 Chromium 会置为 true）；页面里本脚本最后注入，
+ *   把页面通道与 Playwright 留下的全局收进闭包、从 window 删掉（见 shared/page-bridge.ts），
+ *   已被替换的 alert / confirm / prompt 伪装成原生；
+ * - 机型：CPU 核数、内存按机型报（Safari 身份没有 deviceMemory 和 window.chrome）；
  * - 显卡：WebGL / WebGL2 的 UNMASKED_VENDOR_WEBGL / UNMASKED_RENDERER_WEBGL 与 WebGPU 适配器信息报固定值；
  * - Canvas：读出像素（getImageData、readPixels、toDataURL、toBlob、convertToBlob）时加噪声；
  * - Audio：AudioBuffer 的采样与 AnalyserNode 的频谱加噪声。
@@ -20,9 +26,17 @@
 import type { BrowserIdentity, GpuInfo } from '../../shared/devices';
 
 export interface FingerprintMask {
-  gpu: GpuInfo;
-  /** 噪声种子（32 位无符号整数） */
-  seed: number;
+  /** 反检测；不开时为 undefined */
+  stealth?: {
+    gpu: GpuInfo;
+    /** 噪声种子（32 位无符号整数） */
+    seed: number;
+    hardware?: BrowserIdentity['hardware'];
+    /** Safari 身份：去掉 window.chrome */
+    safari: boolean;
+  };
+  /** 仅页面：收起页面通道。token 为取 kit 的暗号，hide 为要删掉的全局，binding / kit / controller 为其中各自的名字 */
+  bridge?: { token: string; hide: string[]; binding: string; kit: string; controller: string };
   /** 仅 Worker 用：报给 Worker 的身份 */
   navigator?: Pick<BrowserIdentity, 'userAgent' | 'platform' | 'userAgentMetadata'>;
 }
@@ -91,28 +105,118 @@ export function maskFingerprint(mask: FingerprintMask): void {
   const toString = Function.prototype.toString;
   if (Reflect.apply(toString, toString, [MARK, mask]) === MARK) return;
   let cfg = mask;
-  Function.prototype.toString = disguise(toString, (t, self, args) => {
-    if (args[0] !== MARK) return Reflect.apply(t, original.get(self) ?? self, args);
-    if (args[1]) cfg = args[1];
+  let kit: Any = null;
+  let token: unknown = null;
+  // 收起页面通道；在后面定义（要用到 disguise 等），先注入的本脚本收到带 bridge 的配置时调用
+  let seal: (bridge: NonNullable<FingerprintMask['bridge']>) => void = () => undefined;
+  /**
+   * 别的 frame（realm）改写过的函数记在它自己的 WeakMap 里，用本 realm 的 toString 读会露出 Proxy
+   * （"function () { [native code] }"，没有名字）。交给函数所属 realm 的 toString：经原型找到它，不是本 realm 的才用
+   */
+  const foreign = (self: unknown): Any => {
+    if (typeof self !== 'function') return null;
+    try {
+      const proto = Reflect.getPrototypeOf(self);
+      const ts = proto && Reflect.getOwnPropertyDescriptor(proto, 'toString')?.value;
+      return typeof ts === 'function' && ts !== patched && ts !== toString ? ts : null;
+    } catch {
+      return null;
+    }
+  };
+  const patched = disguise(toString, (t, self, args) => {
+    if (kit && args[0] === token) return kit;
+    if (args[0] !== MARK) {
+      const real = original.get(self);
+      if (real) return Reflect.apply(t, real, args);
+      const other = foreign(self);
+      return Reflect.apply(other ?? t, self, args);
+    }
+    if (args[1]) {
+      cfg = args[1];
+      if (cfg.bridge && !kit) seal(cfg.bridge);
+    }
     return MARK;
   });
+  Function.prototype.toString = patched;
+
+  // ── 自动化标记 ──
+  patchGetter(g.Navigator?.prototype, 'webdriver', (real) => (cfg.stealth ? false : real()));
+
+  // ── 页面通道 ──
+  // 带 bridge 的配置在页面里最后注入（见 sessions.ts 的 seal）：这时 Playwright 的 binding 与控制器、页面通道的 kit
+  // 都已就位，收起后删掉。Playwright 每次调用都按名字找这些全局，send 时同步放回、调用完立即删掉；它的返回值改由
+  // 主进程直接交回，留在控制器里永远等不到结果的回调一并清掉（私有字段，版本变了只是不清，不出错）
+  seal = (bridge) => {
+    token = bridge.token;
+    const held = new Map<string, PropertyDescriptor>();
+    for (const name of bridge.hide) {
+      const desc = Object.getOwnPropertyDescriptor(g, name);
+      if (desc && delete g[name]) held.set(name, desc);
+    }
+    const others = [...held].filter(([name]) => name !== bridge.kit);
+    const binding = held.get(bridge.binding)?.value;
+    const controller = held.get(bridge.controller)?.value;
+    kit = held.get(bridge.kit)?.value ?? { store: {} };
+    kit.native = disguise;
+    kit.send = (msg: unknown) => {
+      if (typeof binding !== 'function') return;
+      for (const [name, desc] of others) Object.defineProperty(g, name, desc);
+      try {
+        binding(msg)?.catch?.(() => undefined);
+      } finally {
+        for (const [name] of others) delete g[name];
+        try {
+          controller?._bindings?.get(bridge.binding)?.callbacks?.clear();
+        } catch {
+          // 同上
+        }
+      }
+    };
+    // 对话框处理在本脚本之前替换过 alert / confirm / prompt：补上伪装
+    const dialog = kit.store.dialog;
+    if (dialog) {
+      for (const k of ['alert', 'confirm', 'prompt']) {
+        if (typeof dialog.native?.[k] === 'function') g[k] = disguise(dialog.native[k], (_t, _self, args) => dialog.impl[k](...args));
+      }
+    }
+  };
+  if (mask.bridge) seal(mask.bridge);
+
+  // ── 机型：CPU 核数、内存（页面与 Worker） ──
+  const hardware = () => cfg.stealth?.hardware;
+  for (const proto of [g.Navigator?.prototype, g.WorkerNavigator?.prototype]) {
+    patchGetter(proto, 'hardwareConcurrency', (real) => hardware()?.cores ?? real());
+    // Safari 没有 deviceMemory：删掉属性，'deviceMemory' in navigator 为 false
+    if (hardware()?.memory === null) {
+      if (proto && Object.getOwnPropertyDescriptor(proto, 'deviceMemory')) delete proto.deviceMemory;
+    } else patchGetter(proto, 'deviceMemory', (real) => hardware()?.memory ?? real());
+  }
+  // Safari 身份：没有 window.chrome，也没有 Client Hints（navigator.userAgentData 整个不存在，页面与 Worker）
+  if (cfg.stealth?.safari) {
+    if (g.window === g && Object.getOwnPropertyDescriptor(g, 'chrome')?.configurable) delete g.chrome;
+    for (const proto of [g.Navigator?.prototype, g.WorkerNavigator?.prototype]) {
+      if (proto && Object.getOwnPropertyDescriptor(proto, 'userAgentData')) delete proto.userAgentData;
+    }
+  }
 
   // ── 显卡 ──
   for (const ctx of [g.WebGLRenderingContext, g.WebGL2RenderingContext]) {
     patch(ctx?.prototype, 'getParameter', (t, self, args) => {
       const value = Reflect.apply(t, self, args);
       // 未启用扩展时原样返回（null 并报 INVALID_ENUM），与真实行为一致
-      if (value == null) return value;
-      if (args[0] === 0x9245) return cfg.gpu.vendor;
-      if (args[0] === 0x9246) return cfg.gpu.renderer;
+      const gpu = cfg.stealth?.gpu;
+      if (value == null || !gpu) return value;
+      if (args[0] === 0x9245) return gpu.vendor;
+      if (args[0] === 0x9246) return gpu.renderer;
       return value;
     });
   }
   const adapterInfo = g.GPUAdapterInfo?.prototype;
-  patchGetter(adapterInfo, 'vendor', () => cfg.gpu.webgpuVendor);
-  patchGetter(adapterInfo, 'architecture', () => cfg.gpu.webgpuArchitecture);
-  patchGetter(adapterInfo, 'device', () => '');
-  patchGetter(adapterInfo, 'description', () => '');
+  const gpuGetter = (key: string, value: (gpu: GpuInfo) => string) => patchGetter(adapterInfo, key, (real) => (cfg.stealth ? value(cfg.stealth.gpu) : real()));
+  gpuGetter('vendor', (gpu) => gpu.webgpuVendor);
+  gpuGetter('architecture', (gpu) => gpu.webgpuArchitecture);
+  gpuGetter('device', () => '');
+  gpuGetter('description', () => '');
 
   // ── Worker 里的 navigator ──
   const workerNavigator = g.WorkerNavigator?.prototype;
@@ -164,14 +268,14 @@ export function maskFingerprint(mask: FingerprintMask): void {
 
   // ── 噪声 ──
   const hash = (a: number, b: number) => {
-    let h = (cfg.seed ^ Math.imul(a, 0x9e3779b1) ^ Math.imul(b + 0x632be5ab, 0x85ebca6b)) >>> 0;
+    let h = ((cfg.stealth?.seed ?? 0) ^ Math.imul(a, 0x9e3779b1) ^ Math.imul(b + 0x632be5ab, 0x85ebca6b)) >>> 0;
     h = Math.imul(h ^ (h >>> 16), 0x45d9f3b);
     h = Math.imul(h ^ (h >>> 16), 0x45d9f3b);
     return (h ^ (h >>> 16)) >>> 0;
   };
   /** RGBA 像素加噪声；(x0, y0) 为数据左上角在画布上的位置，同一像素无论怎么读都得到同样的噪声 */
   const noisePixels = (data: Uint8Array | Uint8ClampedArray, width: number, x0: number, y0: number) => {
-    if (!(width > 0)) return;
+    if (!cfg.stealth || !(width > 0)) return;
     for (let i = 0; i + 7 < data.length; i += 4) {
       const px = i >> 2;
       const x = px % width;
@@ -215,9 +319,9 @@ export function maskFingerprint(mask: FingerprintMask): void {
   const elementCopy = (w: number, h: number) => Object.assign(g.document.createElement('canvas'), { width: w, height: h });
   const offscreenCopy = (w: number, h: number) => new g.OffscreenCanvas(w, h);
   for (const key of ['toDataURL', 'toBlob']) {
-    patch(g.HTMLCanvasElement?.prototype, key, (t, self, args) => Reflect.apply(t, noisyCopy(self, elementCopy) ?? self, args));
+    patch(g.HTMLCanvasElement?.prototype, key, (t, self, args) => Reflect.apply(t, (cfg.stealth && noisyCopy(self, elementCopy)) || self, args));
   }
-  patch(g.OffscreenCanvas?.prototype, 'convertToBlob', (t, self, args) => Reflect.apply(t, noisyCopy(self, offscreenCopy) ?? self, args));
+  patch(g.OffscreenCanvas?.prototype, 'convertToBlob', (t, self, args) => Reflect.apply(t, (cfg.stealth && noisyCopy(self, offscreenCopy)) || self, args));
   for (const ctx of [g.WebGLRenderingContext, g.WebGL2RenderingContext]) {
     patch(ctx?.prototype, 'readPixels', (t, self, args) => {
       const result = Reflect.apply(t, self, args);
@@ -236,7 +340,7 @@ export function maskFingerprint(mask: FingerprintMask): void {
     const done = noisedChannels.get(buffer) ?? new Set<number>();
     noisedChannels.set(buffer, done);
     const samples: Float32Array = Reflect.apply(rawGetChannelData, buffer, [channel]);
-    if (done.has(channel)) return samples;
+    if (!cfg.stealth || done.has(channel)) return samples;
     done.add(channel);
     for (let i = 0; i < samples.length; i++) {
       if (samples[i] === 0) continue;
@@ -260,6 +364,7 @@ export function maskFingerprint(mask: FingerprintMask): void {
   patch(g.AnalyserNode?.prototype, 'getFloatFrequencyData', (t, self, args) => {
     const result = Reflect.apply(t, self, args);
     const data: Float32Array = args[0];
+    if (!cfg.stealth) return result;
     for (let i = 0; i < data.length; i++) {
       if (Number.isFinite(data[i])) data[i]! += ((hash(i, 0x27d4eb2f) % 2001) - 1000) * 1e-7;
     }

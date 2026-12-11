@@ -4,11 +4,18 @@ import { acceptedClientHints, chromeBrands, clientHintHeaders, desktopIdentity, 
 describe('mobileProfile', () => {
   const profile = (width: number, height: number, responsive = false) => mobileProfile({ viewport: { width, height }, responsive }, '156.0.8078.129');
 
-  const iphone = { userAgent: IPHONE_UA, platform: 'iPhone', deviceScaleFactor: 3, gpu: expect.objectContaining({ renderer: 'Apple GPU' }) };
+  const iphone = {
+    userAgent: IPHONE_UA,
+    platform: 'iPhone',
+    deviceScaleFactor: 3,
+    screen: { width: 390, height: 844 },
+    gpu: expect.objectContaining({ renderer: 'Apple GPU' }),
+    hardware: { cores: 4, memory: null },
+  };
 
   it('iPhone / iPad：Safari 的 UA 与 platform，没有 Client Hints，显卡报 Apple GPU', () => {
     expect(profile(390, 844)).toEqual(iphone);
-    expect(profile(375, 667).deviceScaleFactor).toBe(2);
+    expect(profile(375, 667)).toMatchObject({ deviceScaleFactor: 2, screen: { width: 375, height: 667 } });
     expect(profile(768, 1024)).toMatchObject({ userAgent: expect.stringContaining('(iPad; CPU OS 18_0'), platform: 'iPad', deviceScaleFactor: 2, gpu: { renderer: 'Apple GPU' } });
     expect(profile(768, 1024).userAgentMetadata).toBeUndefined();
   });
@@ -21,11 +28,13 @@ describe('mobileProfile', () => {
       deviceScaleFactor: 3,
       userAgentMetadata: { platform: 'Android', platformVersion: '14.0.0', mobile: true, formFactors: ['Mobile'], model: 'SM-G991B' },
       gpu: { vendor: 'ARM', renderer: 'Mali-G78' },
+      screen: { width: 360, height: 800 },
+      hardware: { cores: 8, memory: 8 },
     });
     expect(p.userAgentMetadata!.brands.map((b) => b.brand)).toContain('Google Chrome');
   });
 
-  it('自定义尺寸、桌面尺寸、自适应按默认 iPhone', () => {
+  it('自定义尺寸、桌面尺寸、自适应按默认 iPhone（屏幕也报 iPhone 15 Pro 的，不随视口变）', () => {
     for (const p of [profile(500, 900), profile(1280, 800), profile(360, 800, true)]) {
       expect(p).toEqual(iphone);
     }

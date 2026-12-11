@@ -8,7 +8,8 @@
  * - 方案 id 只含小写字母与数字（会拼进文件路径，且来自界面，必须校验）。
  * - 删除方案只把文件改名为 <id>.deleted-<时间>.json，可手动找回。
  * - app.json 损坏时备份后按 schemes/ 目录重建。
- * - 导出可选择清空密码类变量的值；导入校验后作为新方案加入（不覆盖现有方案）。
+ * - 密码（见 secrets.ts）加密写盘，读出时解密；导出可选择清空密码，否则导出明文（换了电脑也能导入）；
+ *   导出带上方案用到的本地包；导入校验后作为新方案加入（不覆盖现有方案），包由调用方装上。
  */
 import { randomBytes } from 'node:crypto';
 import { access, readdir, readFile, rename } from 'node:fs/promises';
@@ -17,7 +18,8 @@ import { z } from 'zod';
 import type { LoadResult } from './config-store';
 import { loadConfigFile, saveConfigFile, writeJsonAtomic } from './config-store';
 import type { SchemeMeta, WorkspaceState } from '../shared/ipc';
-import { AppConfigSchema, createDefaultConfig, type AppConfig } from '../shared/types';
+import { AppConfigSchema, createDefaultConfig, PackSchema, type AppConfig, type Pack } from '../shared/types';
+import { mapSecrets, SecretBox } from './secrets';
 
 const INDEX_FILE = 'app.json';
 const SCHEMES_DIR = 'schemes';
@@ -32,7 +34,28 @@ const IndexSchema = z.object({
 });
 type Index = z.infer<typeof IndexSchema>;
 
-const ExportSchema = z.object({ format: z.literal(EXPORT_FORMAT), version: z.literal(1), name: z.string(), config: AppConfigSchema });
+const ExportSchema = z.object({
+  format: z.literal(EXPORT_FORMAT),
+  version: z.literal(1),
+  name: z.string(),
+  config: AppConfigSchema,
+  /** 方案用到的包 */
+  packs: z.array(PackSchema).default([]),
+});
+export type SchemeFile = z.infer<typeof ExportSchema> & { path: string };
+
+/** 读出导出的方案文件 */
+export async function readSchemeFile(path: string): Promise<SchemeFile> {
+  let json: unknown;
+  try {
+    json = JSON.parse(await readFile(path, 'utf8'));
+  } catch (e) {
+    throw new Error(`无法读取方案文件：${(e as Error).message}`);
+  }
+  const parsed = ExportSchema.safeParse(json);
+  if (!parsed.success) throw new Error(`方案文件格式不符：\n${z.prettifyError(parsed.error)}`);
+  return { ...parsed.data, path };
+}
 
 const newId = () => randomBytes(6).toString('hex');
 const stamp = () => new Date().toISOString().replace(/[:.]/g, '-');
@@ -47,11 +70,13 @@ function cleanName(name: string): string {
 export class Workspace {
   private constructor(
     readonly dataDir: string,
+    private readonly box: SecretBox,
     private index: Index,
   ) {}
 
   /** 打开数据目录；必要时迁移旧配置或重建索引。issue 为需要提示用户的说明 */
   static async open(dataDir: string): Promise<{ workspace: Workspace; issue?: string }> {
+    const box = await SecretBox.open(dataDir);
     const indexFile = join(dataDir, INDEX_FILE);
     let raw: string | null = null;
     try {
@@ -64,35 +89,35 @@ export class Workspace {
       try {
         const index = IndexSchema.parse(JSON.parse(raw));
         if (!index.schemes.some((s) => s.id === index.activeId)) index.activeId = index.schemes[0]!.id;
-        return { workspace: new Workspace(dataDir, index) };
+        return { workspace: new Workspace(dataDir, box, index) };
       } catch {
         const backup = join(dataDir, `app.invalid-${stamp()}.json`);
         await rename(indexFile, backup);
-        const ws = await Workspace.rebuild(dataDir);
+        const ws = await Workspace.rebuild(dataDir, box);
         return { workspace: ws, issue: `方案列表文件损坏，已按 schemes 目录重建（原文件备份到 ${backup}），方案名称需重新设置` };
       }
     }
 
     // 首次使用：建一个空白的默认方案
     const id = newId();
-    const ws = new Workspace(dataDir, { version: 1, activeId: id, schemes: [{ id, name: '默认方案' }] });
-    await saveConfigFile(ws.file(id), createDefaultConfig());
+    const ws = new Workspace(dataDir, box, { version: 1, activeId: id, schemes: [{ id, name: '默认方案' }] });
+    await ws.save(id, createDefaultConfig(), false);
     await ws.persist();
     return { workspace: ws };
   }
 
-  private static async rebuild(dataDir: string): Promise<Workspace> {
+  private static async rebuild(dataDir: string, box: SecretBox): Promise<Workspace> {
     const dir = join(dataDir, SCHEMES_DIR);
     const files = await readdir(dir).catch(() => [] as string[]);
     const ids = files.map((f) => /^([a-z0-9]{6,32})\.json$/.exec(f)?.[1]).filter((x): x is string => !!x);
     if (!ids.length) {
       const id = newId();
-      const ws = new Workspace(dataDir, { version: 1, activeId: id, schemes: [{ id, name: '默认方案' }] });
-      await saveConfigFile(ws.file(id), createDefaultConfig());
+      const ws = new Workspace(dataDir, box, { version: 1, activeId: id, schemes: [{ id, name: '默认方案' }] });
+      await ws.save(id, createDefaultConfig(), false);
       await ws.persist();
       return ws;
     }
-    const ws = new Workspace(dataDir, { version: 1, activeId: ids[0]!, schemes: ids.map((id, i) => ({ id, name: `方案 ${i + 1}` })) });
+    const ws = new Workspace(dataDir, box, { version: 1, activeId: ids[0]!, schemes: ids.map((id, i) => ({ id, name: `方案 ${i + 1}` })) });
     await ws.persist();
     return ws;
   }
@@ -118,12 +143,14 @@ export class Workspace {
 
   async load(id: string): Promise<LoadResult> {
     this.meta(id);
-    return loadConfigFile(this.file(id));
+    const result = await loadConfigFile(this.file(id));
+    return { ...result, config: mapSecrets(result.config, (v) => this.box.reveal(v)) };
   }
 
-  async save(id: string, input: unknown): Promise<AppConfig> {
-    this.meta(id);
-    return saveConfigFile(this.file(id), input);
+  /** 校验后加密密码写盘，返回明文配置；listed 为 false 时不检查方案是否已在列表里（新建方案时） */
+  async save(id: string, input: unknown, listed = true): Promise<AppConfig> {
+    if (listed) this.meta(id);
+    return saveConfigFile(this.file(id), input, (config) => mapSecrets(config, (v) => this.box.seal(v)));
   }
 
   async setActive(id: string): Promise<void> {
@@ -135,7 +162,7 @@ export class Workspace {
   /** 新建方案（不切换）；config 为空时用默认配置 */
   async create(name: string, config: AppConfig = createDefaultConfig()): Promise<SchemeMeta> {
     const meta = { id: newId(), name: this.uniqueName(cleanName(name)) };
-    await saveConfigFile(this.file(meta.id), config);
+    await this.save(meta.id, config, false);
     this.index.schemes.push(meta);
     await this.persist();
     return meta;
@@ -157,30 +184,22 @@ export class Workspace {
     await this.persist();
   }
 
-  async exportTo(id: string, path: string, includeSecrets: boolean): Promise<void> {
+  async exportTo(id: string, path: string, includeSecrets: boolean, packs: Pack[] = []): Promise<void> {
     const { name } = this.meta(id);
     const { config } = await this.load(id);
-    if (!includeSecrets) {
-      const secret = new Set(config.variables.filter((v) => v.kind === 'secret').map((v) => v.id));
-      config.variables = config.variables.map((v) => (secret.has(v.id) ? { ...v, value: '' } : v));
-      config.accounts = config.accounts.map((a) => ({ ...a, values: Object.fromEntries(Object.entries(a.values).filter(([k]) => !secret.has(k))) }));
-      // 代理密码也去掉
-      config.browser.network.proxies = config.browser.network.proxies.map((p) => ({ ...p, password: '' }));
-    }
-    await writeJsonAtomic(path, { format: EXPORT_FORMAT, version: 1, name, config });
+    const clear = <T extends { kind: string; value: string }>(v: T): T => (v.kind === 'secret' ? { ...v, value: '' } : v);
+    await writeJsonAtomic(path, {
+      format: EXPORT_FORMAT,
+      version: 1,
+      name,
+      config: includeSecrets ? config : mapSecrets(config, () => ''),
+      packs: includeSecrets ? packs : packs.map((p) => ({ ...p, variables: p.variables.map(clear) })),
+    });
   }
 
-  /** 导入为新方案（导出的方案文件） */
-  async importFrom(path: string): Promise<SchemeMeta> {
-    let json: unknown;
-    try {
-      json = JSON.parse(await readFile(path, 'utf8'));
-    } catch (e) {
-      throw new Error(`无法读取方案文件：${(e as Error).message}`);
-    }
-    const parsed = ExportSchema.safeParse(json);
-    if (!parsed.success) throw new Error(`方案文件格式不符：\n${z.prettifyError(parsed.error)}`);
-    return this.create(parsed.data.name || basename(path).replace(/(\.snoopy)?\.json$/i, '') || '导入的方案', parsed.data.config);
+  /** 导入为新方案（方案带的包不在这里装） */
+  async importFrom(file: SchemeFile): Promise<SchemeMeta> {
+    return this.create(file.name || basename(file.path).replace(/(\.snoopy)?\.json$/i, '') || '导入的方案', file.config);
   }
 
   private uniqueName(name: string, exceptId?: string): string {

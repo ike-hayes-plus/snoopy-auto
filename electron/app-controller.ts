@@ -14,6 +14,8 @@ import { createDefaultConfig, NETWORK_DATA_KEY, type Account, type AppConfig, ty
 import { interpolate, resolveAccount, variablesFor } from '../shared/variables';
 import { DialogGuard } from './browser/dialogs';
 import { OverlayController } from './browser/overlay';
+import { PageBridge } from './browser/page-bridge';
+import { runSelfCheck, summarize } from './browser/self-check';
 import { ScriptHost } from './browser/scripts';
 import { EmbeddedSession, launchChrome, WEBRTC_PROXY_ONLY, type BrowserSession } from './browser/sessions';
 import { ComputeHost } from './compute/host';
@@ -22,7 +24,7 @@ import { PackStore } from './packs';
 import { KeepAliveTimer } from './keep-alive';
 import { FlowRunner } from './runner/flow-runner';
 import { RuntimeData } from './runtime-data';
-import { Workspace } from './workspace';
+import { readSchemeFile, Workspace } from './workspace';
 import { dominantColor } from './runner/region-color';
 import { findRegion, regionShot } from './runner/targets';
 import { computeJob, describeResult } from './runner/steps';
@@ -237,6 +239,16 @@ export class AppController {
     if (this.view) this.view.webContents.reload();
   }
 
+  /** 反检测自检：当前页面换成本机检测页（会离开当前页面） */
+  async selfCheck(): Promise<void> {
+    const session = this.session;
+    if (!session) throw new Error('浏览器未打开');
+    if (this.runner.getState().status !== 'idle') throw new Error('流程运行中，不能自检');
+    this.log('info', `反检测自检（反检测${this.config.browser.antiDetect ? '已开' : '未开'}）：正在打开检测页…`);
+    const rows = await runSelfCheck(session.page);
+    this.log(rows.some((r) => r.ok === false) ? 'warn' : 'info', summarize(rows));
+  }
+
   /** 界面切换账号：浏览器开着则换成该账号的会话（运行中不可切换） */
   async switchAccount(id: string): Promise<void> {
     if (this.runner.getState().status !== 'idle') throw new Error('流程运行中，不能切换账号');
@@ -348,11 +360,11 @@ export class AppController {
 
   async deletePack(id: string): Promise<void> {
     await this.packs.remove(id);
-    this.log('info', `已删除本地包「${id}」（文件改名保留在 packs 目录）`);
+    this.log('info', `已删除包「${id}」（文件改名保留在 packs 目录）`);
   }
 
   /**
-   * 复制为本地包；当前方案引用着原包时，改为引用副本（引用字段、账号覆盖、选中的流程一并改指副本）。
+   * 复制包；当前方案引用着原包时，改为引用副本（引用字段、账号覆盖、选中的流程一并改指副本）。
    * 返回改过的方案配置（没改为 null），界面据此更新
    */
   async copyPack(fromId: string, id: string, name?: string): Promise<AppConfig | null> {
@@ -427,8 +439,28 @@ export class AppController {
     });
     const path = r.filePaths[0];
     if (r.canceled || !path) return null;
-    const meta = await this.ws.importFrom(path);
-    this.log('info', `已导入方案「${meta.name}」`);
+    const file = await readSchemeFile(path);
+    const conflicts = this.packs.conflicts(file.packs);
+    let replace = false;
+    if (conflicts.length) {
+      const answer = await dialog.showMessageBox(this.win, {
+        type: 'question',
+        message: '本机已有同 id 的包，内容与方案文件里的不同',
+        detail: `${conflicts.map((c) => `「${c.pack.name || c.pack.id}」（${c.pack.id}）`).join('\n')}\n\n覆盖：换成方案文件里的，本机的旧版本改名保留在 packs 目录。\n保留本机的：导入的方案用本机的包，运行结果可能与导出时不同。`,
+        buttons: ['覆盖', '保留本机的', '取消'],
+        defaultId: 0,
+        cancelId: 2,
+      });
+      if (answer.response === 2) return null;
+      replace = answer.response === 0;
+    }
+    for (const pack of file.packs) await this.packs.install(pack, replace);
+    const meta = await this.ws.importFrom(file);
+    const kept = replace ? [] : conflicts.map((c) => c.pack.id);
+    this.log(
+      'info',
+      `已导入方案「${meta.name}」${file.packs.length ? `，带 ${file.packs.length} 个包` : ''}${kept.length ? `（${kept.join('、')} 用的是本机的）` : ''}`,
+    );
     return this.ws.state();
   }
 
@@ -461,8 +493,12 @@ export class AppController {
       filters: [{ name: '方案文件', extensions: ['json'] }],
     });
     if (r.canceled || !r.filePath) return null;
-    await ws.exportTo(id, r.filePath, includeSecrets);
-    this.log('info', `已导出方案「${name}」到 ${r.filePath}${includeSecrets ? '（含密码）' : ''}`);
+    const packs = config.packs.flatMap((ref) => {
+      const info = this.packs.get(ref.id);
+      return info ? [info.pack] : [];
+    });
+    await ws.exportTo(id, r.filePath, includeSecrets, packs);
+    this.log('info', `已导出方案「${name}」到 ${r.filePath}${packs.length ? `，带上包 ${packs.map((p) => p.id).join('、')}` : ''}${includeSecrets ? '（含密码）' : ''}`);
     return r.filePath;
   }
 
@@ -606,15 +642,18 @@ export class AppController {
   /** 挂上页面级的标记层、脚本、对话框处理与事件监听（打开浏览器与崩溃恢复后各一次） */
   private async attachPage(session: BrowserSession): Promise<void> {
     this.overlay?.dispose();
-    this.overlay = await OverlayController.attach(session, () => this.effectiveConfig(), {
+    const page = session.page;
+    const bridge = await PageBridge.attach(page);
+    this.overlay = await OverlayController.attach(session, bridge, () => this.effectiveConfig(), {
       event: (e) => this.events.overlayEvent(e),
       status: (s) => this.events.componentStatus(s),
     });
     await this.overlay.setLocked(this.runner.getState().status !== 'idle');
 
-    const page = session.page;
-    this.dialogs = await DialogGuard.attach(page, () => this.config.dialogs, (level, message) => this.log(level, message));
-    this.scripts = await ScriptHost.attach(page, (level, message) => this.log(level, message), this.runtimeData, () => this.datasets, this.account?.name ?? '');
+    this.dialogs = await DialogGuard.attach(page, bridge, () => this.config.dialogs, (level, message) => this.log(level, message));
+    this.scripts = await ScriptHost.attach(page, bridge, (level, message) => this.log(level, message), this.runtimeData, () => this.datasets, this.account?.name ?? '');
+    // 页面级的 binding 与注入都挂好了：开了反检测时收起它们留在 window 上的痕迹
+    await session.seal();
     await this.scripts.syncAuto(this.effectiveConfig().scripts);
 
     page.on('framenavigated', (f) => {

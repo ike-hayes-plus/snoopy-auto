@@ -8,7 +8,8 @@ import type { Step, Target } from '../../shared/types';
 import type { DataEntry } from '../runtime-data';
 import { fail, ok, poll, sleep, type Probe, type RunContext, type StepComputeJob } from './context';
 import { PopupGuard, popupEnabled } from './popup-guard';
-import { checkCondition, checkDataValue, clickAt, domLocator, findDom, locateTarget, resolveFrame, resolveText } from './targets';
+import { humanized, humanMove, humanPress, humanScroll, humanType } from './humanize';
+import { checkCondition, checkDataValue, clickAt, domLocator, findDom, locateTarget, resolveFrame, resolveText, scrollPoint } from './targets';
 
 const ACTION_POLL_MS = 200;
 /** 等待数据更新：匹配由写入事件触发，这里只决定发现匹配后的响应延迟 */
@@ -107,6 +108,21 @@ export async function executeStep(ctx: RunContext, step: Step, guard: PopupGuard
   const sweep = async () => {
     if (guardOn) await guard.sweep();
   };
+  const locate = (target: Target) =>
+    poll(ctx, step.timeoutMs, ACTION_POLL_MS, async () => {
+      await sweep();
+      return locateTarget(ctx, target);
+    });
+  /** 定位后点击。拟人的鼠标移动要几百毫秒，期间可能弹出遮挡：先移过去，再重新定位（重查遮挡、关弹窗）后点 */
+  const locateAndClick = async (target: Target) => {
+    let point = await locate(target);
+    if (humanized(ctx.config) && ctx.config.browser.pageMode !== 'h5') {
+      const k = ctx.pointerScale();
+      await humanMove(ctx, point.x * k, point.y * k);
+      point = await locate(target);
+    }
+    await clickAt(ctx, point);
+  };
 
   switch (step.type) {
     case 'navigate': {
@@ -115,22 +131,27 @@ export async function executeStep(ctx: RunContext, step: Step, guard: PopupGuard
       return;
     }
 
-    case 'click': {
-      const point = await poll(ctx, step.timeoutMs, ACTION_POLL_MS, async () => {
-        await sweep();
-        return locateTarget(ctx, step.target);
-      });
-      await clickAt(ctx, point);
+    case 'click':
+      await locateAndClick(step.target);
       return;
-    }
 
     case 'input': {
       const value = must(resolveText(ctx, step.value));
-      await poll(ctx, step.timeoutMs, ACTION_POLL_MS, async () => {
-        await sweep();
-        return locateTarget(ctx, { kind: 'dom', componentId: step.componentId });
-      });
+      const target: Target = { kind: 'dom', componentId: step.componentId };
       const loc = domLocator(ctx, findDom(ctx, step.componentId));
+      if (humanized(ctx.config)) {
+        // 拟人：点进输入框，清空用全选 + 退格，再逐字键入
+        await locateAndClick(target);
+        await loc.focus({ timeout: step.timeoutMs });
+        // 不是 input / textarea（如 contenteditable）时读不出值，照样全选退格
+        if (step.clear && (await loc.inputValue({ timeout: step.timeoutMs }).catch(() => null)) !== '') {
+          await loc.selectText({ timeout: step.timeoutMs });
+          await humanPress(ctx, 'Backspace');
+        }
+        await humanType(ctx, value);
+        return;
+      }
+      await locate(target);
       if (step.clear) await loc.fill(value, { timeout: step.timeoutMs });
       else await loc.pressSequentially(value, { timeout: step.timeoutMs });
       return;
@@ -159,7 +180,12 @@ export async function executeStep(ctx: RunContext, step: Step, guard: PopupGuard
       const container = step.containerId ? findDom(ctx, step.containerId) : null;
       const scrollOnce = async () => {
         await sweep();
-        if (container) {
+        if (humanized(ctx.config)) {
+          // 拟人：合成滚轮 / 手指滑动，页面收到真实的输入事件
+          const k = ctx.pointerScale();
+          const p = await scrollPoint(ctx, container, container ? [] : step.framePath);
+          await humanScroll(ctx, p.x * k, p.y * k, step.distance, k);
+        } else if (container) {
           await domLocator(ctx, container).evaluate((el, d) => el.scrollBy(0, d), step.distance, { timeout: step.timeoutMs });
         } else {
           // 不指定容器：滚动页面；包里的流程滚动入口框架
@@ -189,7 +215,8 @@ export async function executeStep(ctx: RunContext, step: Step, guard: PopupGuard
     case 'pressKey':
       if (!step.key.trim()) throw new Error('未设置按键');
       await sweep();
-      await ctx.page.keyboard.press(step.key);
+      if (humanized(ctx.config)) await humanPress(ctx, step.key);
+      else await ctx.page.keyboard.press(step.key);
       return;
 
     case 'injectScript': {
@@ -244,11 +271,7 @@ export async function executeStep(ctx: RunContext, step: Step, guard: PopupGuard
         for (let n = 0; n < item.times; n++) {
           if (!first) await pause(step.intervalMs);
           first = false;
-          const point = await poll(ctx, step.timeoutMs, ACTION_POLL_MS, async () => {
-            await sweep();
-            return locateTarget(ctx, item.target);
-          });
-          await clickAt(ctx, point);
+          await locateAndClick(item.target);
           ctx.progress?.();
         }
       }

@@ -1,5 +1,6 @@
 /**
- * 把 inject-script/index.ts 打包成 IIFE 字符串，作为虚拟模块 `virtual:inject-script` 供主进程注入页面。
+ * 把 inject-script/index.ts 打包成一段脚本字符串，作为虚拟模块 `virtual:inject-script` 供主进程注入页面。
+ * 打成没有导出的 ES 代码，由主进程包进函数里执行（IIFE 格式会定义一个全局变量，页面能看到）。
  * electron-vite（主进程）与 vitest 共用。
  */
 import { readdirSync } from 'node:fs';
@@ -24,7 +25,7 @@ export function injectScriptPlugin(root: string): Plugin {
         build: {
           write: false,
           minify: true,
-          lib: { entry: join(root, 'inject-script/index.ts'), formats: ['iife'], name: '__snoopyInject' },
+          lib: { entry: join(root, 'inject-script/index.ts'), formats: ['es'] },
         },
       });
       const output = (Array.isArray(out) ? out[0] : out) as { output: { code?: string }[] };

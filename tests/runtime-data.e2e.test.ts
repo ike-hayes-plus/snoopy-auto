@@ -8,6 +8,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from 'vitest';
 import type { LogEntry } from '../shared/ipc';
 import { AppConfigSchema, StepSchema, type AppConfig } from '../shared/types';
 import { ScriptHost } from '../electron/browser/scripts';
+import { PageBridge } from '../electron/browser/page-bridge';
 import { launchChrome, type BrowserSession } from '../electron/browser/sessions';
 import { FlowRunner } from '../electron/runner/flow-runner';
 import { RuntimeData } from '../electron/runtime-data';
@@ -53,7 +54,7 @@ beforeEach(async () => {
     flows: [
       {
         id: 'f',
-        name: '下注',
+        name: '提交',
         steps: [
           { id: 'inject', type: 'injectScript', scriptId: 'ws' },
           { id: 'open', type: 'navigate', url: '{{host}}/ws.html' },
@@ -73,7 +74,7 @@ beforeEach(async () => {
   logs = [];
   data = new RuntimeData();
   const push = (level: LogEntry['level'], message: string) => logs.push({ time: Date.now(), level, message });
-  const host = await ScriptHost.attach(session.page, push, data);
+  const host = await ScriptHost.attach(session.page, await PageBridge.attach(session.page), push, data);
   runner = new FlowRunner({
     getSession: () => session,
     getScriptHost: () => host,
@@ -120,7 +121,7 @@ it('WebSocket 数据驱动流程：只认新数据、跳过不满足的更新、
   expect(data.get('settle')).toBeUndefined();
   // 开局数据带失效时间
   expect(data.get('round')?.expiresAt).toBeGreaterThan(Date.now());
-  expect(text()).toContain('流程「下注」执行完成');
+  expect(text()).toContain('流程「提交」执行完成');
 });
 
 it('等待超时时说明原因；数据名不合法时提示', async () => {

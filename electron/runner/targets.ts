@@ -6,7 +6,7 @@
  *   漏算了 iframe 的边框与内边距，这里逐层累加各 iframe 内容区原点。
  * - 遮挡检测从顶层文档逐层向内：每层检查点击点处最上层元素是否为下一层 iframe / 目标本身。
  */
-import type { CDPSession, Frame, FrameLocator, Locator, Page } from 'playwright-core';
+import type { Frame, FrameLocator, Locator, Page } from 'playwright-core';
 import { clientRect, contentOrigin, hitTestElement, type HitPoint } from '../../inject-script/hit-test';
 import { aspectDrift, regionClickPoint, toPixelRect } from '../../shared/canvas-coords';
 import { getPath, InvalidPatternError, matchValue, preview, toText, type DataOp } from '../../shared/data-match';
@@ -17,6 +17,7 @@ import { interpolate } from '../../shared/variables';
 import type { CanvasRegion, Condition, DomComponent, Target, UrlBinding } from '../../shared/types';
 import { fail, ok, type Probe, type RunContext } from './context';
 import { matchRatio } from './region-color';
+import { cdpFor, humanClick, humanized, humanTap, jitter } from './humanize';
 
 /** 只用到页面与配置的场合（执行器之外也可调用，如界面取色） */
 type Env = Pick<RunContext, 'page' | 'config'>;
@@ -162,7 +163,9 @@ export async function locateTarget(ctx: RunContext, target: Target): Promise<Pro
       await loc.scrollIntoViewIfNeeded(QUICK).catch(() => undefined);
       const box = await pageBox(ctx.page, c.framePath, loc);
       if (box.w === 0 || box.h === 0) return fail('元素尺寸为 0');
-      const point = { x: box.x + box.w / 2, y: box.y + box.h / 2 };
+      const center = { x: box.x + box.w / 2, y: box.y + box.h / 2 };
+      // 拟人：落点在元素中间一带随机偏一点（遮挡按实际落点判断）
+      const point = humanized(ctx.config) ? jitter(center, box) : center;
       const occluder = await findOccluder(ctx.page, c.framePath, loc, point);
       return occluder ? fail(`被遮挡：${occluder}`) : ok(point);
     }
@@ -183,7 +186,12 @@ export async function locateTarget(ctx: RunContext, target: Target): Promise<Pro
         ctx.log('warn', `Canvas「${r.name}」宽高比与采集时不同（采集 ${r.captureSize.width}×${r.captureSize.height}，当前 ${Math.round(box.w)}×${Math.round(box.h)}），点击位置可能偏移`);
       }
     }
-    const point = regionClickPoint(r.rect, r.clickPoint, box);
+    const exact = regionClickPoint(r.rect, r.clickPoint, box);
+    let point = exact;
+    if (humanized(ctx.config)) {
+      const px = toPixelRect(r.rect, { width: box.w, height: box.h });
+      point = jitter(exact, { x: box.x + px.x, y: box.y + px.y, w: px.w, h: px.h });
+    }
     const occluder = await findOccluder(ctx.page, r.framePath, loc, point);
     return occluder ? fail(`被遮挡：${occluder}`) : ok(point);
   } catch (e) {
@@ -209,23 +217,34 @@ export async function regionShot(env: Env, r: CanvasRegion): Promise<Probe<Buffe
   return ok(png);
 }
 
-const cdpSessions = new WeakMap<Page, Promise<CDPSession>>();
-
-function cdpFor(page: Page): Promise<CDPSession> {
-  let s = cdpSessions.get(page);
-  if (!s) {
-    s = page.context().newCDPSession(page);
-    cdpSessions.set(page, s);
+/**
+ * 拟人滚动的落点（页面坐标）：容器元素、指定框架的 iframe 或整个视口的中间一带。
+ * 容器不可见、框架还没出现时抛错
+ */
+export async function scrollPoint(ctx: RunContext, container: DomComponent | null, framePath: readonly string[]): Promise<HitPoint> {
+  let box: { x: number; y: number; w: number; h: number };
+  if (container) {
+    box = await pageBox(ctx.page, container.framePath, domLocator(ctx, container));
+  } else if (framePath.length) {
+    let scope: Scope = ctx.page;
+    for (const sel of framePath.slice(0, -1)) scope = scope.locator(sel).first().contentFrame();
+    box = await pageBox(ctx.page, framePath.slice(0, -1), scope.locator(framePath[framePath.length - 1]!).first());
+  } else {
+    const vp = await ctx.page.evaluate(() => ({ w: innerWidth, h: innerHeight }));
+    box = { x: 0, y: 0, ...vp };
   }
-  return s;
+  if (box.w === 0 || box.h === 0) throw new Error('要滚动的区域尺寸为 0');
+  return jitter({ x: box.x + box.w / 2, y: box.y + box.h / 2 }, box);
 }
 
-/** 在页面坐标处点击；H5 模式发送触摸点按，Web 模式发送鼠标点击 */
+/** 在页面坐标处点击；H5 模式发送触摸点按，Web 模式发送鼠标点击。开了反检测时按真人的方式（见 humanize.ts） */
 export async function clickAt(ctx: RunContext, point: HitPoint): Promise<void> {
   const k = ctx.pointerScale();
   const x = point.x * k;
   const y = point.y * k;
-  if (ctx.config.browser.pageMode === 'h5') {
+  const h5 = ctx.config.browser.pageMode === 'h5';
+  if (humanized(ctx.config)) return h5 ? humanTap(ctx, x, y, k) : humanClick(ctx, x, y);
+  if (h5) {
     const s = await cdpFor(ctx.page);
     await s.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
     await s.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });

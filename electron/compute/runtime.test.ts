@@ -73,7 +73,7 @@ return { one: await bets.get('r7'), n: (await bets.list({ limit: 10 })).length, 
 
 describe('点击计划校验', () => {
   const config = AppConfigSchema.parse({
-    domComponents: [{ id: 'd1', name: '下注按钮', selector: '#bet' }, { id: 'd2', name: '重名', selector: '#a' }],
+    domComponents: [{ id: 'd1', name: '提交按钮', selector: '#bet' }, { id: 'd2', name: '重名', selector: '#a' }],
     canvasRegions: [{ id: 'r1', name: '筹码10', canvasSelector: 'canvas', rect: { x: 0, y: 0, w: 0.1, h: 0.1 } }, { id: 'r2', name: '重名', canvasSelector: 'canvas', rect: { x: 0, y: 0, w: 0.1, h: 0.1 } }],
   });
   const plan = (value: unknown, path = 'plan') => {
@@ -83,11 +83,11 @@ describe('点击计划校验', () => {
   };
 
   it('解析组件名为 DOM 组件或 Canvas 区域；字符串项等同 { click }', () => {
-    expect(plan({ act: true, plan: [{ click: '筹码10', times: 3 }, '下注按钮'] })).toEqual([
+    expect(plan({ act: true, plan: [{ click: '筹码10', times: 3 }, '提交按钮'] })).toEqual([
       { name: '筹码10', times: 3, delayMs: 0, target: { kind: 'canvas', regionId: 'r1' } },
-      { name: '下注按钮', times: 1, delayMs: 0, target: { kind: 'dom', componentId: 'd1' } },
+      { name: '提交按钮', times: 1, delayMs: 0, target: { kind: 'dom', componentId: 'd1' } },
     ]);
-    expect(plan([{ click: '下注按钮' }], '')).toHaveLength(1);
+    expect(plan([{ click: '提交按钮' }], '')).toHaveLength(1);
   });
 
   it('决定不执行、计划为空时不点击', () => {

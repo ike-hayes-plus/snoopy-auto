@@ -53,12 +53,12 @@ describe('引用字段清单', () => {
   });
 });
 
-const pack = (input: Record<string, unknown>, builtin = false): PackInfo => ({ pack: PackSchema.parse(input), builtin, revision: 1 });
+const pack = (input: Record<string, unknown>): PackInfo => ({ pack: PackSchema.parse(input), revision: 1 });
 const scheme = (input: Record<string, unknown> = {}): AppConfig => AppConfigSchema.parse(input);
 
 const vendor = pack({
   id: 'db',
-  name: 'DB 多宝',
+  name: '示例供应方',
   requires: ['bac'],
   variables: [{ id: 'v1', name: '桌号', value: '1' }, { id: 'v2', name: '空值' }],
   scripts: [
@@ -67,7 +67,7 @@ const vendor = pack({
   ],
   domComponents: [{ id: 'c1', name: '大厅第一桌', selector: '.t', framePath: ['#inner'], binding: { pattern: '/egret/hall', matchMode: 'prefix' } }],
   canvasRegions: [{ id: 'r1', name: '庄', rect: { x: 0, y: 0, w: 0.5, h: 0.5 } }],
-  popupRules: [{ id: 'p1', name: '不下注提醒', detect: { kind: 'domVisible', componentId: 'c1' }, close: { kind: 'click', target: { kind: 'dom', componentId: 'c1' } } }],
+  popupRules: [{ id: 'p1', name: '不提交提醒', detect: { kind: 'domVisible', componentId: 'c1' }, close: { kind: 'click', target: { kind: 'dom', componentId: 'c1' } } }],
   flows: [
     {
       id: 'f1',
@@ -88,12 +88,11 @@ const vendor = pack({
 const game = pack(
   {
     id: 'bac',
-    name: '百家乐',
-    variables: [{ id: 'k', name: '凯利倍数', value: '0.5', kind: 'number', min: 0, max: 0.5 }],
-    scripts: [{ id: 'k1', name: '开奖记录', timing: 'compute' }, { id: 'l1', name: '台桌', timing: 'library' }],
-    datasets: ['开奖', '牌靴'],
+    name: '示例游戏',
+    variables: [{ id: 'k', name: '倍数', value: '0.5', kind: 'number', min: 0, max: 0.5 }],
+    scripts: [{ id: 'k1', name: '回合记录', timing: 'compute' }, { id: 'l1', name: '台桌', timing: 'library' }],
+    datasets: ['回合', '对局'],
   },
-  true,
 );
 
 describe('composeConfig', () => {
@@ -130,7 +129,7 @@ describe('composeConfig', () => {
     expect(steps[4]).toMatchObject({ condition: { framePath: ['#game', '#x'] } });
     expect(config.scripts.find((s) => s.id === 'db:s2')).toMatchObject({ framePath: ['#game'], scope: 'top' });
     expect(config.scripts.find((s) => s.id === 'db:s1')!.scope).toBe('all');
-    // 百家乐包没设入口框架：不变
+    // 示例游戏包没设入口框架：不变
     expect(config.scripts.find((s) => s.id === 'bac:k1')!.framePath).toEqual([]);
   });
 
@@ -152,7 +151,7 @@ describe('composeConfig', () => {
     expect(errors).toEqual(
       expect.arrayContaining([
         expect.stringContaining('「nope」不存在'),
-        expect.stringContaining('需要包「百家乐」，方案没有引用它'),
+        expect.stringContaining('需要包「示例游戏」，方案没有引用它'),
         expect.stringContaining('引用了包「bac」的条目，但没有在 requires 里声明'),
         expect.stringContaining('以「db:」开头'),
       ]),
@@ -161,14 +160,14 @@ describe('composeConfig', () => {
   });
 
   it('同名：库、组件与区域、数据集', () => {
-    const other = pack({ id: 'o', scripts: [{ id: 'l', name: '台桌', timing: 'library' }], canvasRegions: [{ id: 'r', name: '庄', rect: { x: 0, y: 0, w: 1, h: 1 } }], datasets: ['开奖'] });
+    const other = pack({ id: 'o', scripts: [{ id: 'l', name: '台桌', timing: 'library' }], canvasRegions: [{ id: 'r', name: '庄', rect: { x: 0, y: 0, w: 1, h: 1 } }], datasets: ['回合'] });
     const { issues } = composeConfig(scheme({ packs: [{ id: 'bac' }, { id: 'db' }, { id: 'o' }], domComponents: [{ id: 'c', name: '庄' }] }), [game, vendor, other]);
     const text = issues.map((i) => `${i.level} ${i.message}`);
     expect(text).toEqual(
       expect.arrayContaining([
         expect.stringMatching(/^warn .*名为「台桌」的库/),
-        expect.stringMatching(/^warn 方案和包「DB 多宝」都有名为「庄」的组件或区域/),
-        expect.stringMatching(/^error .*名为「开奖」的数据集/),
+        expect.stringMatching(/^warn 方案和包「示例供应方」都有名为「庄」的组件或区域/),
+        expect.stringMatching(/^error .*名为「回合」的数据集/),
       ]),
     );
   });
@@ -177,7 +176,7 @@ describe('composeConfig', () => {
     const c = scheme({
       packs: [{ id: 'bac' }, { id: 'db' }],
       variables: [
-        { id: 'mine', name: '凯利倍数', value: '0.25' },
+        { id: 'mine', name: '倍数', value: '0.25' },
         { id: 'pw', name: '密码', value: 'x' },
       ],
       accounts: [{ id: 'a', values: { 'bac:k': '0.1' } }],
@@ -185,13 +184,13 @@ describe('composeConfig', () => {
     const { config, issues } = composeConfig(c, [game, vendor]);
     expect(config.variables.map((v) => [v.id, v.name, v.value])).toEqual([
       ['pw', '密码', 'x'],
-      ['bac:k', '凯利倍数', '0.25'],
+      ['bac:k', '倍数', '0.25'],
       ['db:v1', '桌号', '1'],
       ['db:v2', '空值', ''],
     ]);
     expect(config.variables[1]).toMatchObject({ kind: 'number', max: 0.5 });
     expect(variablesFor(config.variables, c.accounts[0]).find((v) => v.id === 'bac:k')!.value).toBe('0.1');
-    expect(issues).toEqual([{ level: 'warn', message: '包「DB 多宝」的变量「空值」还没有设置值' }]);
+    expect(issues).toEqual([{ level: 'warn', message: '包「示例供应方」的变量「空值」还没有设置值' }]);
 
     const dup = pack({ id: 'd2', variables: [{ id: 'x', name: '桌号' }] });
     expect(composeConfig(scheme({ packs: [{ id: 'bac' }, { id: 'db' }, { id: 'd2' }] }), [game, vendor, dup]).issues.map((i) => i.message)).toContain('包「db」和包「d2」都声明了变量「桌号」');

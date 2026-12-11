@@ -1,5 +1,5 @@
 /**
- * 脚本模板：演示工具本身的能力。某类场景的现成脚本放在包里（builtin-packs/），由方案引用。
+ * 脚本模板：演示工具本身的能力。某类场景的现成脚本放在包里，由方案引用。
  */
 import type { UserScript } from '../../shared/types';
 export interface ScriptTemplate {
@@ -69,7 +69,7 @@ window.WebSocket = class extends NativeWebSocket {
 
 // 流程示例：
 //   等待数据更新：round（超时 60000）
-//   断言 · 脚本：data.round.endsAt - Date.now() > 3000   （剩余超过 3 秒才投注）
+//   断言 · 脚本：data.round.endsAt - Date.now() > 3000   （剩余超过 3 秒才操作）
 //   点击 …
 //   等待数据更新：settle，勾选“取用后删除”
 `,
@@ -119,7 +119,7 @@ if (!round) return skip('还没有开局数据');
 // const { clamp, floorTo } = lib('示例库');
 const plan = [
   { click: '筹码', times: 2 },   // 组件名：DOM 组件或 Canvas 区域的名称
-  { click: '下注按钮' },
+  { click: '提交按钮' },
 ];
 await dataset('记录').add({ round: round.id, account, plan: plan.map((p) => p.click).join('>'), observing });
 return decide({ plan, reason: \`第 \${round.id} 局\` });

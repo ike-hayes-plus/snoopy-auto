@@ -55,7 +55,7 @@ function KindOptions({ v, set }: { v: Variable; set(mut: (x: Variable) => void):
         <Input
           className="h-6 text-[12px]"
           aria-label="下拉选项"
-          placeholder="选项，用逗号分隔：凯利, 固定"
+          placeholder="选项，用逗号分隔：快速, 完整"
           value={(v.options ?? []).join(', ')}
           onChange={(e) => set((x) => void (x.options = e.target.value.split(/[,，]/).map((o) => o.trim()).filter(Boolean)))}
         />

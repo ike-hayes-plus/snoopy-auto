@@ -61,11 +61,11 @@ export async function writeJsonAtomic(file: string, data: unknown): Promise<void
   await rename(tmp, file);
 }
 
-/** 校验并保存；返回补齐缺省值后的配置。数据不合法时抛出可读的错误，原文件不受影响。 */
-export async function saveConfigFile(file: string, input: unknown): Promise<AppConfig> {
+/** 校验并保存；返回补齐缺省值后的配置（toDisk 只改写盘内容，如加密密码）。数据不合法时抛出可读的错误，原文件不受影响。 */
+export async function saveConfigFile(file: string, input: unknown, toDisk: (config: AppConfig) => AppConfig = (c) => c): Promise<AppConfig> {
   const parsed = AppConfigSchema.safeParse(input);
   if (!parsed.success) throw new Error(`配置格式不符：\n${z.prettifyError(parsed.error)}`);
   const config = parsed.data;
-  await writeJsonAtomic(file, config);
+  await writeJsonAtomic(file, toDisk(config));
   return config;
 }

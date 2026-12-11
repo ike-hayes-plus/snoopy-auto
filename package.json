@@ -2,6 +2,7 @@
   "name": "snoopy-auto",
   "version": "0.2.3",
   "private": true,
+  "license": "Apache-2.0",
   "type": "module",
   "description": "跨平台 H5 / Web 自动化测试与流程操作桌面工具",
   "repository": "github:ike-hayes-plus/snoopy-auto",

@@ -50,7 +50,7 @@ export type ComponentStatus = 'ready' | 'notFound' | 'otherPage';
 
 export type ComponentStatuses = Record<string, ComponentStatus>;
 
-/** 注入脚本在 window.__snoopy 上暴露的接口 */
+/** 注入脚本的接口，记在页面通道 kit 的 store.overlay 上 */
 export interface InjectApi {
   setMode(mode: PickMode): void;
   /** 更新本 frame 的标记，返回各标记目标是否就绪（元素存在且尺寸非 0） */
@@ -58,7 +58,5 @@ export interface InjectApi {
   selectorFor(el: Element): string;
 }
 
-/** 页面 → 主进程的 Playwright binding 名 */
-export const EMIT_BINDING = '__snoopyEmit';
 /** 注入时用于识别自身覆盖层，遮挡检测会忽略带此属性的元素 */
 export const OVERLAY_ATTR = 'data-snoopy-overlay';

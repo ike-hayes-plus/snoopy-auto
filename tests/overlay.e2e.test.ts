@@ -9,6 +9,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import type { ComponentStatuses, OverlayEvent } from '../shared/overlay';
 import type { AppConfig } from '../shared/types';
 import { OverlayController } from '../electron/browser/overlay';
+import { PageBridge } from '../electron/browser/page-bridge';
 import { launchChrome, type BrowserSession } from '../electron/browser/sessions';
 import { FlowRunner } from '../electron/runner/flow-runner';
 import { demoConfig } from './fixtures/demo-config';
@@ -32,7 +33,7 @@ beforeEach(async () => {
   session = await launchChrome(config.browser, { headless: true });
   events = [];
   status = {};
-  overlay = await OverlayController.attach(session, () => config, {
+  overlay = await OverlayController.attach(session, await PageBridge.attach(session.page), () => config, {
     event: (e) => events.push(e),
     status: (s) => (status = s),
   });

@@ -40,11 +40,18 @@ export interface BrowserIdentity {
   /** 无则没有 Client Hints（Safari） */
   userAgentMetadata?: UserAgentMetadata;
   gpu: GpuInfo;
+  /** 机型的 CPU 核数与内存（GB，null 为像 Safari 一样没有 deviceMemory）；无则沿用本机（桌面身份）。只在反检测时报 */
+  hardware?: { cores: number; memory: number | null };
 }
 
 export interface MobileProfile extends BrowserIdentity {
   deviceScaleFactor: number;
+  /** 机型的屏幕尺寸（CSS 像素）；反检测时 screen 报这个，不随自定义 / 自适应视口变 */
+  screen: { width: number; height: number };
 }
+
+/** Safari 把 hardwareConcurrency 限定为 4 或 8（WebKit r286550），六核的 iPhone 报 4；没有 deviceMemory */
+const APPLE_HARDWARE = { cores: 4, memory: null };
 
 export type DesktopOs = 'macOS' | 'Windows' | 'Linux';
 
@@ -171,13 +178,18 @@ export function mobileProfile(settings: Pick<BrowserSettings, 'viewport' | 'resp
   const { width, height } = settings.viewport;
   const preset = settings.responsive ? undefined : DEVICE_PRESETS.find((p) => p.w === width && p.h === height)?.mobile;
   const { kind, deviceScaleFactor } = preset ?? IPHONE;
-  if (kind === 'iphone') return { userAgent: IPHONE_UA, platform: 'iPhone', deviceScaleFactor, gpu: APPLE_GPU };
-  if (kind === 'ipad') return { userAgent: IPAD_UA, platform: 'iPad', deviceScaleFactor, gpu: APPLE_GPU };
+  // 没对上机型（自定义、自适应、桌面尺寸）时按默认 iPhone 15 Pro 的屏幕
+  const screen = preset ? { width, height } : { width: 390, height: 844 };
+  if (kind === 'iphone') return { userAgent: IPHONE_UA, platform: 'iPhone', deviceScaleFactor, screen, gpu: APPLE_GPU, hardware: APPLE_HARDWARE };
+  if (kind === 'ipad') return { userAgent: IPAD_UA, platform: 'iPad', deviceScaleFactor, screen, gpu: APPLE_GPU, hardware: APPLE_HARDWARE };
   return {
     userAgent: ANDROID_UA.replace('%s', majorOf(chromeVersion)),
     platform: 'Linux armv81',
     deviceScaleFactor,
+    screen,
     gpu: MALI_GPU,
+    // Exynos 2100 八核、8GB（deviceMemory 最大只报 8）
+    hardware: { cores: 8, memory: 8 },
     // 360×800 @3x 对应 Galaxy S21
     userAgentMetadata: {
       ...chromeBrands(chromeVersion),

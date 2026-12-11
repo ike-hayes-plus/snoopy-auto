@@ -118,16 +118,16 @@ export function IssuesButton({ issues }: { issues: readonly PackIssue[] }) {
   );
 }
 
-/** 不重复的本地包 id：在原 id 后加 -local、-local-2… */
+/** 不重复的副本 id：在原 id 后加 -copy、-copy-2… */
 const freeId = (base: string, taken: Set<string>) => {
   const stem = base.slice(0, 32);
   for (let n = 1; ; n++) {
-    const id = n === 1 ? `${stem}-local` : `${stem}-local-${n}`;
+    const id = n === 1 ? `${stem}-copy` : `${stem}-copy-${n}`;
     if (!taken.has(id)) return id;
   }
 };
 
-/** 方案管理里的包：当前方案引用的包（入口框架）、全部包（新建、编辑、删除、复制为本地包） */
+/** 方案管理里的包：当前方案引用的包（入口框架）、全部包（新建、编辑、删除、复制） */
 export function PacksManager({ onEdit }: { onEdit(): void }) {
   const { config, packs, update, editPack, flush, applyScheme, run, runner, editingPack } = useStore();
   const [newId, setNewId] = useState('');
@@ -141,7 +141,7 @@ export function PacksManager({ onEdit }: { onEdit(): void }) {
   const copy = async (from: PackInfo) => {
     await flush();
     const id = freeId(from.pack.id, new Set(packs.map((p) => p.pack.id)));
-    const changed = await run(() => api().copyPack(from.pack.id, id, `${from.pack.name || from.pack.id}（本地）`));
+    const changed = await run(() => api().copyPack(from.pack.id, id, `${from.pack.name || from.pack.id}（副本）`));
     // 当前方案引用着原包时，主进程已改为引用副本并保存：重新载入方案
     if (changed) await applyScheme(() => api().loadConfig());
   };
@@ -176,7 +176,7 @@ export function PacksManager({ onEdit }: { onEdit(): void }) {
             <option value="">＋ 引用包…</option>
             {unreferenced.map((p) => (
               <option key={p.pack.id} value={p.pack.id}>
-                {p.pack.name || p.pack.id}（{p.builtin ? '内置' : '本地'}）
+                {p.pack.name || p.pack.id}
               </option>
             ))}
           </Select>
@@ -194,33 +194,29 @@ export function PacksManager({ onEdit }: { onEdit(): void }) {
                 {p.pack.description && ` · ${p.pack.description}`}
               </div>
             </div>
-            <Badge tone={p.builtin ? 'gray' : 'green'}>{p.builtin ? '内置 · 只读' : `本地 · 第 ${p.revision} 版`}</Badge>
-            {!p.builtin && (
-              <Button
-                className="h-7 px-2"
-                disabled={busy}
-                onClick={() => {
-                  void editPack(p.pack.id);
-                  onEdit();
-                }}
-              >
-                编辑
-              </Button>
-            )}
-            <IconButton title="复制为本地包（当前方案引用着它时改为引用副本）" disabled={busy} onClick={() => void copy(p)}>
+            <Badge tone="green">第 {p.revision} 版</Badge>
+            <Button
+              className="h-7 px-2"
+              disabled={busy}
+              onClick={() => {
+                void editPack(p.pack.id);
+                onEdit();
+              }}
+            >
+              编辑
+            </Button>
+            <IconButton title="复制（当前方案引用着它时改为引用副本）" disabled={busy} onClick={() => void copy(p)}>
               <Copy size={14} />
             </IconButton>
-            {!p.builtin && (
-              <IconButton
-                title="删除"
-                disabled={busy}
-                onClick={() =>
-                  confirm(`删除本地包「${p.pack.name}」？\n引用它的方案会提示“包不存在”。文件会改名保留在 packs 目录中，可手动找回。`) && void run(() => api().deletePack(p.pack.id))
-                }
-              >
-                <Trash2 size={14} />
-              </IconButton>
-            )}
+            <IconButton
+              title="删除"
+              disabled={busy}
+              onClick={() =>
+                confirm(`删除包「${p.pack.name}」？\n引用它的方案会提示“包不存在”。文件会改名保留在 packs 目录中，可手动找回。`) && void run(() => api().deletePack(p.pack.id))
+              }
+            >
+              <Trash2 size={14} />
+            </IconButton>
           </div>
         ))}
         <div className="flex items-start gap-2">
@@ -228,7 +224,7 @@ export function PacksManager({ onEdit }: { onEdit(): void }) {
             <Input aria-label="新包 id" className="w-36 font-mono" placeholder="db-duobao" value={newId} onChange={(e) => setNewId(e.target.value.trim())} />
           </Field>
           <Field label="名称">
-            <Input aria-label="新包名称" placeholder="DB 多宝" value={newName} onChange={(e) => setNewName(e.target.value)} />
+            <Input aria-label="新包名称" placeholder="如：商城登录" value={newName} onChange={(e) => setNewName(e.target.value)} />
           </Field>
           <Button
             className="mt-5 shrink-0"
@@ -241,7 +237,7 @@ export function PacksManager({ onEdit }: { onEdit(): void }) {
             }}
           >
             <Plus size={14} />
-            新建本地包
+            新建包
           </Button>
         </div>
       </div>

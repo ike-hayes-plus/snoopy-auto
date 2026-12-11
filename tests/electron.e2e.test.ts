@@ -78,6 +78,31 @@ it('内置浏览器（H5 模拟 + 缩放显示）跑通 iframe canvas 流程', a
   await saveWindowShot('snoopy-electron-h5.png');
 }, 60_000);
 
+it.each(['h5', 'web'] as const)('内置浏览器开反检测（拟人输入 + 缩放显示，%s 模式）跑通主流程', async (pageMode) => {
+  const base = demoConfig(fx.host);
+  const config = { ...base, browser: { ...base.browser, url: '{{host}}/index.html', pageMode, antiDetect: true } };
+  await ui.evaluate(async (c) => {
+    const s = (window as any).snoopy;
+    await s.closeBrowser();
+    await s.saveConfig(c);
+    s.setViewArea({ x: 400, y: 80, width: 640, height: 600 });
+    await s.openBrowser();
+    await s.runFlow('main');
+  }, config);
+  const state = await waitIdle();
+  const logs: LogEntry[] = await ui.evaluate(() => (window as any).logs);
+  const pageInfo = await app.evaluate(async ({ BrowserWindow }) => {
+    const v = BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().startsWith('about:'))!.contentView.children[0] as Electron.WebContentsView;
+    const frames = v.webContents.mainFrame.framesInSubtree;
+    const game = frames.find((f) => f.url.includes('game'));
+    return JSON.stringify({ events: await v.webContents.executeJavaScript('window.events.slice(-12)'), hits: await game?.executeJavaScript('window.hits') });
+  });
+  const text = logs.map((l) => `${l.level} ${l.message}`).join('\n') + '\n' + pageInfo;
+  expect(state.error, text).toBeUndefined();
+  expect(state.stepStatuses).toMatchObject({ s7: 'done', s8: 'done' });
+  expect(text).toContain('已关闭弹窗「广告」');
+}, 90_000);
+
 it('内置浏览器 Web 模式（鼠标点击 + 缩放显示）', async () => {
   const base = demoConfig(fx.host);
   const config = { ...base, browser: { ...base.browser, pageMode: 'web' as const, viewport: { width: 1280, height: 800 } } };
@@ -195,7 +220,7 @@ it('清除网站数据：本地存储与 Cookie 被删除并重新加载页面',
   expect(await pageEval("[localStorage.getItem('cdn'), document.cookie]")).toEqual([null, '']);
 }, 60_000);
 
-it('内置浏览器指纹（Android 机型）：页面与各类 Worker 身份一致，Client Hints 请求头与 Accept-CH', async () => {
+it('内置浏览器指纹（Android 机型）：页面与各类 Worker 身份一致，Client Hints 请求头与 Accept-CH，反检测自检通过', async () => {
   // 本机地址算安全来源，会发 Client Hints；主文档用 Accept-CH 要两个高熵项
   const requests: { path: string; headers: IncomingHttpHeaders }[] = [];
   const server = createServer((req, res) => {
@@ -214,7 +239,7 @@ it('内置浏览器指纹（Android 机型）：页面与各类 Worker 身份一
         await s.saveConfig(c);
         await s.openBrowser();
       },
-      { ...base, browser: { ...base.browser, kind: 'builtin', pageMode: 'h5', responsive: false, viewport: { width: 360, height: 800 }, url } },
+      { ...base, browser: { ...base.browser, kind: 'builtin', pageMode: 'h5', responsive: false, viewport: { width: 360, height: 800 }, url, antiDetect: true } },
     );
     const r = await app.evaluate(
       ({ BrowserWindow }, code) => (BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().startsWith('about:'))!.contentView.children[0] as Electron.WebContentsView).webContents.executeJavaScript(code),
@@ -231,6 +256,15 @@ it('内置浏览器指纹（Android 机型）：页面与各类 Worker 身份一
     const after = requests.find((q) => q.path === '/after')!.headers;
     expect(after).toMatchObject({ 'sec-ch-ua-platform-version': '"14.0.0"', 'sec-ch-ua-model': '"SM-G991B"' });
     expect(after['sec-ch-ua-arch']).toBeUndefined();
+
+    // 反检测自检：内置浏览器挂着标记层、对话框处理、用户脚本时，痕迹与身份检查全部通过
+    await ui.evaluate(() => (window as any).snoopy.selfCheck());
+    const rows: { name: string; ok: boolean | null; detail: string }[] = await app.evaluate(
+      ({ BrowserWindow }, code) => (BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().startsWith('about:'))!.contentView.children[0] as Electron.WebContentsView).webContents.executeJavaScript(code),
+      'window.selfCheck',
+    );
+    expect(rows.filter((x) => x.ok === false).map((x) => `${x.name}：${x.detail}`)).toEqual([]);
+    expect(rows.filter((x) => x.ok).length).toBeGreaterThan(15);
   } finally {
     server.closeAllConnections();
     server.close();

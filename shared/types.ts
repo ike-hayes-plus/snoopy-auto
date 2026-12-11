@@ -80,7 +80,7 @@ export const VariableSchema = z.object({
   name: z.string().trim().default(''),
   value: z.string().default(''),
   /**
-   * url 类变量会出现在“从配置网址选择”下拉中；secret 仅界面掩码，仍明文存储；
+   * url 类变量会出现在“从配置网址选择”下拉中；secret 界面掩码、加密存盘（见 electron/secrets.ts）；
    * number：数字输入（min / max）；select：从 options 中选；library：从名称以 prefix 开头的库中选。
    * 值一律是字符串，脚本自己转换
    */
@@ -450,6 +450,8 @@ export const BrowserSettingsSchema = z.object({
   /** 可含 {{变量}} */
   url: z.string().default(''),
   network: NetworkSettingsSchema.prefault({}),
+  /** 反检测：隐藏 navigator.webdriver、报固定显卡、Canvas / Audio 读数加噪声（按账号固定）；改了要重开浏览器 */
+  antiDetect: z.boolean().default(false),
 });
 export type BrowserSettings = z.infer<typeof BrowserSettingsSchema>;
 
@@ -524,7 +526,7 @@ export const PanelSchema = z.object({
         controls: z.array(z.string()).default([]),
         /**
          * 一个“选库”变量的名称：显示所选的库的参数，即名称以“库名去掉该变量的前缀，再加 ·”开头的变量
-         * （如投注策略选了「策略·按期望」，显示「按期望·阈值」等）
+         * （如“模式”选了「模式·快速」，显示「快速·超时」等）
          */
         paramsOf: z.string().default(''),
         /** 显示观察模式开关 */
@@ -580,10 +582,9 @@ export const PackSchema = z.object({
 });
 export type Pack = z.infer<typeof PackSchema>;
 
-/** 界面与合成用的包：内容 + 来源与版本（本地包每次保存递增） */
+/** 界面与合成用的包：内容 + 版本（每次保存递增） */
 export interface PackInfo {
   pack: Pack;
-  builtin: boolean;
   revision: number;
 }
 

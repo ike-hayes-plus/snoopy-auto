@@ -1,7 +1,7 @@
 /**
  * 顶部栏：浏览器 / H5 / 分辨率 / 网址 / 开关 / 运行控制与状态。
  */
-import { Eraser, Eye, UserRound, FileCode2, FolderOpen, Globe, Layers, Monitor, Pause, Play, Power, ShieldCheck, Square, StepForward, X, ZoomIn } from 'lucide-react';
+import { Eraser, Eye, Fingerprint, UserRound, FileCode2, FolderOpen, Globe, Layers, Monitor, Pause, Play, Power, ScanSearch, ShieldCheck, Square, StepForward, X, ZoomIn } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { DEVICE_PRESETS } from '../../shared/devices';
 import { VIEW_ZOOMS, type ViewZoom } from '../../shared/ipc';
@@ -71,11 +71,11 @@ export function TopBar() {
   // 浏览器开着时显示会话实际所属的账号（打开时还没有账号则为空）
   const currentAccountId = browser.open ? (browser.accountId ?? '') : (resolveAccount(config.accounts, config.activeAccountId)?.id ?? '');
 
-  /** 修改浏览器设置；需要重开的情况（换浏览器、外部 Chrome 改视口）自动重开 */
+  /** 修改浏览器设置；需要重开的情况（换浏览器、开关反检测、外部 Chrome 改视口）自动重开 */
   const setBrowser = async (patch: Partial<BrowserSettings>) => {
     update((d) => void Object.assign(d.browser, patch));
     await flush();
-    const reopen = browser.open && idle && ('kind' in patch || settings.kind === 'chrome');
+    const reopen = browser.open && idle && ('kind' in patch || 'antiDetect' in patch || settings.kind === 'chrome');
     if (reopen) await run(() => api().openBrowser());
   };
 
@@ -351,6 +351,20 @@ export function TopBar() {
             {
               title: '浏览器',
               items: [
+                {
+                  icon: <Fingerprint size={14} />,
+                  label: '反检测',
+                  title:
+                    '模拟真实用户环境，用于测试网站的风控与机器人识别：隐藏自动化痕迹（navigator.webdriver、注入留下的全局变量与元素）、核数 / 内存 / 屏幕 / 显卡按机型报、Canvas / Audio 读数加按账号固定的噪声；流程的点击、输入、滚动按真人的方式发出（会慢一些）。\n只对当前方案生效；浏览器开着时切换会重开浏览器',
+                  toggle: { checked: settings.antiDetect, onChange: (v) => void setBrowser({ antiDetect: v }) },
+                },
+                {
+                  icon: <ScanSearch size={14} />,
+                  label: '反检测自检',
+                  title: '在当前浏览器打开本机检测页，按网站常用的手法检查自动化痕迹与身份是否自洽；结果显示在页面上并写入执行日志。会离开当前页面',
+                  disabled: !browser.open || !idle,
+                  onClick: () => void run(() => api().selfCheck()),
+                },
                 {
                   icon: <Eraser size={14} />,
                   label: '清除网站数据…',
