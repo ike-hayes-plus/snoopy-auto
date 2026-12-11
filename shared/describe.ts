@@ -32,13 +32,17 @@ export function describeDataMatch(m: { key: string; path: string; op: DataOp; va
 
 export const CONDITION_KIND_LABEL: Record<Condition['kind'], string> = {
   domVisible: 'DOM 可见',
-  domText: 'DOM 文本',
+  domText: 'DOM 文字 / 值 / 属性',
+  domCount: 'DOM 个数',
+  domState: 'DOM 状态',
   urlMatch: '网址匹配',
   canvasReady: 'Canvas 就绪',
   regionColor: 'Canvas 区域颜色',
   data: '运行数据',
   script: '页面脚本为真',
 };
+
+export const DOM_STATE_LABEL = { enabled: '可用', checked: '已勾选', editable: '可编辑', focused: '有焦点' } as const;
 
 export function domLabel(cfg: Lookup, id: string): string {
   if (!id) return '（未选择 DOM）';
@@ -61,8 +65,13 @@ export function describeCondition(cfg: Lookup, c: Condition): string {
       return `${not}${domLabel(cfg, c.componentId)} 可见`;
     case 'domText': {
       const op = { equals: '等于', contains: '包含', regex: '匹配' }[c.matchMode];
-      return `${not}${domLabel(cfg, c.componentId)} 文本${op}「${c.pattern}」`;
+      const what = c.read === 'value' ? '的值' : c.read === 'attr' ? `的属性 ${c.attr || '（未填）'}` : ' 文本';
+      return `${not}${domLabel(cfg, c.componentId)}${what}${op}「${c.pattern}」`;
     }
+    case 'domCount':
+      return `${not}${domLabel(cfg, c.componentId)} 个数${{ eq: '等于', gte: '至少', lte: '至多' }[c.op]} ${c.count}`;
+    case 'domState':
+      return `${not}${domLabel(cfg, c.componentId)} ${DOM_STATE_LABEL[c.state]}`;
     case 'urlMatch':
       return `${not}网址匹配 ${c.binding.pattern || '（任意）'}`;
     case 'canvasReady':

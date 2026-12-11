@@ -156,12 +156,31 @@ const dataMatch = {
 /** 用于条件等待、断言、循环停止条件、弹窗识别 */
 export const ConditionSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('domVisible'), componentId: ref('component'), negate }),
+  /** 元素的文字（text）、输入框 / 下拉框的值（value）或某个属性（attr）与 pattern 比较 */
   z.object({
     kind: z.literal('domText'),
     componentId: ref('component'),
+    read: z.enum(['text', 'value', 'attr']).default('text'),
+    /** read = attr 时的属性名，如 href、class、aria-expanded */
+    attr: z.string().default(''),
     /** 可含 {{变量}} */
     pattern: z.string(),
     matchMode: z.enum(['equals', 'contains', 'regex']).default('equals'),
+    negate,
+  }),
+  /** 选择器匹配到的元素个数（列表有几项、错误提示有没有） */
+  z.object({
+    kind: z.literal('domCount'),
+    componentId: ref('component'),
+    op: z.enum(['eq', 'gte', 'lte']).default('eq'),
+    count: z.number().int().min(0).default(1),
+    negate,
+  }),
+  /** 元素状态：可用（没有 disabled）、已勾选、可编辑、有焦点 */
+  z.object({
+    kind: z.literal('domState'),
+    componentId: ref('component'),
+    state: z.enum(['enabled', 'checked', 'editable', 'focused']).default('enabled'),
     negate,
   }),
   z.object({ kind: z.literal('urlMatch'), binding: UrlBindingSchema, negate }),

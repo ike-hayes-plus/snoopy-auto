@@ -657,6 +657,19 @@
               "type": "string",
               "ref": "component"
             },
+            "read": {
+              "default": "text",
+              "type": "string",
+              "enum": [
+                "text",
+                "value",
+                "attr"
+              ]
+            },
+            "attr": {
+              "default": "",
+              "type": "string"
+            },
             "pattern": {
               "type": "string"
             },
@@ -676,6 +689,71 @@
           "required": [
             "kind",
             "pattern"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "domCount"
+            },
+            "componentId": {
+              "default": "",
+              "type": "string",
+              "ref": "component"
+            },
+            "op": {
+              "default": "eq",
+              "type": "string",
+              "enum": [
+                "eq",
+                "gte",
+                "lte"
+              ]
+            },
+            "count": {
+              "default": 1,
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "negate": {
+              "$ref": "#/$defs/__schema3"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "domState"
+            },
+            "componentId": {
+              "default": "",
+              "type": "string",
+              "ref": "component"
+            },
+            "state": {
+              "default": "enabled",
+              "type": "string",
+              "enum": [
+                "enabled",
+                "checked",
+                "editable",
+                "focused"
+              ]
+            },
+            "negate": {
+              "$ref": "#/$defs/__schema3"
+            }
+          },
+          "required": [
+            "kind"
           ]
         },
         {

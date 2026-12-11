@@ -10,7 +10,7 @@ import type { Frame, FrameLocator, Locator, Page } from 'playwright-core';
 import { clientRect, contentOrigin, hitTestElement, type HitPoint } from '../../inject-script/hit-test';
 import { aspectDrift, regionClickPoint, toPixelRect } from '../../shared/canvas-coords';
 import { getPath, InvalidPatternError, matchValue, preview, toText, type DataOp } from '../../shared/data-match';
-import { describeCondition } from '../../shared/describe';
+import { describeCondition, DOM_STATE_LABEL } from '../../shared/describe';
 import { OVERLAY_ATTR } from '../../shared/overlay';
 import { matchUrl } from '../../shared/url-matcher';
 import { interpolate } from '../../shared/variables';
@@ -270,17 +270,50 @@ async function evaluateRaw(ctx: RunContext, c: Condition): Promise<{ value: bool
       const bound = await checkBinding(ctx, comp.binding);
       if (!bound.ok) return { value: false, detail: bound.reason };
       const loc = domLocator(ctx, comp);
+      if (c.read === 'attr' && !c.attr.trim()) throw new ConfigError(`未填写「${comp.name}」要比较的属性名`);
       if ((await loc.count()) === 0) return { value: false, detail: '未找到元素' };
-      const text = ((await loc.textContent(QUICK)) ?? '').trim();
       const pattern = resolveText(ctx, c.pattern);
       if (!pattern.ok) throw new ConfigError(pattern.reason);
+      let text: string;
+      if (c.read === 'value') text = await loc.inputValue(QUICK).catch(() => {
+        throw new ConfigError(`「${comp.name}」不是输入框、文本框或下拉框，读不了值`);
+      });
+      else if (c.read === 'attr') {
+        const v = await loc.getAttribute(c.attr.trim(), QUICK);
+        if (v === null) return { value: false, detail: `没有属性 ${c.attr.trim()}` };
+        text = v;
+      } else text = ((await loc.textContent(QUICK)) ?? '').trim();
       const value =
         c.matchMode === 'equals'
           ? text === pattern.value
           : c.matchMode === 'contains'
             ? text.includes(pattern.value)
             : new RegExp(pattern.value).test(text);
-      return { value, detail: `当前文本「${text.slice(0, 40)}」` };
+      return { value, detail: `当前${c.read === 'value' ? '值' : c.read === 'attr' ? `属性 ${c.attr.trim()}` : '文本'}「${text.slice(0, 40)}」` };
+    }
+    case 'domCount': {
+      const comp = findDom(ctx, c.componentId);
+      const bound = await checkBinding(ctx, comp.binding);
+      if (!bound.ok) return { value: false, detail: bound.reason };
+      const n = await scopeFor(ctx.page, comp.framePath).locator(comp.selector).count();
+      const value = c.op === 'eq' ? n === c.count : c.op === 'gte' ? n >= c.count : n <= c.count;
+      return { value, detail: `当前 ${n} 个` };
+    }
+    case 'domState': {
+      const comp = findDom(ctx, c.componentId);
+      const bound = await checkBinding(ctx, comp.binding);
+      if (!bound.ok) return { value: false, detail: bound.reason };
+      const loc = domLocator(ctx, comp);
+      if ((await loc.count()) === 0) return { value: false, detail: '未找到元素' };
+      const value =
+        c.state === 'enabled'
+          ? await loc.isEnabled(QUICK)
+          : c.state === 'checked'
+            ? await loc.isChecked(QUICK)
+            : c.state === 'editable'
+              ? await loc.isEditable(QUICK)
+              : await loc.evaluate((el) => el === (el.getRootNode() as Document | ShadowRoot).activeElement, undefined, QUICK);
+      return { value, detail: `${value ? '' : '不'}${DOM_STATE_LABEL[c.state]}` };
     }
     case 'urlMatch': {
       const bound = await checkBinding(ctx, c.binding);

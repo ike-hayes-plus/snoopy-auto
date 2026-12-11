@@ -21,6 +21,7 @@ import { mkdir, readdir, stat, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { preview } from '../../shared/data-match';
 import type { LogEntry, LogLevel, RunnerState } from '../../shared/ipc';
+import type { StepOutcome, StepResult } from '../../shared/report';
 import type { AppConfig, Flow, RecoveryRule, Step, StepType } from '../../shared/types';
 import type { DialogGuard } from '../browser/dialogs';
 import type { ScriptHost } from '../browser/scripts';
@@ -54,6 +55,8 @@ export interface FlowRunnerDeps {
   compute?(job: StepComputeJob, timeoutMs: number, signal: AbortSignal): Promise<unknown>;
   /** 系统通知（运行中止、失效恢复、空闲告警） */
   notify?(title: string, body: string): void;
+  /** 每一步结束时的结果（运行报告用） */
+  onStep?(result: StepResult): void;
 }
 
 class AbortRun extends Error {}
@@ -388,6 +391,7 @@ export class FlowRunner {
       await ctx.waitIfPaused();
       if (!step.enabled) {
         this.setStepStatus(step.id, 'skipped');
+        this.report(level, step, describeStep(ctx.config, step), Date.now(), 1, 'skipped', { reason: '已停用' });
         level.index++;
         continue;
       }
@@ -475,6 +479,10 @@ export class FlowRunner {
     this.currentLabel = label;
     this.syncStack();
     this.setStepStatus(step.id, 'running');
+    const level = this.levels.at(-1)!;
+    const startedAt = Date.now();
+    const report = (attempt: number, outcome: StepOutcome, extra: Partial<StepResult> = {}) =>
+      this.report(level, step, step.name || describeStep(ctx.config, step), startedAt, attempt + 1, outcome, extra);
 
     for (let attempt = 0; ; attempt++) {
       try {
@@ -483,6 +491,7 @@ export class FlowRunner {
           if (gate.key !== null) this.remember(step.id, gate.key);
           this.setStepStatus(step.id, 'skipped');
           this.log('info', `${label} 跳过：${gate.skip}`);
+          report(attempt, 'skipped', { reason: gate.skip });
           return;
         }
         if (attempt === 0) this.log('info', `${label} 开始`);
@@ -492,17 +501,20 @@ export class FlowRunner {
         if (gate.key !== null) this.remember(step.id, gate.key);
         this.setStepStatus(step.id, 'done');
         this.log('info', `${label} 完成`);
+        report(attempt, 'done');
         return;
       } catch (e) {
         if (e instanceof StopError || ctx.signal.aborted) throw new StopError();
         if (e instanceof RecoveryNeeded) {
           this.setStepStatus(step.id, 'skipped');
           this.log('warn', `${label} 已中断：${e.message}`);
+          report(attempt, 'interrupted', { reason: e.message });
           throw e;
         }
         if (e instanceof PageLost) {
           this.setStepStatus(step.id, 'failed');
           this.log('error', `${label} 失败：${e.message}`);
+          report(attempt, 'interrupted', { reason: e.message });
           throw e;
         }
         const reason = (e as Error).message.split('\n')[0] ?? '未知错误';
@@ -512,7 +524,8 @@ export class FlowRunner {
           continue;
         }
         this.setStepStatus(step.id, policy === 'skip' ? 'skipped' : 'failed');
-        await this.failureShot(ctx, `步骤${index + 1}_${step.name || step.type}`);
+        const screenshot = await this.failureShot(ctx, `步骤${index + 1}_${step.name || step.type}`);
+        report(attempt, 'failed', { reason, screenshot, continued: policy === 'skip' || undefined });
         if (policy === 'skip') {
           this.log('warn', `${label} 失败，已跳过：${reason}`);
           return;
@@ -775,9 +788,27 @@ export class FlowRunner {
     this.deps.notify?.(`流程「${flow!.name || flow!.id}」长时间未完成`, message);
   }
 
-  /** 失败现场截图，只保留最近 MAX_FAILURE_SHOTS 张 */
-  private async failureShot(ctx: RunContext, what: string): Promise<void> {
-    if (this.deps.getSession()?.crashed) return;
+  private report(level: Level, step: Step, label: string, startedAt: number, attempts: number, outcome: StepOutcome, extra: Partial<StepResult> = {}): void {
+    this.deps.onStep?.({
+      flowId: level.flow.id,
+      flow: level.flow.name || level.flow.id,
+      depth: level.depth,
+      round: level.iteration,
+      index: level.flow.steps.indexOf(step),
+      stepId: step.id,
+      type: step.type,
+      label,
+      outcome,
+      startedAt,
+      durationMs: Date.now() - startedAt,
+      attempts,
+      ...extra,
+    });
+  }
+
+  /** 失败现场截图，只保留最近 MAX_FAILURE_SHOTS 张；返回截图路径 */
+  private async failureShot(ctx: RunContext, what: string): Promise<string | undefined> {
+    if (this.deps.getSession()?.crashed) return undefined;
     try {
       const dir = this.deps.screenshotDir;
       await mkdir(dir, { recursive: true });
@@ -785,14 +816,24 @@ export class FlowRunner {
       const file = join(dir, `${FAILURE_SHOT_PREFIX}${stamp}_${what.replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 60)}.png`);
       await ctx.page.screenshot({ path: file, timeout: 5000 });
       this.log('info', `已保存失败截图：${file}`, file);
+      void this.pruneShots(dir);
+      return file;
+    } catch (e) {
+      this.log('warn', `失败截图未保存：${(e as Error).message.split('\n')[0]}`);
+      return undefined;
+    }
+  }
+
+  private async pruneShots(dir: string): Promise<void> {
+    try {
       const shots = (await readdir(dir)).filter((f) => f.startsWith(FAILURE_SHOT_PREFIX));
       if (shots.length > MAX_FAILURE_SHOTS) {
         const dated = await Promise.all(shots.map(async (f) => ({ f, t: (await stat(join(dir, f))).mtimeMs })));
         dated.sort((a, b) => b.t - a.t);
         await Promise.all(dated.slice(MAX_FAILURE_SHOTS).map(({ f }) => unlink(join(dir, f)).catch(() => undefined)));
       }
-    } catch (e) {
-      this.log('warn', `失败截图未保存：${(e as Error).message.split('\n')[0]}`);
+    } catch {
+      // 清理旧截图失败不影响运行
     }
   }
 

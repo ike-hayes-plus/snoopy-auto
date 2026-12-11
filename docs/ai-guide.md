@@ -64,7 +64,7 @@
 | `input` | 输入 | `componentId`、`value`、`clear` |
 | `pressKey` | 按键 | `key`，Playwright 键名，如 `Enter`、`Escape`、`Control+A` |
 | `wait` | 等条件成立 | `condition`、`pollIntervalMs` |
-| `assert` | 检查条件，不成立即失败 | `condition` |
+| `assert` | 检查条件，不成立即失败；`onFailure.policy` 设为 `skip` 时流程继续、报告里记为失败（软断言） | `condition` |
 | `sleep` | 延时 | `durationMs`；`maxDurationMs` 更大时在两者之间随机 |
 | `scroll` | 滚动 | `distance`（负数向上）、`containerId`（空为整页）、`until`、`maxTimes` |
 | `screenshot` | 截图 | — |
@@ -81,7 +81,9 @@
 | kind | 成立的情况 | 字段 |
 |---|---|---|
 | `domVisible` | 组件可见 | `componentId` |
-| `domText` | 组件文字匹配 | `componentId`、`pattern`、`matchMode`（`equals` / `contains` / `regex`） |
+| `domText` | 组件的文字 / 值 / 属性匹配 | `componentId`、`read`（`text` 文字 / `value` 输入框的值 / `attr` 属性，配 `attr` 属性名）、`pattern`、`matchMode`（`equals` / `contains` / `regex`） |
+| `domCount` | 选择器匹配到的元素个数 | `componentId`、`op`（`eq` / `gte` / `lte`）、`count` |
+| `domState` | 元素状态 | `componentId`、`state`（`enabled` 可用 / `checked` 已勾选 / `editable` 可编辑 / `focused` 有焦点） |
 | `urlMatch` | 网址匹配 | `binding` |
 | `data` | 运行数据满足比较 | `key`、`path`、`op`、`value` |
 | `script` | 页面里的表达式为真 | `expression`，如 `document.readyState === 'complete'` |

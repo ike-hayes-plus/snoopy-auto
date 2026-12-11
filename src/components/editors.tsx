@@ -4,7 +4,7 @@
 import { Link, Pipette } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { DATA_OP_LABEL, DATA_OPS, type DataOp } from '../../shared/data-match';
-import { CONDITION_KIND_LABEL } from '../../shared/describe';
+import { CONDITION_KIND_LABEL, DOM_STATE_LABEL } from '../../shared/describe';
 import { validateBinding } from '../../shared/url-matcher';
 import { interpolate } from '../../shared/variables';
 import type { Condition, Target, UrlBinding } from '../../shared/types';
@@ -268,8 +268,41 @@ export function ConditionEditor({ value, onChange }: { value: Condition; onChang
         <Check checked={value.negate} onChange={(negate) => onChange({ ...value, negate })} label="取反" />
       </div>
 
-      {(value.kind === 'domVisible' || value.kind === 'domText') && (
+      {(value.kind === 'domVisible' || value.kind === 'domText' || value.kind === 'domCount' || value.kind === 'domState') && (
         <DomSelect value={value.componentId} onChange={(componentId) => onChange({ ...value, componentId })} />
+      )}
+      {value.kind === 'domText' && (
+        <div className="flex gap-1.5">
+          <Select aria-label="比较什么" className="w-24" value={value.read} onChange={(e) => onChange({ ...value, read: e.target.value as typeof value.read })}>
+            <option value="text">文字</option>
+            <option value="value">输入的值</option>
+            <option value="attr">属性</option>
+          </Select>
+          {value.read === 'attr' && (
+            <Input aria-label="属性名" className="font-mono" value={value.attr} placeholder="如 href、class" onChange={(e) => onChange({ ...value, attr: e.target.value.trim() })} />
+          )}
+        </div>
+      )}
+      {value.kind === 'domCount' && (
+        <div className="flex items-center gap-1.5 text-[12px] text-slate-400">
+          <span className="shrink-0">个数</span>
+          <Select aria-label="比较方式" className="w-20" value={value.op} onChange={(e) => onChange({ ...value, op: e.target.value as typeof value.op })}>
+            <option value="eq">等于</option>
+            <option value="gte">至少</option>
+            <option value="lte">至多</option>
+          </Select>
+          <NumberInput aria-label="个数" className="w-16" min={0} value={value.count} onValue={(count) => onChange({ ...value, count: Math.max(0, Math.round(count)) })} />
+        </div>
+      )}
+      {value.kind === 'domCount' && <p className="text-[11.5px] leading-snug text-slate-500">选择器在页面上匹配到几个元素，如列表有几项；“等于 0”表示没有。</p>}
+      {value.kind === 'domState' && (
+        <Select aria-label="状态" value={value.state} onChange={(e) => onChange({ ...value, state: e.target.value as typeof value.state })}>
+          {Object.entries(DOM_STATE_LABEL).map(([k, label]) => (
+            <option key={k} value={k}>
+              {label}
+            </option>
+          ))}
+        </Select>
       )}
       {value.kind === 'domText' && (
         <div className="flex gap-1.5">

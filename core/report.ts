@@ -1,0 +1,138 @@
+/**
+ * 运行报告：收集执行器的步骤结果与警告 / 错误日志，写出
+ * - report.json：完整数据；
+ * - report.html：单个文件，直接用浏览器打开（失败截图按相对路径引用，和报告放在同一目录下）；
+ * - junit.xml：CI 通用的测试结果格式，每一步一个用例。
+ */
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join, relative, sep } from 'node:path';
+import type { LogEntry } from '../shared/ipc';
+import type { ReportStatus, RunReport, StepResult } from '../shared/report';
+
+export class ReportRecorder {
+  private readonly steps: StepResult[] = [];
+  private readonly logs: LogEntry[] = [];
+  private readonly startedAt = Date.now();
+
+  constructor(private readonly meta: Pick<RunReport, 'scheme' | 'flowId' | 'flow' | 'row'>) {}
+
+  step(r: StepResult): void {
+    this.steps.push(r);
+  }
+
+  log(entry: LogEntry): void {
+    if (entry.level !== 'info') this.logs.push(entry);
+  }
+
+  /** 运行结束：stopped 为手动停止；error 为中止原因；否则按有没有失败的步骤判定通过与否 */
+  finish(result: { stopped?: boolean; error?: string }): RunReport {
+    const failed = result.error !== undefined || this.steps.some((s) => s.outcome === 'failed');
+    const status: ReportStatus = result.stopped ? 'stopped' : failed ? 'failed' : 'passed';
+    return { ...this.meta, startedAt: this.startedAt, endedAt: Date.now(), status, error: result.error, steps: [...this.steps], logs: [...this.logs] };
+  }
+}
+
+const STATUS_TEXT: Record<ReportStatus, string> = { passed: '通过', failed: '失败', stopped: '已停止' };
+const OUTCOME_TEXT: Record<StepResult['outcome'], string> = { done: '完成', failed: '失败', skipped: '跳过', interrupted: '中断' };
+
+export function summarize(steps: readonly StepResult[]): Record<StepResult['outcome'], number> {
+  const n = { done: 0, failed: 0, skipped: 0, interrupted: 0 };
+  for (const s of steps) n[s.outcome]++;
+  return n;
+}
+
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+const time = (t: number) => new Date(t).toLocaleString('zh-CN', { hour12: false });
+const secs = (ms: number) => `${(ms / 1000).toFixed(ms < 10_000 ? 2 : 1)}s`;
+
+/** 截图相对报告目录的路径（在报告目录外时用 file:// 绝对地址） */
+function shotHref(dir: string, file: string): string {
+  const rel = relative(dir, file);
+  return rel.startsWith('..') ? `file://${file}` : rel.split(sep).map(encodeURIComponent).join('/');
+}
+
+export function renderHtml(report: RunReport, dir: string): string {
+  const n = summarize(report.steps);
+  const rows = report.steps
+    .map((s) => {
+      const where = `${'　'.repeat(s.depth)}${s.depth ? `${esc(s.flow)} · ` : ''}第 ${s.index + 1} 步`;
+      const shot = s.screenshot ? `<a href="${esc(shotHref(dir, s.screenshot))}" target="_blank"><img src="${esc(shotHref(dir, s.screenshot))}" alt="失败截图"></a>` : '';
+      const reason = s.reason ? `<div class="reason">${esc(s.reason)}${s.continued ? '（已继续）' : ''}</div>` : '';
+      return `<tr class="${s.outcome}"><td>${s.round}</td><td class="where">${where}</td><td>${esc(s.label)}${reason}${shot}</td><td><span class="tag">${OUTCOME_TEXT[s.outcome]}</span></td><td class="num">${secs(s.durationMs)}${s.attempts > 1 ? `<br><small>${s.attempts} 次</small>` : ''}</td></tr>`;
+    })
+    .join('\n');
+  const logs = report.logs.length
+    ? `<h2>警告与错误</h2><ul class="logs">${report.logs.map((l) => `<li class="${l.level}"><time>${time(l.time)}</time> ${esc(l.message)}</li>`).join('')}</ul>`
+    : '';
+  const row = report.row ? `<p class="row">数据：${Object.entries(report.row).map(([k, v]) => `<b>${esc(k)}</b> ${esc(v)}`).join('　')}</p>` : '';
+  return `<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(report.flow)} · ${STATUS_TEXT[report.status]}</title>
+<style>
+:root { color-scheme: light dark; --ok: #16a34a; --bad: #dc2626; --skip: #a3a3a3; --warn: #d97706; }
+body { font: 14px/1.6 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; margin: 24px auto; max-width: 1100px; padding: 0 16px; }
+h1 { font-size: 20px; margin: 0 0 4px; } h2 { font-size: 16px; margin-top: 28px; }
+.status { display: inline-block; padding: 2px 10px; border-radius: 4px; color: #fff; font-weight: 600; margin-left: 8px; }
+.status.passed { background: var(--ok); } .status.failed { background: var(--bad); } .status.stopped { background: var(--skip); }
+.meta, .row { color: #737373; margin: 4px 0; } .error { color: var(--bad); font-weight: 600; }
+.counts span { margin-right: 16px; }
+table { border-collapse: collapse; width: 100%; margin-top: 12px; }
+th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #8884; vertical-align: top; }
+th { font-weight: 600; color: #737373; } .num { text-align: right; white-space: nowrap; } .where { white-space: nowrap; color: #737373; }
+.tag { padding: 1px 6px; border-radius: 3px; color: #fff; font-size: 12px; white-space: nowrap; }
+.done .tag { background: var(--ok); } .failed .tag { background: var(--bad); } .skipped .tag { background: var(--skip); } .interrupted .tag { background: var(--warn); }
+.failed td { background: #dc262612; } .reason { color: var(--bad); font-size: 13px; }
+img { display: block; max-width: 360px; max-height: 240px; margin-top: 6px; border: 1px solid #8886; }
+.logs { padding-left: 18px; } .logs .error { color: var(--bad); font-weight: normal; } .logs .warn { color: var(--warn); } time { color: #737373; }
+</style></head><body>
+<h1>${esc(report.flow)}<span class="status ${report.status}">${STATUS_TEXT[report.status]}</span></h1>
+<p class="meta">方案「${esc(report.scheme)}」　${time(report.startedAt)} 开始，用时 ${secs(report.endedAt - report.startedAt)}</p>
+${row}
+${report.error ? `<p class="error">${esc(report.error)}</p>` : ''}
+<p class="counts"><span>完成 ${n.done}</span><span>失败 ${n.failed}</span><span>跳过 ${n.skipped}</span>${n.interrupted ? `<span>中断 ${n.interrupted}</span>` : ''}</p>
+<table><thead><tr><th>轮</th><th>位置</th><th>步骤</th><th>结果</th><th class="num">用时</th></tr></thead><tbody>
+${rows}
+</tbody></table>
+${logs}
+</body></html>
+`;
+}
+
+const xmlEsc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '');
+
+/** JUnit XML：每次运行一个测试套件、每一步一个用例；中止原因记在套件的 system-err 里，并单独记一个失败用例（没有步骤失败时） */
+export function renderJunit(reports: readonly RunReport[]): string {
+  const suites = reports.map((r, i) => {
+    const name = `${r.flow}${r.row ? ` #${i + 1}` : ''}`;
+    const cases = r.steps.map((s) => {
+      const caseName = `第 ${s.round} 轮 · ${s.depth ? `${s.flow} · ` : ''}第 ${s.index + 1} 步 ${s.label}`;
+      const body =
+        s.outcome === 'failed'
+          ? `<failure message="${xmlEsc(s.reason ?? '失败')}">${xmlEsc(s.reason ?? '')}${s.screenshot ? `\n截图：${xmlEsc(s.screenshot)}` : ''}</failure>`
+          : s.outcome === 'skipped' || s.outcome === 'interrupted'
+            ? `<skipped message="${xmlEsc(s.reason ?? OUTCOME_TEXT[s.outcome])}"/>`
+            : '';
+      return `    <testcase classname="${xmlEsc(name)}" name="${xmlEsc(caseName)}" time="${(s.durationMs / 1000).toFixed(3)}">${body}</testcase>`;
+    });
+    const n = summarize(r.steps);
+    let failures = n.failed;
+    if (r.status === 'failed' && !n.failed) {
+      failures++;
+      cases.push(`    <testcase classname="${xmlEsc(name)}" name="运行中止" time="0"><failure message="${xmlEsc(r.error ?? '中止')}"/></testcase>`);
+    }
+    const props = r.row ? `\n    <properties>${Object.entries(r.row).map(([k, v]) => `<property name="${xmlEsc(k)}" value="${xmlEsc(v)}"/>`).join('')}</properties>` : '';
+    const err = r.error ? `\n    <system-err>${xmlEsc(r.error)}</system-err>` : '';
+    return `  <testsuite name="${xmlEsc(name)}" tests="${cases.length}" failures="${failures}" skipped="${n.skipped + n.interrupted}" time="${((r.endedAt - r.startedAt) / 1000).toFixed(3)}" timestamp="${new Date(r.startedAt).toISOString()}">${props}
+${cases.join('\n')}${err}
+  </testsuite>`;
+  });
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<testsuites name="snoopy">\n${suites.join('\n')}\n</testsuites>\n`;
+}
+
+/** 写出一次运行的 report.json / report.html / junit.xml */
+export async function writeReport(dir: string, report: RunReport): Promise<void> {
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, 'report.json'), JSON.stringify(report, null, 2));
+  await writeFile(join(dir, 'report.html'), renderHtml(report, dir));
+  await writeFile(join(dir, 'junit.xml'), renderJunit([report]));
+}

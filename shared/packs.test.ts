@@ -21,7 +21,7 @@ describe('引用字段清单', () => {
     'flows[].unattended.rules[].restartFromStepId step',
     'keepAlive.scriptId script',
   ];
-  const conditionRefs = ['<domVisible>.componentId component', '<domText>.componentId component', '<canvasReady>.regionId region', '<regionColor>.regionId region'];
+  const conditionRefs = ['<domVisible>.componentId component', '<domText>.componentId component', '<domCount>.componentId component', '<domState>.componentId component', '<canvasReady>.regionId region', '<regionColor>.regionId region'];
   /** 条件出现的位置 */
   const conditionAt = [
     'popup.rules[].detect',

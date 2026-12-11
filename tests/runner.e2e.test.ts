@@ -7,7 +7,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { LogEntry, RunnerState } from '../shared/ipc';
-import { FlowSchema, StepSchema, type AppConfig, type Flow } from '../shared/types';
+import type { StepResult } from '../shared/report';
+import { DomComponentSchema, FlowSchema, StepSchema, type AppConfig, type Flow } from '../shared/types';
 import { launchChrome, type BrowserSession } from '../core/browser/sessions';
 import { FlowRunner, type FlowRunnerDeps } from '../core/runner/flow-runner';
 import { startFixtures, type FixtureServers } from './fixtures/server';
@@ -91,6 +92,42 @@ describe('弹窗与遮挡', () => {
     try {
       await h.runner.start('main');
       expect(await h.session.page.evaluate("document.getElementById('ad').classList.contains('show')")).toBe(true);
+    } finally {
+      await h.session.close();
+    }
+  }, 30_000);
+});
+
+describe('断言', () => {
+  it('输入的值、属性、个数、可用 / 勾选 / 焦点；不成立时说明当前情况', async () => {
+    const base = demoConfig(fx.host);
+    const assert = (id: string, condition: object) => StepSchema.parse({ id, type: 'assert', timeoutMs: 1000, condition });
+    const inputs = DomComponentSchema.parse({ id: 'inputs', name: '输入框', selector: 'input' });
+    const config: AppConfig = {
+      ...base,
+      domComponents: [...base.domComponents, inputs],
+      flows: [
+        FlowSchema.parse({
+          id: 'ok',
+          steps: [
+            { id: 'go', type: 'navigate', url: `${fx.host}/index.html` },
+            { id: 'type', type: 'input', componentId: 'user', value: 'alice' },
+            assert('a1', { kind: 'domText', componentId: 'user', read: 'value', pattern: 'alice' }),
+            assert('a2', { kind: 'domState', componentId: 'user', state: 'focused' }),
+            assert('a3', { kind: 'domText', componentId: 'pass', read: 'attr', attr: 'type', pattern: 'password' }),
+            assert('a4', { kind: 'domCount', componentId: 'inputs', op: 'eq', count: 2 }),
+            assert('a5', { kind: 'domState', componentId: 'submit', state: 'enabled' }),
+            assert('a6', { kind: 'domState', componentId: 'pass', state: 'focused', negate: true }),
+          ],
+        }),
+        FlowSchema.parse({ id: 'bad', steps: [{ id: 'go', type: 'navigate', url: `${fx.host}/index.html` }, assert('b1', { kind: 'domCount', componentId: 'inputs', op: 'gte', count: 3 })] }),
+      ],
+    };
+    const h = await harness(config);
+    try {
+      await h.runner.start('ok');
+      expect(Object.values(h.runner.getState().stepStatuses).every((s) => s === 'done')).toBe(true);
+      await expect(h.runner.start('bad')).rejects.toThrow('DOM「输入框」 个数至少 3 不成立（当前 2 个）');
     } finally {
       await h.session.close();
     }
@@ -200,13 +237,26 @@ describe('循环、暂停、单步、失败策略', () => {
       id, name: id, steps: [failing(`${id}-1`, policy), { ...failing(`${id}-2`, 'skip'), condition: { kind: 'script', expression: 'true', framePath: [], negate: false } }],
       repeat: { mode: 'once', times: 1, intervalMs: 0 },
     });
-    const h = await harness({ ...base, flows: [flow('r', 'retry'), flow('k', 'skip')] });
+    const results: StepResult[] = [];
+    const k = flow('k', 'skip');
+    k.steps.push(StepSchema.parse({ id: 'k-3', type: 'sleep', enabled: false, durationMs: 0 }));
+    const h = await harness({ ...base, flows: [flow('r', 'retry'), k] }, { onStep: (r) => results.push(r) });
     try {
       await h.session.page.goto(`${fx.host}/index.html`);
       await expect(h.runner.start('r')).rejects.toThrow(/失败/);
       expect(h.text().match(/次重试/g)).toHaveLength(2);
+      // 报告：重试耗尽的步骤记一次失败，执行了 3 次，带失败截图
+      expect(results).toEqual([expect.objectContaining({ flowId: 'r', stepId: 'r-1', index: 0, round: 1, depth: 0, outcome: 'failed', attempts: 3, screenshot: expect.stringMatching(/\.png$/) })]);
+      expect(results[0]!.continued).toBeUndefined();
+      results.length = 0;
       await h.runner.start('k');
-      expect(h.runner.getState().stepStatuses).toEqual({ 'k-1': 'skipped', 'k-2': 'done' });
+      expect(h.runner.getState().stepStatuses).toEqual({ 'k-1': 'skipped', 'k-2': 'done', 'k-3': 'skipped' });
+      // 跳过策略：界面上是“跳过”，报告里是“失败但继续”（软断言）；停用的步骤记为跳过
+      expect(results.map((r) => [r.stepId, r.outcome, r.continued ?? false, r.reason ?? ''])).toEqual([
+        ['k-1', 'failed', true, expect.stringContaining('')],
+        ['k-2', 'done', false, ''],
+        ['k-3', 'skipped', false, '已停用'],
+      ]);
     } finally {
       await h.session.close();
     }
