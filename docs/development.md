@@ -11,6 +11,8 @@
 | `pnpm start` | 运行构建产物 |
 | `pnpm typecheck` | 类型检查 |
 | `pnpm test` | 单元测试（`shared/`、`electron/` 下的 `*.test.ts`） |
+| `pnpm check-scheme <文件>` | 检查方案文件（格式、引用、子流程调用、缺选择器），不打开浏览器；入口 `electron/cli.ts`，用 Node 运行 `out/main/cli.js` |
+| `pnpm schema` | 改了 `shared/types.ts` 后重新生成 `docs/scheme.schema.json`（单元测试会核对它与 schema 一致） |
 | `pnpm test:e2e` | 先构建，再用本机 Chrome 与 Electron 跑端到端测试（`tests/`） |
 | `pnpm dist:win` / `pnpm dist:mac` | 构建并用 electron-builder 打安装包到 `release/<版本号>/`（用法见 [README](../README.md#打包安装包)） |
 

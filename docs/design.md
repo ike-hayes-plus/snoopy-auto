@@ -227,7 +227,7 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
   ```
   app.json              方案列表与当前方案
   schemes/<id>.json     每个方案一份完整配置
-  packs/<id>.json       包
+  packs/<id>/           包：pack.json + scripts/*.js
   secret.key            加密密码用的密钥（首次使用时生成，仅本人可读）
   datasets/<id>/        方案的数据集；datasets/pack-<包id>/ 为包的数据集
   screenshots/<id>/     失败截图
@@ -259,7 +259,12 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
 ```
 
 - 包 id 只含小写字母、数字和横线（`PACK_ID`）。`requires` 只用来校验和提示。
-- **存储**：应用本身不带包，包由用户新建、复制或随方案导入。`packs/<id>.json`，原子写；读不了的文件备份为 `<id>.invalid-<时间>.json` 并提示。删除只改名为 `<id>.deleted-<时间>.json`。每次保存递增版本号。
+- **存储**（`electron/packs.ts`）：应用本身不带包，包由用户新建、复制、随方案导入，或直接放进文件夹。每个包是 `packs/<id>/`：`pack.json` 里脚本只记元数据和 `file`（相对路径，必须在包文件夹内；也可以直接写 `code`），代码在 `scripts/*.js`。
+  - 保存：先写脚本文件（沿用上次的文件名，git 里看得清改动）、删掉不再引用的，再原子写 `pack.json`；每次保存递增版本号。
+  - 监听：`fs.watch` 递归监听 `packs/`（忽略 `.git`），防抖 300ms 重读；内容真变了才递增版本、通知界面。应用自己写的过程中不读。
+  - 读不了的包（JSON 坏、格式不符、文件夹名与 id 不一致）只提示（同一问题一次），不改名，继续用上次读到的版本。
+  - 删除把文件夹改名为 `<id>.deleted-<时间>`；导入覆盖时旧文件夹改名为 `<id>.replaced-<时间>`（带点的名字不当成包）。
+- **导入确认**：`shared/scheme-file.ts` 的 `codeInScheme` 列出方案文件（含包）里有代码的脚本和条件里的页面表达式，有就弹窗请用户确认来源可信。
 - `electron/packs.ts` 的 `PackStore` 统一读取，经 IPC 发给界面，有改动时推送。“复制”换 id 时用 `retargetPack` 改写包里所有带前缀的引用；当前方案引用着原包时一并改为引用副本。
 - 引用的先后顺序没有优先级，同名冲突一律列为问题。
 

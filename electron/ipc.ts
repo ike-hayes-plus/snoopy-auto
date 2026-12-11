@@ -39,6 +39,7 @@ export function registerIpc(win: BrowserWindow, ctl: AppController, updater: Upd
 
   handle(IPC.loadConfig, () => ctl.loadConfig());
   handle(IPC.openLogDir, () => ctl.openLogDir());
+  handle(IPC.openPackFolder, (id: unknown) => ctl.openPackFolder(id === undefined ? undefined : PackId.parse(id)));
   handle(IPC.saveConfig, (config: unknown, schemeId: unknown) => ctl.saveConfig(config, SchemeId.optional().parse(schemeId)));
   handle(IPC.switchScheme, (id: unknown) => ctl.switchScheme(SchemeId.parse(id)));
   handle(IPC.createScheme, (name: unknown, copyFrom: unknown) => ctl.createScheme(SchemeName.parse(name), SchemeId.optional().parse(copyFrom)));

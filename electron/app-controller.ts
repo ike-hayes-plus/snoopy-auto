@@ -25,6 +25,7 @@ import { KeepAliveTimer } from './keep-alive';
 import { FlowRunner } from './runner/flow-runner';
 import { RuntimeData } from './runtime-data';
 import { readSchemeFile, Workspace } from './workspace';
+import { codeInScheme, type CodeSummary } from '../shared/scheme-file';
 import { dominantColor } from './runner/region-color';
 import { findRegion, regionShot } from './runner/targets';
 import { computeJob, describeResult } from './runner/steps';
@@ -318,7 +319,11 @@ export class AppController {
   async loadConfig(): Promise<LoadConfigResult> {
     if (!this.workspace) {
       const opened = await Workspace.open(this.dataDir);
-      const packs = await PackStore.open(this.dataDir, () => this.packsChanged());
+      const packs = await PackStore.open(
+        this.dataDir,
+        () => this.packsChanged(),
+        (message) => this.log('warn', message),
+      );
       this.packStore = packs.store;
       this.workspace = opened.workspace;
       const r = await opened.workspace.load(opened.workspace.activeId);
@@ -440,6 +445,7 @@ export class AppController {
     const path = r.filePaths[0];
     if (r.canceled || !path) return null;
     const file = await readSchemeFile(path);
+    if (!(await this.confirmCode(codeInScheme(file.config, file.packs)))) return null;
     const conflicts = this.packs.conflicts(file.packs);
     let replace = false;
     if (conflicts.length) {
@@ -462,6 +468,24 @@ export class AppController {
       `已导入方案「${meta.name}」${file.packs.length ? `，带 ${file.packs.length} 个包` : ''}${kept.length ? `（${kept.join('、')} 用的是本机的）` : ''}`,
     );
     return this.ws.state();
+  }
+
+  /** 导入的方案文件里有会执行的代码时请用户确认来源可信；没有代码直接通过 */
+  private async confirmCode(code: CodeSummary): Promise<boolean> {
+    if (!code.scripts.length && !code.expressions) return true;
+    const MAX = 10;
+    const lines = code.scripts.slice(0, MAX).map((s) => `· ${s}`);
+    if (code.scripts.length > MAX) lines.push(`……共 ${code.scripts.length} 个脚本`);
+    if (code.expressions) lines.push(`· 条件里的页面表达式 ${code.expressions} 处`);
+    const answer = await dialog.showMessageBox(this.win, {
+      type: 'warning',
+      message: '方案文件里有会执行的代码',
+      detail: `${lines.join('\n')}\n\n页面脚本和表达式在被测页面里运行，能读写页面、以你的登录身份发请求；计算脚本在后台运行。只导入你信任来源的文件。`,
+      buttons: ['信任并导入', '取消'],
+      defaultId: 1,
+      cancelId: 1,
+    });
+    return answer.response === 0;
   }
 
   /** 导出方案；方案中有已填写的密码类变量时询问是否包含。取消返回 null */
@@ -891,6 +915,7 @@ export class AppController {
 
   /** 应用退出：结束计算进程与浏览器 */
   async shutdown(): Promise<void> {
+    this.packStore?.close();
     this.computeHost.dispose();
     this.tryHost.dispose();
     await this.closeBrowser();
@@ -909,6 +934,11 @@ export class AppController {
     const dir = join(this.dataDir, 'logs');
     await mkdir(dir, { recursive: true });
     const err = await shell.openPath(dir);
+    if (err) throw new Error(err);
+  }
+
+  async openPackFolder(id?: string): Promise<void> {
+    const err = await shell.openPath(id ? this.packs.folder(id) : this.packs.dir);
     if (err) throw new Error(err);
   }
 

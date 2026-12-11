@@ -18,13 +18,13 @@ import { z } from 'zod';
 import type { LoadResult } from './config-store';
 import { loadConfigFile, saveConfigFile, writeJsonAtomic } from './config-store';
 import type { SchemeMeta, WorkspaceState } from '../shared/ipc';
-import { AppConfigSchema, createDefaultConfig, PackSchema, type AppConfig, type Pack } from '../shared/types';
+import { createDefaultConfig, type AppConfig, type Pack } from '../shared/types';
 import { mapSecrets, SecretBox } from './secrets';
+import { EXPORT_FORMAT, parseSchemeFile, type SchemeFileData } from '../shared/scheme-file';
 
 const INDEX_FILE = 'app.json';
 const SCHEMES_DIR = 'schemes';
 export const SCHEME_ID = /^[a-z0-9]{6,32}$/;
-export const EXPORT_FORMAT = 'snoopy-scheme';
 const MAX_NAME = 40;
 
 const IndexSchema = z.object({
@@ -34,15 +34,7 @@ const IndexSchema = z.object({
 });
 type Index = z.infer<typeof IndexSchema>;
 
-const ExportSchema = z.object({
-  format: z.literal(EXPORT_FORMAT),
-  version: z.literal(1),
-  name: z.string(),
-  config: AppConfigSchema,
-  /** 方案用到的包 */
-  packs: z.array(PackSchema).default([]),
-});
-export type SchemeFile = z.infer<typeof ExportSchema> & { path: string };
+export type SchemeFile = SchemeFileData & { path: string };
 
 /** 读出导出的方案文件 */
 export async function readSchemeFile(path: string): Promise<SchemeFile> {
@@ -52,9 +44,7 @@ export async function readSchemeFile(path: string): Promise<SchemeFile> {
   } catch (e) {
     throw new Error(`无法读取方案文件：${(e as Error).message}`);
   }
-  const parsed = ExportSchema.safeParse(json);
-  if (!parsed.success) throw new Error(`方案文件格式不符：\n${z.prettifyError(parsed.error)}`);
-  return { ...parsed.data, path };
+  return { ...parseSchemeFile(json), path };
 }
 
 const newId = () => randomBytes(6).toString('hex');

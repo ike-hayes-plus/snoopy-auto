@@ -37,6 +37,7 @@ const api: SnoopyApi = {
   setViewHidden: (hidden) => ipcRenderer.send(IPC.setViewHidden, hidden),
   onLogs: (cb) => subscribe(IPC.evLogs, cb),
   openLogDir: () => ipcRenderer.invoke(IPC.openLogDir),
+  openPackFolder: (id) => ipcRenderer.invoke(IPC.openPackFolder, id),
   onBeforeClose: (cb) => subscribe(IPC.evBeforeClose, cb),
   getRuntimeData: () => ipcRenderer.invoke(IPC.getRuntimeData),
   deleteRuntimeData: (key) => ipcRenderer.invoke(IPC.deleteRuntimeData, key),

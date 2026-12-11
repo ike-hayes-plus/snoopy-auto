@@ -103,6 +103,9 @@ export function readPlan(ctx: Pick<RunContext, 'config' | 'data'>, step: { key: 
   return items;
 }
 
+/** 拟人滚动没生效、改用脚本滚动的提示：每次运行只写一次 */
+const scrollFallbackWarned = new WeakSet<RunContext>();
+
 export async function executeStep(ctx: RunContext, step: Step, guard: PopupGuard): Promise<void> {
   const guardOn = popupEnabled(ctx, step.autoClosePopup);
   const sweep = async () => {
@@ -178,21 +181,36 @@ export async function executeStep(ctx: RunContext, step: Step, guard: PopupGuard
 
     case 'scroll': {
       const container = step.containerId ? findDom(ctx, step.containerId) : null;
+      /** 在滚动目标里执行（容器元素，或页面 / 入口框架的滚动元素） */
+      const onTarget = async <T,>(fn: (el: Element, d: number) => T): Promise<T> => {
+        if (container) return domLocator(ctx, container).evaluate(fn, step.distance, { timeout: step.timeoutMs });
+        // 不指定容器：滚动页面；包里的流程滚动入口框架
+        const frame = step.framePath.length ? await resolveFrame(ctx.page, step.framePath) : ctx.page.mainFrame();
+        if (!frame) throw new Error(`要滚动的框架（${step.framePath.join(' → ')}）还没有出现`);
+        return frame.evaluate(`(${fn.toString()})(document.scrollingElement ?? document.documentElement, ${step.distance})`) as Promise<T>;
+      };
+      const scriptScroll = () => onTarget((el, d) => el.scrollBy(0, d));
       const scrollOnce = async () => {
         await sweep();
-        if (humanized(ctx.config)) {
-          // 拟人：合成滚轮 / 手指滑动，页面收到真实的输入事件
-          const k = ctx.pointerScale();
-          const p = await scrollPoint(ctx, container, container ? [] : step.framePath);
-          await humanScroll(ctx, p.x * k, p.y * k, step.distance, k);
-        } else if (container) {
-          await domLocator(ctx, container).evaluate((el, d) => el.scrollBy(0, d), step.distance, { timeout: step.timeoutMs });
-        } else {
-          // 不指定容器：滚动页面；包里的流程滚动入口框架
-          const frame = step.framePath.length ? await resolveFrame(ctx.page, step.framePath) : ctx.page.mainFrame();
-          if (!frame) throw new Error(`要滚动的框架（${step.framePath.join(' → ')}）还没有出现`);
-          await frame.evaluate((d) => (document.scrollingElement ?? document.documentElement).scrollBy(0, d), step.distance);
+        if (!humanized(ctx.config)) return scriptScroll();
+        // 拟人：合成滚轮 / 手指滑动，页面收到真实的输入事件
+        const position = () => onTarget((el) => ({ top: el.scrollTop, max: el.scrollHeight - el.clientHeight }));
+        const before = await position();
+        const k = ctx.pointerScale();
+        const p = await scrollPoint(ctx, container, container ? [] : step.framePath);
+        await humanScroll(ctx, p.x * k, p.y * k, step.distance, k);
+        // 有的环境（如 Windows 无头 Chrome 的触摸手势）合成了也不滚：还有余地却没动时改用脚本滚动
+        const room = step.distance > 0 ? before.top < before.max - 1 : before.top > 1;
+        if (!room) return;
+        for (let i = 0; i < 5; i++) {
+          if (Math.abs((await position()).top - before.top) >= 1) return;
+          await sleep(ctx, 100);
         }
+        if (!scrollFallbackWarned.has(ctx)) {
+          scrollFallbackWarned.add(ctx);
+          ctx.log('warn', '拟人滚动在当前浏览器里没有生效，改用脚本滚动（页面收不到滚轮 / 触摸事件）');
+        }
+        await scriptScroll();
       };
       if (!step.until) return scrollOnce();
       for (let n = 0; ; n++) {

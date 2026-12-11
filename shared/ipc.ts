@@ -183,6 +183,8 @@ export interface SnoopyApi {
   onLogs(cb: (entries: LogEntry[]) => void): () => void;
   /** 在文件管理器中打开日志目录 */
   openLogDir(): Promise<void>;
+  /** 在系统文件管理器里打开包的文件夹；不给 id 时打开 packs 目录 */
+  openPackFolder(id?: string): Promise<void>;
   onRunnerState(cb: (state: RunnerState) => void): () => void;
   onBrowserState(cb: (state: BrowserState) => void): () => void;
   onOverlayEvent(cb: (e: OverlayEvent) => void): () => void;
@@ -255,6 +257,7 @@ export const IPC = {
   // 主进程 → 渲染进程事件
   evLogs: 'event:logs',
   openLogDir: 'log:open-dir',
+  openPackFolder: 'pack:open-folder',
   evRunnerState: 'event:runner-state',
   evBrowserState: 'event:browser-state',
   evOverlay: 'event:overlay',

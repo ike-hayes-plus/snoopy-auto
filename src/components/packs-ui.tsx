@@ -1,7 +1,7 @@
 /**
  * 包相关的界面小件：包名标记、只读包裹、按变量类型输入取值、给包变量设值。
  */
-import { AlertTriangle, Copy, Package, Plus, Trash2, X } from 'lucide-react';
+import { AlertTriangle, Copy, FolderOpen, Package, Plus, Trash2, X } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import type { PackIssue } from '../../shared/packs';
 import { PACK_ID, type AppConfig, type PackInfo, type Variable } from '../../shared/types';
@@ -184,7 +184,17 @@ export function PacksManager({ onEdit }: { onEdit(): void }) {
       </div>
 
       <div className="space-y-1.5">
-        <h3 className="text-[13px] font-semibold text-slate-200">全部包</h3>
+        <div className="flex items-center gap-2">
+          <h3 className="text-[13px] font-semibold text-slate-200">全部包</h3>
+          <button
+            type="button"
+            className="ml-auto text-[11px] text-slate-400 hover:text-slate-200"
+            title="每个包是 packs 目录下的一个文件夹（pack.json + scripts/ 里的脚本文件），可以直接改文件、放进 git；把包文件夹放进来（如 git clone）或改了文件，应用会自动重新读入"
+            onClick={() => void run(() => api().openPackFolder())}
+          >
+            打开 packs 目录
+          </button>
+        </div>
         {packs.map((p) => (
           <div key={p.pack.id} className="flex items-center gap-2 rounded-md border border-line/70 bg-black/15 px-2 py-1.5">
             <div className="min-w-0 flex-1">
@@ -205,6 +215,9 @@ export function PacksManager({ onEdit }: { onEdit(): void }) {
             >
               编辑
             </Button>
+            <IconButton title="打开包的文件夹（直接改文件，保存后自动重新读入）" onClick={() => void run(() => api().openPackFolder(p.pack.id))}>
+              <FolderOpen size={14} />
+            </IconButton>
             <IconButton title="复制（当前方案引用着它时改为引用副本）" disabled={busy} onClick={() => void copy(p)}>
               <Copy size={14} />
             </IconButton>
@@ -212,7 +225,7 @@ export function PacksManager({ onEdit }: { onEdit(): void }) {
               title="删除"
               disabled={busy}
               onClick={() =>
-                confirm(`删除包「${p.pack.name}」？\n引用它的方案会提示“包不存在”。文件会改名保留在 packs 目录中，可手动找回。`) && void run(() => api().deletePack(p.pack.id))
+                confirm(`删除包「${p.pack.name}」？\n引用它的方案会提示“包不存在”。文件夹会改名保留在 packs 目录中，可手动找回。`) && void run(() => api().deletePack(p.pack.id))
               }
             >
               <Trash2 size={14} />
@@ -221,7 +234,7 @@ export function PacksManager({ onEdit }: { onEdit(): void }) {
         ))}
         <div className="flex items-start gap-2">
           <Field label="新包 id" error={idIssue}>
-            <Input aria-label="新包 id" className="w-36 font-mono" placeholder="db-duobao" value={newId} onChange={(e) => setNewId(e.target.value.trim())} />
+            <Input aria-label="新包 id" className="w-36 font-mono" placeholder="shop-login" value={newId} onChange={(e) => setNewId(e.target.value.trim())} />
           </Field>
           <Field label="名称">
             <Input aria-label="新包名称" placeholder="如：商城登录" value={newName} onChange={(e) => setNewName(e.target.value)} />

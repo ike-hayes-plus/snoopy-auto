@@ -1,0 +1,65 @@
+{
+  "format": "snoopy-scheme",
+  "version": 1,
+  "name": "示例：登录后搜索",
+  "config": {
+    "browser": { "pageMode": "web", "viewport": { "width": 1280, "height": 800 }, "url": "{{网址}}" },
+    "variables": [
+      { "id": "v-url", "name": "网址", "kind": "url", "value": "https://shop.example.com/login" },
+      { "id": "v-user", "name": "账号", "value": "" },
+      { "id": "v-pass", "name": "密码", "kind": "secret", "value": "" },
+      { "id": "v-keyword", "name": "关键词", "value": "耳机" }
+    ],
+    "domComponents": [
+      { "id": "c-user", "name": "账号输入框", "selector": "input[name=\"username\"]", "binding": { "pattern": "/login", "matchMode": "prefix" } },
+      { "id": "c-pass", "name": "密码输入框", "selector": "input[type=\"password\"]", "binding": { "pattern": "/login", "matchMode": "prefix" } },
+      { "id": "c-submit", "name": "登录按钮", "selector": "form button[type=\"submit\"]", "binding": { "pattern": "/login", "matchMode": "prefix" } },
+      { "id": "c-avatar", "name": "用户头像", "selector": "header .user-avatar" },
+      { "id": "c-search", "name": "搜索框", "selector": "header input[type=\"search\"]" },
+      { "id": "c-results", "name": "搜索结果", "selector": "main .result-list" },
+      { "id": "c-cookie-ok", "name": "Cookie 提示的同意按钮", "selector": "#cookie-banner button.accept" }
+    ],
+    "popup": {
+      "autoClose": true,
+      "rules": [
+        {
+          "id": "p-cookie",
+          "name": "Cookie 提示",
+          "detect": { "kind": "domVisible", "componentId": "c-cookie-ok" },
+          "close": { "kind": "click", "target": { "kind": "dom", "componentId": "c-cookie-ok" } }
+        }
+      ]
+    },
+    "flows": [
+      {
+        "id": "f-login",
+        "name": "登录",
+        "steps": [
+          { "id": "s1", "name": "打开登录页", "type": "navigate", "url": "{{网址}}" },
+          { "id": "s2", "name": "填账号", "type": "input", "componentId": "c-user", "value": "{{账号}}" },
+          { "id": "s3", "name": "填密码", "type": "input", "componentId": "c-pass", "value": "{{密码}}" },
+          { "id": "s4", "name": "点登录", "type": "click", "target": { "kind": "dom", "componentId": "c-submit" } },
+          { "id": "s5", "name": "等登录成功", "type": "wait", "condition": { "kind": "domVisible", "componentId": "c-avatar" }, "timeoutMs": 15000 }
+        ]
+      },
+      {
+        "id": "f-main",
+        "name": "登录后搜索",
+        "steps": [
+          { "id": "m1", "name": "没登录时先登录", "type": "runFlow", "flowId": "f-login", "runIf": { "kind": "domVisible", "componentId": "c-avatar", "negate": true } },
+          { "id": "m2", "name": "输入关键词", "type": "input", "componentId": "c-search", "value": "{{关键词}}" },
+          { "id": "m3", "name": "回车搜索", "type": "pressKey", "key": "Enter" },
+          {
+            "id": "m4",
+            "name": "等结果出现",
+            "type": "wait",
+            "condition": { "kind": "domText", "componentId": "c-results", "pattern": "{{关键词}}", "matchMode": "contains" },
+            "onFailure": { "policy": "retry", "retries": 2 }
+          },
+          { "id": "m5", "name": "截图留证", "type": "screenshot" }
+        ]
+      }
+    ],
+    "activeFlowId": "f-main"
+  }
+}

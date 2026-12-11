@@ -1,0 +1,2098 @@
+{
+  "title": "方案文件（snoopy-scheme）",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "format": {
+      "type": "string",
+      "const": "snoopy-scheme"
+    },
+    "version": {
+      "type": "number",
+      "const": 1
+    },
+    "name": {
+      "type": "string"
+    },
+    "config": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "default": 1,
+          "type": "number",
+          "const": 1
+        },
+        "browser": {
+          "default": {},
+          "type": "object",
+          "properties": {
+            "kind": {
+              "default": "builtin",
+              "type": "string",
+              "enum": [
+                "builtin",
+                "chrome"
+              ]
+            },
+            "pageMode": {
+              "default": "h5",
+              "type": "string",
+              "enum": [
+                "h5",
+                "web"
+              ]
+            },
+            "viewport": {
+              "default": {
+                "width": 390,
+                "height": 844
+              },
+              "type": "object",
+              "properties": {
+                "width": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "height": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "width",
+                "height"
+              ]
+            },
+            "responsive": {
+              "default": false,
+              "type": "boolean"
+            },
+            "url": {
+              "default": "",
+              "type": "string"
+            },
+            "network": {
+              "default": {},
+              "type": "object",
+              "properties": {
+                "proxies": {
+                  "default": [],
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "$ref": "#/$defs/__schema0"
+                      },
+                      "name": {
+                        "default": "",
+                        "type": "string"
+                      },
+                      "proxy": {
+                        "default": "",
+                        "type": "string"
+                      },
+                      "username": {
+                        "default": "",
+                        "type": "string"
+                      },
+                      "password": {
+                        "default": "",
+                        "type": "string"
+                      },
+                      "bypass": {
+                        "default": "",
+                        "type": "string"
+                      },
+                      "expectCountry": {
+                        "default": "",
+                        "type": "string"
+                      },
+                      "timezone": {
+                        "default": "",
+                        "type": "string"
+                      },
+                      "language": {
+                        "default": "",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id"
+                    ]
+                  }
+                },
+                "activeProxyId": {
+                  "default": "",
+                  "type": "string"
+                },
+                "ipCheckUrl": {
+                  "default": "https://ipinfo.io/json",
+                  "type": "string"
+                }
+              }
+            },
+            "antiDetect": {
+              "default": false,
+              "type": "boolean"
+            }
+          }
+        },
+        "showMarkers": {
+          "default": true,
+          "type": "boolean"
+        },
+        "popup": {
+          "default": {},
+          "type": "object",
+          "properties": {
+            "autoClose": {
+              "default": true,
+              "type": "boolean"
+            },
+            "rules": {
+              "default": [],
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/__schema1"
+              }
+            }
+          }
+        },
+        "variables": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/__schema12"
+          }
+        },
+        "domComponents": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/__schema13"
+          }
+        },
+        "canvasRegions": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/__schema14"
+          }
+        },
+        "dialogs": {
+          "default": {},
+          "type": "object",
+          "properties": {
+            "policy": {
+              "default": "accept",
+              "type": "string",
+              "enum": [
+                "accept",
+                "dismiss",
+                "fail"
+              ]
+            },
+            "promptText": {
+              "default": "",
+              "type": "string"
+            }
+          }
+        },
+        "flows": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/__schema18"
+          }
+        },
+        "scripts": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/__schema27"
+          }
+        },
+        "keepAlive": {
+          "default": {},
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "default": false,
+              "type": "boolean"
+            },
+            "intervalMs": {
+              "default": 600000,
+              "type": "integer",
+              "minimum": 10000,
+              "maximum": 9007199254740991
+            },
+            "action": {
+              "default": "request",
+              "type": "string",
+              "enum": [
+                "request",
+                "script"
+              ]
+            },
+            "url": {
+              "default": "",
+              "type": "string"
+            },
+            "scriptId": {
+              "default": "",
+              "type": "string",
+              "ref": "script"
+            },
+            "failOnRedirect": {
+              "default": true,
+              "type": "boolean"
+            }
+          }
+        },
+        "accounts": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/__schema0"
+              },
+              "name": {
+                "default": "",
+                "type": "string"
+              },
+              "enabled": {
+                "default": true,
+                "type": "boolean"
+              },
+              "values": {
+                "default": {},
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "id"
+            ]
+          }
+        },
+        "activeAccountId": {
+          "type": "string"
+        },
+        "notifications": {
+          "default": true,
+          "type": "boolean"
+        },
+        "observeMode": {
+          "default": false,
+          "type": "boolean"
+        },
+        "activeFlowId": {
+          "type": "string"
+        },
+        "packs": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "framePath": {
+                "default": [],
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            },
+            "required": [
+              "id"
+            ]
+          }
+        }
+      }
+    },
+    "packs": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,39}$"
+          },
+          "name": {
+            "default": "",
+            "type": "string"
+          },
+          "description": {
+            "default": "",
+            "type": "string"
+          },
+          "requires": {
+            "default": [],
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "variables": {
+            "default": [],
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/__schema12"
+            }
+          },
+          "scripts": {
+            "default": [],
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/__schema27"
+            }
+          },
+          "domComponents": {
+            "default": [],
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/__schema13"
+            }
+          },
+          "canvasRegions": {
+            "default": [],
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/__schema14"
+            }
+          },
+          "popupRules": {
+            "default": [],
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/__schema1"
+            }
+          },
+          "flows": {
+            "default": [],
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/__schema18"
+            }
+          },
+          "datasets": {
+            "default": [],
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "panel": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "default": "",
+                "type": "string"
+              },
+              "sections": {
+                "default": [],
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "title": {
+                      "default": "",
+                      "type": "string"
+                    },
+                    "controls": {
+                      "default": [],
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "paramsOf": {
+                      "default": "",
+                      "type": "string"
+                    },
+                    "observeToggle": {
+                      "default": false,
+                      "type": "boolean"
+                    },
+                    "readouts": {
+                      "default": [],
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "label": {
+                            "default": "",
+                            "type": "string"
+                          },
+                          "data": {
+                            "type": "string"
+                          },
+                          "fields": {
+                            "default": [],
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "required": [
+                          "data"
+                        ]
+                      }
+                    },
+                    "stats": {
+                      "type": "object",
+                      "properties": {
+                        "dataset": {
+                          "type": "string"
+                        },
+                        "value": {
+                          "default": "",
+                          "type": "string"
+                        },
+                        "label": {
+                          "default": "",
+                          "type": "string"
+                        },
+                        "groupBy": {
+                          "default": "",
+                          "type": "string"
+                        },
+                        "filter": {
+                          "type": "object",
+                          "properties": {
+                            "field": {
+                              "type": "string"
+                            },
+                            "value": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "field",
+                            "value"
+                          ]
+                        },
+                        "chart": {
+                          "default": false,
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "dataset"
+                      ]
+                    }
+                  }
+                }
+              },
+              "actions": {
+                "default": [],
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "label": {
+                      "type": "string"
+                    },
+                    "run": {
+                      "type": "string",
+                      "enum": [
+                        "start",
+                        "stop"
+                      ]
+                    },
+                    "runScript": {
+                      "default": "",
+                      "type": "string",
+                      "ref": "script"
+                    },
+                    "setVariable": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "value": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "value"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "label"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "required": [
+          "id"
+        ]
+      }
+    }
+  },
+  "required": [
+    "format",
+    "version",
+    "name",
+    "config"
+  ],
+  "$defs": {
+    "__schema0": {
+      "type": "string",
+      "minLength": 1
+    },
+    "__schema1": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/__schema0"
+        },
+        "name": {
+          "default": "",
+          "type": "string"
+        },
+        "enabled": {
+          "default": true,
+          "type": "boolean"
+        },
+        "detect": {
+          "$ref": "#/$defs/__schema2"
+        },
+        "close": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "click"
+                },
+                "target": {
+                  "$ref": "#/$defs/__schema11"
+                }
+              },
+              "required": [
+                "kind",
+                "target"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "const": "key"
+                },
+                "key": {
+                  "default": "",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "kind"
+              ]
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "detect",
+        "close"
+      ]
+    },
+    "__schema2": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "domVisible"
+            },
+            "componentId": {
+              "default": "",
+              "type": "string",
+              "ref": "component"
+            },
+            "negate": {
+              "$ref": "#/$defs/__schema3"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "domText"
+            },
+            "componentId": {
+              "default": "",
+              "type": "string",
+              "ref": "component"
+            },
+            "pattern": {
+              "type": "string"
+            },
+            "matchMode": {
+              "default": "equals",
+              "type": "string",
+              "enum": [
+                "equals",
+                "contains",
+                "regex"
+              ]
+            },
+            "negate": {
+              "$ref": "#/$defs/__schema3"
+            }
+          },
+          "required": [
+            "kind",
+            "pattern"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "urlMatch"
+            },
+            "binding": {
+              "$ref": "#/$defs/__schema4"
+            },
+            "negate": {
+              "$ref": "#/$defs/__schema3"
+            }
+          },
+          "required": [
+            "kind",
+            "binding"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "canvasReady"
+            },
+            "regionId": {
+              "default": "",
+              "type": "string",
+              "ref": "region"
+            },
+            "negate": {
+              "$ref": "#/$defs/__schema3"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "regionColor"
+            },
+            "regionId": {
+              "default": "",
+              "type": "string",
+              "ref": "region"
+            },
+            "color": {
+              "default": "",
+              "type": "string",
+              "pattern": "^(#[0-9a-fA-F]{6})?$"
+            },
+            "tolerance": {
+              "default": 40,
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 255
+            },
+            "minRatio": {
+              "default": 0.5,
+              "type": "number",
+              "minimum": 0.01,
+              "maximum": 1
+            },
+            "negate": {
+              "$ref": "#/$defs/__schema3"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "data"
+            },
+            "key": {
+              "$ref": "#/$defs/__schema7"
+            },
+            "path": {
+              "$ref": "#/$defs/__schema8"
+            },
+            "op": {
+              "$ref": "#/$defs/__schema9"
+            },
+            "value": {
+              "$ref": "#/$defs/__schema10"
+            },
+            "negate": {
+              "$ref": "#/$defs/__schema3"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "script"
+            },
+            "expression": {
+              "default": "",
+              "type": "string"
+            },
+            "framePath": {
+              "$ref": "#/$defs/__schema5"
+            },
+            "negate": {
+              "$ref": "#/$defs/__schema3"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        }
+      ]
+    },
+    "__schema3": {
+      "default": false,
+      "type": "boolean"
+    },
+    "__schema4": {
+      "type": "object",
+      "properties": {
+        "pattern": {
+          "default": "",
+          "type": "string"
+        },
+        "matchMode": {
+          "default": "exact",
+          "type": "string",
+          "enum": [
+            "exact",
+            "prefix",
+            "contains",
+            "wildcard",
+            "regex"
+          ]
+        },
+        "ignoreQuery": {
+          "default": true,
+          "type": "boolean"
+        },
+        "framePath": {
+          "$ref": "#/$defs/__schema5"
+        }
+      }
+    },
+    "__schema5": {
+      "default": [],
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/__schema6"
+      },
+      "frame": true
+    },
+    "__schema6": {
+      "type": "string",
+      "minLength": 1
+    },
+    "__schema7": {
+      "default": "",
+      "type": "string"
+    },
+    "__schema8": {
+      "default": "",
+      "type": "string"
+    },
+    "__schema9": {
+      "default": "exists",
+      "type": "string",
+      "enum": [
+        "exists",
+        "equals",
+        "contains",
+        "regex",
+        "gt",
+        "gte",
+        "lt",
+        "lte"
+      ]
+    },
+    "__schema10": {
+      "default": "",
+      "type": "string"
+    },
+    "__schema11": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "dom"
+            },
+            "componentId": {
+              "default": "",
+              "type": "string",
+              "ref": "component"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "canvas"
+            },
+            "regionId": {
+              "default": "",
+              "type": "string",
+              "ref": "region"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        }
+      ]
+    },
+    "__schema12": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/__schema0"
+        },
+        "name": {
+          "default": "",
+          "type": "string"
+        },
+        "value": {
+          "default": "",
+          "type": "string"
+        },
+        "kind": {
+          "default": "text",
+          "type": "string",
+          "enum": [
+            "text",
+            "url",
+            "secret",
+            "number",
+            "select",
+            "library"
+          ]
+        },
+        "min": {
+          "type": "number"
+        },
+        "max": {
+          "type": "number"
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "prefix": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "__schema13": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/__schema0"
+        },
+        "name": {
+          "default": "",
+          "type": "string"
+        },
+        "framePath": {
+          "$ref": "#/$defs/__schema5"
+        },
+        "selector": {
+          "default": "",
+          "type": "string"
+        },
+        "binding": {
+          "default": {},
+          "$ref": "#/$defs/__schema4"
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "__schema14": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/__schema0"
+        },
+        "name": {
+          "default": "",
+          "type": "string"
+        },
+        "color": {
+          "default": "#22c55e",
+          "type": "string"
+        },
+        "showMarker": {
+          "default": true,
+          "type": "boolean"
+        },
+        "framePath": {
+          "$ref": "#/$defs/__schema5"
+        },
+        "canvasSelector": {
+          "default": "canvas",
+          "type": "string"
+        },
+        "binding": {
+          "default": {},
+          "$ref": "#/$defs/__schema4"
+        },
+        "rect": {
+          "type": "object",
+          "properties": {
+            "x": {
+              "$ref": "#/$defs/__schema15"
+            },
+            "y": {
+              "$ref": "#/$defs/__schema15"
+            },
+            "w": {
+              "$ref": "#/$defs/__schema16"
+            },
+            "h": {
+              "$ref": "#/$defs/__schema17"
+            }
+          },
+          "required": [
+            "x",
+            "y",
+            "w",
+            "h"
+          ]
+        },
+        "clickPoint": {
+          "default": {
+            "x": 0.5,
+            "y": 0.5
+          },
+          "type": "object",
+          "properties": {
+            "x": {
+              "$ref": "#/$defs/__schema15"
+            },
+            "y": {
+              "$ref": "#/$defs/__schema15"
+            }
+          },
+          "required": [
+            "x",
+            "y"
+          ]
+        },
+        "captureSize": {
+          "type": "object",
+          "properties": {
+            "width": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "height": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            }
+          },
+          "required": [
+            "width",
+            "height"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "rect"
+      ]
+    },
+    "__schema15": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "__schema16": {
+      "exclusiveMinimum": 0,
+      "$ref": "#/$defs/__schema15"
+    },
+    "__schema17": {
+      "exclusiveMinimum": 0,
+      "$ref": "#/$defs/__schema15"
+    },
+    "__schema18": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/__schema0"
+        },
+        "name": {
+          "default": "",
+          "type": "string"
+        },
+        "steps": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "$ref": "#/$defs/__schema0"
+                  },
+                  "name": {
+                    "$ref": "#/$defs/__schema19"
+                  },
+                  "enabled": {
+                    "$ref": "#/$defs/__schema20"
+                  },
+                  "autoClosePopup": {
+                    "$ref": "#/$defs/__schema21"
+                  },
+                  "timeoutMs": {
+                    "$ref": "#/$defs/__schema22"
+                  },
+                  "onFailure": {
+                    "$ref": "#/$defs/__schema23"
+                  },
+                  "runIf": {
+                    "$ref": "#/$defs/__schema24"
+                  },
+                  "observed": {
+                    "$ref": "#/$defs/__schema25"
+                  },
+                  "onceKey": {
+                    "$ref": "#/$defs/__schema26"
+                  },
+                  "type": {
+                    "type": "string",
+                    "const": "navigate"
+                  },
+                  "url": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "type",
+                  "url"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "$ref": "#/$defs/__schema0"
+                  },
+                  "name": {
+                    "$ref": "#/$defs/__schema19"
+                  },
+                  "enabled": {
+                    "$ref": "#/$defs/__schema20"
+                  },
+                  "autoClosePopup": {
+                    "$ref": "#/$defs/__schema21"
+                  },
+                  "timeoutMs": {
+                    "$ref": "#/$defs/__schema22"
+                  },
+                  "onFailure": {
+                    "$ref": "#/$defs/__schema23"
+                  },
+                  "runIf": {
+                    "$ref": "#/$defs/__schema24"
+                  },
+                  "observed": {
+                    "$ref": "#/$defs/__schema25"
+                  },
+                  "onceKey": {
+                    "$ref": "#/$defs/__schema26"
+                  },
+                  "type": {
+                    "type": "string",
+                    "const": "click"
+                  },
+                  "target": {
+                    "$ref": "#/$defs/__schema11"
+                  }
+                },
+                "required": [
+                  "id",
+                  "type",
+                  "target"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "$ref": "#/$defs/__schema0"
+                  },
+                  "name": {
+                    "$ref": "#/$defs/__schema19"
+                  },
+                  "enabled": {
+                    "$ref": "#/$defs/__schema20"
+                  },
+                  "autoClosePopup": {
+                    "$ref": "#/$defs/__schema21"
+                  },
+                  "timeoutMs": {
+                    "$ref": "#/$defs/__schema22"
+                  },
+                  "onFailure": {
+                    "$ref": "#/$defs/__schema23"
+                  },
+                  "runIf": {
+                    "$ref": "#/$defs/__schema24"
+                  },
+                  "observed": {
+                    "$ref": "#/$defs/__schema25"
+                  },
+                  "onceKey": {
+                    "$ref": "#/$defs/__schema26"
+                  },
+                  "type": {
+                    "type": "string",
+                    "const": "input"
+                  },
+                  "componentId": {
+                    "default": "",
+                    "type": "string",
+                    "ref": "component"
+                  },
+                  "value": {
+                    "default": "",
+                    "type": "string"
+                  },
+                  "clear": {
+                    "default": true,
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "id",
+                  "type"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "$ref": "#/$defs/__schema0"
+                  },
+                  "name": {
+                    "$ref": "#/$defs/__schema19"
+                  },
+                  "enabled": {
+                    "$ref": "#/$defs/__schema20"
+                  },
+                  "autoClosePopup": {
+                    "$ref": "#/$defs/__schema21"
+                  },
+                  "timeoutMs": {
+                    "$ref": "#/$defs/__schema22"
+                  },
+                  "onFailure": {
+                    "$ref": "#/$defs/__schema23"
+                  },
+                  "runIf": {
+                    "$ref": "#/$defs/__schema24"
+                  },
+                  "observed": {
+                    "$ref": "#/$defs/__schema25"
+                  },
+                  "onceKey": {
+                    "$ref": "#/$defs/__schema26"
+                  },
+                  "type": {
+                    "type": "string",
+                    "const": "wait"
+                  },
+                  "condition": {
+                    "$ref": "#/$defs/__schema2"
+                  },
+                  "pollIntervalMs": {
+                    "default": 300,
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "id",
+                  "type",
+                  "condition"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "$ref": "#/$defs/__schema0"
+                  },
+                  "name": {
+                    "$ref": "#/$defs/__schema19"
+                  },
+                  "enabled": {
+                    "$ref": "#/$defs/__schema20"
+                  },
+                  "autoClosePopup": {
+                    "$ref": "#/$defs/__schema21"
+                  },
+                  "timeoutMs": {
+                    "$ref": "#/$defs/__schema22"
+                  },
+                  "onFailure": {
+                    "$ref": "#/$defs/__schema23"
+                  },
+                  "runIf": {
+                    "$ref": "#/$defs/__schema24"
+                  },
+                  "observed": {
+                    "$ref": "#/$defs/__schema25"
+                  },
+                  "onceKey": {
+                    "$ref": "#/$defs/__schema26"
+                  },
+                  "type": {
+                    "type": "string",
+                    "const": "assert"
+                  },
+                  "condition": {
+                    "$ref": "#/$defs/__schema2"
+                  }
+                },
+                "required": [
+                  "id",
+                  "type",
+                  "condition"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "$ref": "#/$defs/__schema0"
+                  },
+                  "name": {
+                    "$ref": "#/$defs/__schema19"
+                  },
+                  "enabled": {
+                    "$ref": "#/$defs/__schema20"
+                  },
+                  "autoClosePopup": {
+                    "$ref": "#/$defs/__schema21"
+                  },
+                  "timeoutMs": {
+                    "$ref": "#/$defs/__schema22"
+                  },
+                  "onFailure": {
+                    "$ref": "#/$defs/__schema23"
+                  },
+                  "runIf": {
+                    "$ref": "#/$defs/__schema24"
+                  },
+                  "observed": {
+                    "$ref": "#/$defs/__schema25"
+                  },
+                  "onceKey": {
+                    "$ref": "#/$defs/__schema26"
+                  },
+                  "type": {
+                    "type": "string",
+                    "const": "sleep"
+                  },
+                  "durationMs": {
+                    "default": 1000,
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "maxDurationMs": {
+                    "default": 0,
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "id",
+                  "type"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "$ref": "#/$defs/__schema0"
+                  },
+                  "name": {
+                    "$ref": "#/$defs/__schema19"
+                  },
+                  "enabled": {
+                    "$ref": "#/$defs/__schema20"
+                  },
+                  "autoClosePopup": {
+                    "$ref": "#/$defs/__schema21"
+                  },
+                  "timeoutMs": {
+                    "$ref": "#/$defs/__schema22"
+                  },
+                  "onFailure": {
+                    "$ref": "#/$defs/__schema23"
+                  },
+                  "runIf": {
+                    "$ref": "#/$defs/__schema24"
+                  },
+                  "observed": {
+                    "$ref": "#/$defs/__schema25"
+                  },
+                  "onceKey": {
+                    "$ref": "#/$defs/__schema26"
+                  },
+                  "type": {
+                    "type": "string",
+                    "const": "scroll"
+                  },
+                  "containerId": {
+                    "default": "",
+                    "type": "string",
+                    "ref": "component"
+                  },
+                  "framePath": {
+                    "$ref": "#/$defs/__schema5"
+                  },
+                  "distance": {
+                    "default": 600,
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "until": {
+                    "$ref": "#/$defs/__schema2"
+                  },
+                  "maxTimes": {
+                    "default": 20,
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  "intervalMs": {
+                    "default": 300,
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "id",
+                  "type"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "$ref": "#/$defs/__schema0"
+                  },
+                  "name": {
+                    "$ref": "#/$defs/__schema19"
+                  },
+                  "enabled": {
+                    "$ref": "#/$defs/__schema20"
+                  },
+                  "autoClosePopup": {
+                    "$ref": "#/$defs/__schema21"
+                  },
+                  "timeoutMs": {
+                    "$ref": "#/$defs/__schema22"
+                  },
+                  "onFailure": {
+                    "$ref": "#/$defs/__schema23"
+                  },
+                  "runIf": {
+                    "$ref": "#/$defs/__schema24"
+                  },
+                  "observed": {
+                    "$ref": "#/$defs/__schema25"
+                  },
+                  "onceKey": {
+                    "$ref": "#/$defs/__schema26"
+                  },
+                  "type": {
+                    "type": "string",
+                    "const": "pressKey"
+                  },
+                  "key": {
+                    "default": "",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "type"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "$ref": "#/$defs/__schema0"
+                  },
+                  "name": {
+                    "$ref": "#/$defs/__schema19"
+                  },
+                  "enabled": {
+                    "$ref": "#/$defs/__schema20"
+                  },
+                  "autoClosePopup": {
+                    "$ref": "#/$defs/__schema21"
+                  },
+                  "timeoutMs": {
+                    "$ref": "#/$defs/__schema22"
+                  },
+                  "onFailure": {
+                    "$ref": "#/$defs/__schema23"
+                  },
+                  "runIf": {
+                    "$ref": "#/$defs/__schema24"
+                  },
+                  "observed": {
+                    "$ref": "#/$defs/__schema25"
+                  },
+                  "onceKey": {
+                    "$ref": "#/$defs/__schema26"
+                  },
+                  "type": {
+                    "type": "string",
+                    "const": "screenshot"
+                  }
+                },
+                "required": [
+                  "id",
+                  "type"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "$ref": "#/$defs/__schema0"
+                  },
+                  "name": {
+                    "$ref": "#/$defs/__schema19"
+                  },
+                  "enabled": {
+                    "$ref": "#/$defs/__schema20"
+                  },
+                  "autoClosePopup": {
+                    "$ref": "#/$defs/__schema21"
+                  },
+                  "timeoutMs": {
+                    "$ref": "#/$defs/__schema22"
+                  },
+                  "onFailure": {
+                    "$ref": "#/$defs/__schema23"
+                  },
+                  "runIf": {
+                    "$ref": "#/$defs/__schema24"
+                  },
+                  "observed": {
+                    "$ref": "#/$defs/__schema25"
+                  },
+                  "onceKey": {
+                    "$ref": "#/$defs/__schema26"
+                  },
+                  "type": {
+                    "type": "string",
+                    "const": "injectScript"
+                  },
+                  "scriptId": {
+                    "default": "",
+                    "type": "string",
+                    "ref": "script"
+                  },
+                  "saveAs": {
+                    "default": "",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "type"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "$ref": "#/$defs/__schema0"
+                  },
+                  "name": {
+                    "$ref": "#/$defs/__schema19"
+                  },
+                  "enabled": {
+                    "$ref": "#/$defs/__schema20"
+                  },
+                  "autoClosePopup": {
+                    "$ref": "#/$defs/__schema21"
+                  },
+                  "timeoutMs": {
+                    "$ref": "#/$defs/__schema22"
+                  },
+                  "onFailure": {
+                    "$ref": "#/$defs/__schema23"
+                  },
+                  "runIf": {
+                    "$ref": "#/$defs/__schema24"
+                  },
+                  "observed": {
+                    "$ref": "#/$defs/__schema25"
+                  },
+                  "onceKey": {
+                    "$ref": "#/$defs/__schema26"
+                  },
+                  "type": {
+                    "type": "string",
+                    "const": "waitData"
+                  },
+                  "key": {
+                    "$ref": "#/$defs/__schema7"
+                  },
+                  "path": {
+                    "$ref": "#/$defs/__schema8"
+                  },
+                  "op": {
+                    "$ref": "#/$defs/__schema9"
+                  },
+                  "value": {
+                    "$ref": "#/$defs/__schema10"
+                  },
+                  "consume": {
+                    "default": false,
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "id",
+                  "type"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "$ref": "#/$defs/__schema0"
+                  },
+                  "name": {
+                    "$ref": "#/$defs/__schema19"
+                  },
+                  "enabled": {
+                    "$ref": "#/$defs/__schema20"
+                  },
+                  "autoClosePopup": {
+                    "$ref": "#/$defs/__schema21"
+                  },
+                  "timeoutMs": {
+                    "$ref": "#/$defs/__schema22"
+                  },
+                  "onFailure": {
+                    "$ref": "#/$defs/__schema23"
+                  },
+                  "runIf": {
+                    "$ref": "#/$defs/__schema24"
+                  },
+                  "observed": {
+                    "$ref": "#/$defs/__schema25"
+                  },
+                  "onceKey": {
+                    "$ref": "#/$defs/__schema26"
+                  },
+                  "type": {
+                    "type": "string",
+                    "const": "clearData"
+                  },
+                  "key": {
+                    "default": "",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "type"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "$ref": "#/$defs/__schema0"
+                  },
+                  "name": {
+                    "$ref": "#/$defs/__schema19"
+                  },
+                  "enabled": {
+                    "$ref": "#/$defs/__schema20"
+                  },
+                  "autoClosePopup": {
+                    "$ref": "#/$defs/__schema21"
+                  },
+                  "timeoutMs": {
+                    "$ref": "#/$defs/__schema22"
+                  },
+                  "onFailure": {
+                    "$ref": "#/$defs/__schema23"
+                  },
+                  "runIf": {
+                    "$ref": "#/$defs/__schema24"
+                  },
+                  "observed": {
+                    "$ref": "#/$defs/__schema25"
+                  },
+                  "onceKey": {
+                    "$ref": "#/$defs/__schema26"
+                  },
+                  "type": {
+                    "type": "string",
+                    "const": "compute"
+                  },
+                  "scriptId": {
+                    "default": "",
+                    "type": "string",
+                    "ref": "script"
+                  },
+                  "saveAs": {
+                    "default": "",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "type"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "$ref": "#/$defs/__schema0"
+                  },
+                  "name": {
+                    "$ref": "#/$defs/__schema19"
+                  },
+                  "enabled": {
+                    "$ref": "#/$defs/__schema20"
+                  },
+                  "autoClosePopup": {
+                    "$ref": "#/$defs/__schema21"
+                  },
+                  "timeoutMs": {
+                    "$ref": "#/$defs/__schema22"
+                  },
+                  "onFailure": {
+                    "$ref": "#/$defs/__schema23"
+                  },
+                  "runIf": {
+                    "$ref": "#/$defs/__schema24"
+                  },
+                  "observed": {
+                    "$ref": "#/$defs/__schema25"
+                  },
+                  "onceKey": {
+                    "$ref": "#/$defs/__schema26"
+                  },
+                  "type": {
+                    "type": "string",
+                    "const": "clickPlan"
+                  },
+                  "key": {
+                    "default": "decision",
+                    "type": "string"
+                  },
+                  "path": {
+                    "default": "plan",
+                    "type": "string"
+                  },
+                  "intervalMs": {
+                    "default": 300,
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "id",
+                  "type"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "$ref": "#/$defs/__schema0"
+                  },
+                  "name": {
+                    "$ref": "#/$defs/__schema19"
+                  },
+                  "enabled": {
+                    "$ref": "#/$defs/__schema20"
+                  },
+                  "autoClosePopup": {
+                    "$ref": "#/$defs/__schema21"
+                  },
+                  "timeoutMs": {
+                    "$ref": "#/$defs/__schema22"
+                  },
+                  "onFailure": {
+                    "$ref": "#/$defs/__schema23"
+                  },
+                  "runIf": {
+                    "$ref": "#/$defs/__schema24"
+                  },
+                  "observed": {
+                    "$ref": "#/$defs/__schema25"
+                  },
+                  "onceKey": {
+                    "$ref": "#/$defs/__schema26"
+                  },
+                  "type": {
+                    "type": "string",
+                    "const": "runFlow"
+                  },
+                  "flowId": {
+                    "default": "",
+                    "type": "string",
+                    "ref": "flow"
+                  }
+                },
+                "required": [
+                  "id",
+                  "type"
+                ]
+              }
+            ]
+          }
+        },
+        "repeat": {
+          "default": {},
+          "type": "object",
+          "properties": {
+            "mode": {
+              "default": "once",
+              "type": "string",
+              "enum": [
+                "once",
+                "times",
+                "forever"
+              ]
+            },
+            "times": {
+              "default": 1,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "intervalMs": {
+              "default": 0,
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "stopWhen": {
+              "$ref": "#/$defs/__schema2"
+            },
+            "fromStepId": {
+              "default": "",
+              "type": "string",
+              "ref": "step"
+            }
+          }
+        },
+        "unattended": {
+          "default": {},
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "default": false,
+              "type": "boolean"
+            },
+            "rules": {
+              "default": [],
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "$ref": "#/$defs/__schema0"
+                  },
+                  "name": {
+                    "default": "",
+                    "type": "string"
+                  },
+                  "enabled": {
+                    "default": true,
+                    "type": "boolean"
+                  },
+                  "condition": {
+                    "$ref": "#/$defs/__schema2"
+                  },
+                  "restartFromStepId": {
+                    "default": "",
+                    "type": "string",
+                    "ref": "step"
+                  },
+                  "action": {
+                    "default": "restart",
+                    "type": "string",
+                    "enum": [
+                      "restart",
+                      "nextAccount",
+                      "human",
+                      "escalate"
+                    ]
+                  },
+                  "humanWaitMs": {
+                    "default": 600000,
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "onHumanTimeout": {
+                    "default": "abort",
+                    "type": "string",
+                    "enum": [
+                      "restart",
+                      "nextAccount",
+                      "abort"
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "condition"
+                ]
+              }
+            },
+            "checkIntervalMs": {
+              "default": 2000,
+              "type": "integer",
+              "minimum": 200,
+              "maximum": 9007199254740991
+            },
+            "maxAttempts": {
+              "default": 3,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "retryDelayMs": {
+              "default": 10000,
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "idleAlertMs": {
+              "default": 0,
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "idleAlertDataKey": {
+              "default": "",
+              "type": "string"
+            },
+            "autoSwitchAccount": {
+              "default": false,
+              "type": "boolean"
+            }
+          }
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "__schema19": {
+      "default": "",
+      "type": "string"
+    },
+    "__schema20": {
+      "default": true,
+      "type": "boolean"
+    },
+    "__schema21": {
+      "default": "inherit",
+      "type": "string",
+      "enum": [
+        "inherit",
+        "on",
+        "off"
+      ]
+    },
+    "__schema22": {
+      "default": 10000,
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "__schema23": {
+      "default": {},
+      "type": "object",
+      "properties": {
+        "policy": {
+          "default": "abort",
+          "type": "string",
+          "enum": [
+            "abort",
+            "skip",
+            "retry",
+            "pause"
+          ]
+        },
+        "retries": {
+          "default": 2,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "retryIntervalMs": {
+          "default": 1000,
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      }
+    },
+    "__schema24": {
+      "$ref": "#/$defs/__schema2"
+    },
+    "__schema25": {
+      "default": false,
+      "type": "boolean"
+    },
+    "__schema26": {
+      "default": "",
+      "type": "string"
+    },
+    "__schema27": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/__schema0"
+        },
+        "name": {
+          "default": "",
+          "type": "string"
+        },
+        "code": {
+          "default": "",
+          "type": "string"
+        },
+        "timing": {
+          "default": "beforeLoad",
+          "type": "string",
+          "enum": [
+            "beforeLoad",
+            "now",
+            "library",
+            "compute"
+          ]
+        },
+        "scope": {
+          "default": "top",
+          "type": "string",
+          "enum": [
+            "top",
+            "all"
+          ]
+        },
+        "framePath": {
+          "$ref": "#/$defs/__schema5"
+        },
+        "autoInject": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id"
+      ]
+    }
+  }
+}

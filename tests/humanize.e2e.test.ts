@@ -100,8 +100,10 @@ describe('拟人输入（开了反检测）', () => {
     // 清空用退格
     expect(r.log.some((e) => e.type === 'keydown' && e.key === 'Backspace')).toBe(true);
 
-    // 滚动：手势在点击之后产生 touchstart（不在按钮上）
+    // 滚动：触摸手势产生 touchmove。Windows 无头 Chrome 合成的触摸手势不滚动，改用脚本滚动并提示
     expect(r.scrollY).toBeGreaterThan(200);
+    if (process.platform === 'win32' && r.text.includes('改用脚本滚动')) return;
+    expect(r.text).not.toContain('改用脚本滚动');
     expect(r.log.filter((e) => e.type === 'touchmove').length).toBeGreaterThan(2);
   }, 60_000);
 

@@ -26,11 +26,13 @@ beforeAll(async () => {
   await mkdir(join(dataDir, 'schemes'));
   await writeFile(join(dataDir, 'schemes', 'demo01.json'), JSON.stringify(config));
   // 子流程方案：分别调用本方案、包里的流程（「编辑」按钮的用例用）
-  await mkdir(join(dataDir, 'packs'));
-  await writeFile(join(dataDir, 'packs', 'sub01.json'), JSON.stringify({ id: 'sub01', name: '子包', flows: [{ id: 'other', name: '包里另一个' }, { id: 'inner', name: '包里的流程' }] }));
+  // 包是 packs/<id>/ 文件夹；手写的 pack.json 里可以直接写脚本代码
+  await mkdir(join(dataDir, 'packs', 'sub01'), { recursive: true });
+  await mkdir(join(dataDir, 'packs', 'lib01'), { recursive: true });
+  await writeFile(join(dataDir, 'packs', 'sub01', 'pack.json'), JSON.stringify({ id: 'sub01', name: '子包', flows: [{ id: 'other', name: '包里另一个' }, { id: 'inner', name: '包里的流程' }] }));
   // 带脚本的包（脚本列表里包的脚本只读、可试运行的用例用）
   await writeFile(
-    join(dataDir, 'packs', 'lib01.json'),
+    join(dataDir, 'packs', 'lib01', 'pack.json'),
     JSON.stringify({
       id: 'lib01',
       name: '工具包',
