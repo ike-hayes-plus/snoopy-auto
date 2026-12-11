@@ -8,9 +8,10 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { LogEntry, RunnerState } from '../shared/ipc';
 import type { StepResult } from '../shared/report';
-import { DomComponentSchema, FlowSchema, StepSchema, type AppConfig, type Flow } from '../shared/types';
+import { CanvasRegionSchema, DomComponentSchema, FlowSchema, StepSchema, type AppConfig, type Flow } from '../shared/types';
 import { launchChrome, type BrowserSession } from '../core/browser/sessions';
 import { FlowRunner, type FlowRunnerDeps } from '../core/runner/flow-runner';
+import { captureTemplate } from '../core/runner/targets';
 import { startFixtures, type FixtureServers } from './fixtures/server';
 import { demoConfig } from './fixtures/demo-config';
 
@@ -132,6 +133,46 @@ describe('断言', () => {
       await h.session.close();
     }
   }, 30_000);
+});
+
+describe('图像模板', () => {
+  it('截取模板后：图案移动、画布缩放后仍能找到并点中；换色、不在时找不到', async () => {
+    const base = demoConfig(fx.host);
+    // 图案在画布像素 (60,60) 起 40×40，画布 400×300
+    const region = CanvasRegionSchema.parse({ id: 'star', name: '图案', canvasSelector: '#c', rect: { x: 0.15, y: 0.2, w: 0.1, h: 40 / 300 } });
+    const h = await harness({ ...base, canvasRegions: [region] });
+    try {
+      await h.session.page.goto(`${fx.host}/sprite.html`);
+      const template = await captureTemplate({ page: h.session.page, config: { ...base, canvasRegions: [region] } }, region);
+      expect(template.canvasWidth).toBe(400);
+      const step = (id: string, extra: object) => StepSchema.parse({ id, timeoutMs: 1500, ...extra });
+      const flow = (id: string, query: string, steps: object[]) =>
+        FlowSchema.parse({ id, steps: [step(`${id}-go`, { type: 'navigate', url: `${fx.host}/sprite.html?${query}` }), ...steps.map((x, i) => step(`${id}-${i}`, x))] });
+      const click = { type: 'click', target: { kind: 'canvas', regionId: 'star' } };
+      const seen = (negate = false) => ({ type: 'assert', condition: { kind: 'regionImage', regionId: 'star', negate } });
+      const withTemplate = (search: 'near' | 'canvas') => ({ ...base, canvasRegions: [{ ...region, template: { ...template, search, threshold: 0.85 } }] });
+      const clicks = () => h.session.page.evaluate('window.clicks') as Promise<{ x: number; y: number }[]>;
+
+      h.setConfig({ ...withTemplate('canvas'), flows: [flow('far', 'x=280&y=200', [seen(), click]), flow('small', 'x=150&y=100&w=300', [seen(), click]), flow('hue', 'x=60&y=60&hue=1', [click]), flow('gone', 'x=-1', [seen(true)])] });
+      await h.runner.start('far');
+      expect((await clicks())[0]!.x).toBeCloseTo(300, -0.5);
+      expect((await clicks())[0]!.y).toBeCloseTo(220, -0.5);
+      // 画布显示宽度 300（截取时 400）：模板按比例缩小
+      await h.runner.start('small');
+      expect((await clicks())[0]!.x).toBeCloseTo(170, -0.5);
+      expect((await clicks())[0]!.y).toBeCloseTo(120, -0.5);
+      await expect(h.runner.start('hue')).rejects.toThrow(/没找到「图案」的图像（最高相似度/);
+      await h.runner.start('gone');
+
+      // 区域附近：小幅移动找得到，移出附近范围找不到
+      h.setConfig({ ...withTemplate('near'), flows: [flow('near', 'x=85&y=75', [click]), flow('away', 'x=300&y=220', [seen(true)])] });
+      await h.runner.start('near');
+      expect((await clicks())[0]!.x).toBeCloseTo(105, -0.5);
+      await h.runner.start('away');
+    } finally {
+      await h.session.close();
+    }
+  }, 60_000);
 });
 
 describe('循环、暂停、单步、失败策略', () => {

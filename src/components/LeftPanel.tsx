@@ -1,9 +1,10 @@
 /**
  * 左侧栏：环境与变量、账号、DOM 组件、Canvas 组件、弹窗关闭、会话保持与通知。
  */
-import { Eye, EyeOff, UserRound, Pencil, Pipette, Plus, Crosshair, SquareDashedMousePointer, Trash2, MousePointerClick, ShieldX } from 'lucide-react';
+import { Eye, EyeOff, UserRound, Pencil, Pipette, Plus, Crosshair, SquareDashedMousePointer, Trash2, MousePointerClick, ShieldX, Image as ImageIcon } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { KEEP_ALIVE_DATA_KEY, type CloseAction, type Variable } from '../../shared/types';
+import { KEEP_ALIVE_DATA_KEY, type CanvasRegion, type CloseAction, type Variable } from '../../shared/types';
+import { api } from '../lib/api';
 import { newAccount, newDom, newPopupRule, newRegion, newVariable } from '../lib/factory';
 import { useStore } from '../store';
 import { BindingEditor, ConditionEditor, FramePathEditor, TargetSelect } from './editors';
@@ -352,6 +353,51 @@ function DomSection() {
 
 const pct = (v: number) => Math.round(v * 1000) / 10;
 
+/** 区域的图像模板：截取当前画面、搜索范围、相似度门槛 */
+function RegionTemplate({ region, onChange }: { region: CanvasRegion; onChange(t: CanvasRegion['template']): void }) {
+  const { browser, run, flush, log, runner } = useStore();
+  const t = region.template;
+  const capture = () =>
+    run(async () => {
+      await flush();
+      const shot = await api().captureRegionTemplate(region.id);
+      onChange({ search: 'near', threshold: 0.85, ...t, ...shot });
+      log('info', `已截取「${region.name || '未命名区域'}」的图像模板`);
+    });
+  return (
+    <Field label="图像模板" hint={t ? '点击此区域时先在画面里找这张图，点在找到的位置' : '截取区域当前画面：之后点击按图像定位，也可用“Canvas 区域图像”条件等它出现'}>
+      {t && (
+        <div className="mb-1.5 flex items-start gap-2">
+          <img alt="模板" src={`data:image/png;base64,${t.png}`} className="max-h-20 max-w-32 rounded border border-line bg-black/30 object-contain" />
+          <div className="min-w-0 flex-1 space-y-1.5">
+            <Select aria-label="搜索范围" value={t.search} onChange={(e) => onChange({ ...t, search: e.target.value as typeof t.search })}>
+              <option value="near">在区域附近找</option>
+              <option value="canvas">在整个画布找</option>
+            </Select>
+            <label className="flex items-center gap-1.5 text-[12px] text-slate-400">
+              <span className="shrink-0">相似度 ≥</span>
+              <NumberInput aria-label="相似度门槛" className="w-16" min={50} max={100} value={Math.round(t.threshold * 100)} onValue={(p) => onChange({ ...t, threshold: Math.min(100, Math.max(50, p)) / 100 })} />
+              <span>%</span>
+            </label>
+          </div>
+        </div>
+      )}
+      <div className="flex gap-1.5">
+        <Button className="flex-1 px-2" disabled={!browser.open || runner.status !== 'idle'} title={browser.open ? '对区域截图作为模板' : '请先打开浏览器'} onClick={() => void capture()}>
+          <ImageIcon size={13} />
+          {t ? '重新截取' : '截取模板'}
+        </Button>
+        {t && (
+          <Button className="px-2" onClick={() => onChange(undefined)}>
+            <Trash2 size={13} />
+            去掉模板
+          </Button>
+        )}
+      </div>
+    </Field>
+  );
+}
+
 function CanvasSection() {
   const { view, update, statuses, startPick, pick, runner, setEditingRegion, browser, packLabel, runtimeId } = useStore();
   const [expanded, toggle] = useExpanded(view.canvasRegions.map((r) => r.id));
@@ -472,6 +518,15 @@ function CanvasSection() {
                   ))}
                 </div>
               </Field>
+              <RegionTemplate
+                region={r}
+                onChange={(t) =>
+                  set((x) => {
+                    if (t) x.template = t;
+                    else delete x.template;
+                  })
+                }
+              />
               </ReadOnly>
             </Card>
           );

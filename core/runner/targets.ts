@@ -17,6 +17,7 @@ import { interpolate } from '../../shared/variables';
 import type { CanvasRegion, Condition, DomComponent, Target, UrlBinding } from '../../shared/types';
 import { fail, ok, type Probe, type RunContext } from './context';
 import { matchRatio } from './region-color';
+import { contrast, decodePng, encodePng, findTemplate, resize, type Image } from './template-match';
 import { cdpFor, humanClick, humanized, humanTap, jitter } from './humanize';
 
 /** 只用到页面与配置的场合（执行器之外也可调用，如界面取色） */
@@ -178,6 +179,16 @@ export async function locateTarget(ctx: RunContext, target: Target): Promise<Pro
     await loc.scrollIntoViewIfNeeded(QUICK).catch(() => undefined);
     const box = await pageBox(ctx.page, r.framePath, loc);
     if (box.w === 0 || box.h === 0) return fail('画布尚未就绪');
+    if (r.template) {
+      const found = await findRegionImage(ctx, r, box);
+      if (!found.ok) return found;
+      const { at, score } = found.value;
+      if (score < r.template.threshold) return fail(`画面里没找到「${r.name}」的图像（最高相似度 ${score.toFixed(2)}，需 ≥${r.template.threshold}）`);
+      const exact = { x: at.x + at.w * r.clickPoint.x, y: at.y + at.h * r.clickPoint.y };
+      const point = humanized(ctx.config) ? jitter(exact, at) : exact;
+      const occluder = await findOccluder(ctx.page, r.framePath, loc, point);
+      return occluder ? fail(`被遮挡：${occluder}`) : ok(point);
+    }
     if (r.captureSize && aspectDrift(r.captureSize, { width: box.w, height: box.h }) > 0.02) {
       const warned = aspectWarned.get(ctx) ?? new Set<string>();
       aspectWarned.set(ctx, warned);
@@ -200,8 +211,27 @@ export async function locateTarget(ctx: RunContext, target: Target): Promise<Pro
   }
 }
 
-/** 区域截图（PNG）。截图时隐藏标记层；四周各内缩少许，避开区域边缘的抗锯齿与描边 */
-export async function regionShot(env: Env, r: CanvasRegion): Promise<Probe<Buffer>> {
+type Box = { x: number; y: number; w: number; h: number };
+
+/**
+ * 画布上一块（相对画布的比例矩形）的截图，截图时隐藏标记层。
+ * 截图只能截到可视范围内：先与可视范围取交集，返回的 clip 就是实际截到的范围（页面 CSS 坐标），partial 表示有一部分在外面
+ */
+async function canvasShot(env: Env, rect: { x: number; y: number; w: number; h: number }, box: Box, inset: number) {
+  const px = toPixelRect(rect, { width: box.w, height: box.h });
+  const d = Math.min(inset, px.w / 4, px.h / 4);
+  const want = { x: box.x + px.x + d, y: box.y + px.y + d, width: px.w - 2 * d, height: px.h - 2 * d };
+  const vp = await env.page.evaluate(() => ({ w: visualViewport?.width ?? innerWidth, h: visualViewport?.height ?? innerHeight }));
+  const x = Math.max(want.x, 0);
+  const y = Math.max(want.y, 0);
+  const clip = { x, y, width: Math.min(want.x + want.width, vp.w) - x, height: Math.min(want.y + want.height, vp.h) - y };
+  if (clip.width < 1 || clip.height < 1) return null;
+  const png = await env.page.screenshot({ clip, timeout: 5000, style: `[${OVERLAY_ATTR}] { visibility: hidden !important; }` });
+  const partial = clip.width < want.width - 0.5 || clip.height < want.height - 0.5;
+  return { png, clip, partial };
+}
+
+async function regionCanvas(env: Env, r: CanvasRegion): Promise<Probe<{ loc: Locator; box: Box }>> {
   const bound = await checkBinding(env, r.binding);
   if (!bound.ok) return bound;
   const loc = canvasLocator(env, r);
@@ -209,12 +239,74 @@ export async function regionShot(env: Env, r: CanvasRegion): Promise<Probe<Buffe
   await loc.scrollIntoViewIfNeeded(QUICK).catch(() => undefined);
   const box = await pageBox(env.page, r.framePath, loc);
   if (box.w === 0 || box.h === 0) return fail('画布尚未就绪');
-  const px = toPixelRect(r.rect, { width: box.w, height: box.h });
-  const inset = Math.min(3, px.w / 4, px.h / 4);
-  const clip = { x: box.x + px.x + inset, y: box.y + px.y + inset, width: px.w - 2 * inset, height: px.h - 2 * inset };
-  if (clip.width < 1 || clip.height < 1) return fail('区域太小');
-  const png = await env.page.screenshot({ clip, timeout: 5000, style: `[${OVERLAY_ATTR}] { visibility: hidden !important; }` });
-  return ok(png);
+  return ok({ loc, box });
+}
+
+/** 区域截图（PNG）。四周各内缩少许，避开区域边缘的抗锯齿与描边 */
+export async function regionShot(env: Env, r: CanvasRegion): Promise<Probe<Buffer>> {
+  const c = await regionCanvas(env, r);
+  if (!c.ok) return c;
+  const shot = await canvasShot(env, r.rect, c.value.box, 3);
+  return shot ? ok(shot.png) : fail('区域太小或不在可视范围内');
+}
+
+/** 截图缩到 CSS 像素大小（与设备像素比无关） */
+function cssImage(png: Buffer, clip: { width: number; height: number }): Image {
+  return resize(decodePng(png), Math.max(1, Math.round(clip.width)), Math.max(1, Math.round(clip.height)));
+}
+
+/** 模板最大边长（CSS 像素）与最低对比度 */
+export const MAX_TEMPLATE_SIDE = 300;
+const MIN_TEMPLATE_CONTRAST = 6;
+
+/** 截取区域当前画面作为图像模板 */
+export async function captureTemplate(env: Env, r: CanvasRegion): Promise<{ png: string; canvasWidth: number }> {
+  const c = await regionCanvas(env, r);
+  if (!c.ok) throw new Error(c.reason);
+  const shot = await canvasShot(env, r.rect, c.value.box, 0);
+  if (!shot || shot.clip.width < 4 || shot.clip.height < 4) throw new Error('区域太小（至少 4×4）或不在可视范围内');
+  if (shot.partial) throw new Error('区域有一部分在可视范围外，截不全：把画面滚动到区域完整可见再截取');
+  if (shot.clip.width > MAX_TEMPLATE_SIDE || shot.clip.height > MAX_TEMPLATE_SIDE) {
+    throw new Error(`区域太大（${Math.round(shot.clip.width)}×${Math.round(shot.clip.height)}，最大 ${MAX_TEMPLATE_SIDE}×${MAX_TEMPLATE_SIDE}）：把区域框小一点，只包住要找的图案`);
+  }
+  const img = cssImage(shot.png, shot.clip);
+  if (contrast(img) < MIN_TEMPLATE_CONTRAST) throw new Error('区域里几乎是纯色，没有可找的图案；判断颜色用「Canvas 区域颜色」条件');
+  return { png: encodePng(img).toString('base64'), canvasWidth: c.value.box.w };
+}
+
+/** 解码过的模板（按 base64 缓存，轮询时不必每次解码） */
+const templates = new Map<string, Image>();
+function templateImage(png: string): Image {
+  let img = templates.get(png);
+  if (!img) {
+    img = decodePng(Buffer.from(png, 'base64'));
+    if (templates.size >= 32) templates.delete(templates.keys().next().value!);
+    templates.set(png, img);
+  }
+  return img;
+}
+
+/** 在搜索范围里找区域的模板图像：返回最相似的位置（页面 CSS 坐标）与相似度 */
+async function findRegionImage(env: Env, r: CanvasRegion, box: Box): Promise<Probe<{ at: Box; score: number }>> {
+  const t = r.template!;
+  const area =
+    t.search === 'canvas'
+      ? { x: 0, y: 0, w: 1, h: 1 }
+      : (() => {
+          const x = Math.max(0, r.rect.x - r.rect.w);
+          const y = Math.max(0, r.rect.y - r.rect.h);
+          return { x, y, w: Math.min(1, r.rect.x + 2 * r.rect.w) - x, h: Math.min(1, r.rect.y + 2 * r.rect.h) - y };
+        })();
+  const shot = await canvasShot(env, area, box, 0);
+  if (!shot) return fail('搜索范围太小或不在可视范围内');
+  const scale = box.w / t.canvasWidth;
+  const raw = templateImage(t.png);
+  const tw = Math.round(raw.w * scale);
+  const th = Math.round(raw.h * scale);
+  if (tw < 4 || th < 4) return fail('画布缩得太小，模板不到 4 像素');
+  const m = findTemplate(cssImage(shot.png, shot.clip), resize(raw, tw, th));
+  if (!m) return fail('搜索范围比模板还小');
+  return ok({ at: { x: shot.clip.x + m.x, y: shot.clip.y + m.y, w: tw, h: th }, score: m.score });
 }
 
 /**
@@ -328,6 +420,16 @@ async function evaluateRaw(ctx: RunContext, c: Condition): Promise<{ value: bool
       const box = await loc.boundingBox(QUICK);
       const ready = !!box && box.width > 0 && box.height > 0;
       return { value: ready, detail: ready ? '画布已就绪' : '画布尺寸为 0' };
+    }
+    case 'regionImage': {
+      const r = findRegion(ctx, c.regionId);
+      if (!r.template) throw new ConfigError(`Canvas 区域「${r.name}」还没有图像模板（在区域里点“截取模板”）`);
+      const canvas = await regionCanvas(ctx, r);
+      if (!canvas.ok) return { value: false, detail: canvas.reason };
+      const found = await findRegionImage(ctx, r, canvas.value.box);
+      if (!found.ok) return { value: false, detail: found.reason };
+      const { score } = found.value;
+      return { value: score >= r.template.threshold, detail: `最高相似度 ${score.toFixed(2)}，需 ≥${r.template.threshold}` };
     }
     case 'regionColor': {
       const r = findRegion(ctx, c.regionId);

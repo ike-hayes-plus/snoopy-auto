@@ -320,6 +320,12 @@ export function ConditionEditor({ value, onChange }: { value: Condition; onChang
       )}
       {value.kind === 'urlMatch' && <BindingEditor label="网址规则" value={value.binding} onChange={(binding) => onChange({ ...value, binding })} />}
       {value.kind === 'canvasReady' && <RegionSelect value={value.regionId} onChange={(regionId) => onChange({ ...value, regionId })} />}
+      {value.kind === 'regionImage' && (
+        <>
+          <RegionSelect value={value.regionId} onChange={(regionId) => onChange({ ...value, regionId })} />
+          <p className="text-[11.5px] leading-snug text-slate-500">在画面里找区域的图像模板（在左栏 Canvas 组件里截取），找得到即成立。搜索范围和相似度在区域里设置。</p>
+        </>
+      )}
       {value.kind === 'regionColor' && <RegionColorFields value={value} onChange={onChange} />}
       {value.kind === 'data' && (
         <>

@@ -33,6 +33,7 @@ const api: SnoopyApi = {
   runScript: (id, timeoutMs) => ipcRenderer.invoke(IPC.runScript, id, timeoutMs),
   stopScript: () => ipcRenderer.invoke(IPC.stopScript),
   sampleRegionColor: (id) => ipcRenderer.invoke(IPC.sampleRegionColor, id),
+  captureRegionTemplate: (id) => ipcRenderer.invoke(IPC.captureRegionTemplate, id),
   showFile: (path) => ipcRenderer.invoke(IPC.showFile, path),
   setViewHidden: (hidden) => ipcRenderer.send(IPC.setViewHidden, hidden),
   onLogs: (cb) => subscribe(IPC.evLogs, cb),

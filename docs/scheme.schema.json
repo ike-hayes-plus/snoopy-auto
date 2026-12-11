@@ -800,6 +800,26 @@
           "properties": {
             "kind": {
               "type": "string",
+              "const": "regionImage"
+            },
+            "regionId": {
+              "default": "",
+              "type": "string",
+              "ref": "region"
+            },
+            "negate": {
+              "$ref": "#/$defs/__schema3"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
               "const": "regionColor"
             },
             "regionId": {
@@ -1151,6 +1171,37 @@
           "required": [
             "width",
             "height"
+          ]
+        },
+        "template": {
+          "type": "object",
+          "properties": {
+            "png": {
+              "type": "string",
+              "maxLength": 2000000
+            },
+            "canvasWidth": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "search": {
+              "default": "near",
+              "type": "string",
+              "enum": [
+                "near",
+                "canvas"
+              ]
+            },
+            "threshold": {
+              "default": 0.85,
+              "type": "number",
+              "minimum": 0.5,
+              "maximum": 1
+            }
+          },
+          "required": [
+            "png",
+            "canvasWidth"
           ]
         }
       },

@@ -172,6 +172,8 @@ export interface SnoopyApi {
   stopScript(): Promise<void>;
   /** 对 Canvas 区域截图取主色（#rrggbb），用于颜色条件 */
   sampleRegionColor(regionId: string): Promise<string>;
+  /** 截取 Canvas 区域当前画面作为图像模板 */
+  captureRegionTemplate(regionId: string): Promise<{ png: string; canvasWidth: number }>;
   /** 在系统文件夹中显示截图（仅限截图目录内） */
   showFile(path: string): Promise<void>;
   /** 界面弹窗打开期间隐藏内嵌页面视图 */
@@ -252,6 +254,7 @@ export const IPC = {
   runScript: 'script:run',
   stopScript: 'script:stop',
   sampleRegionColor: 'region:sample-color',
+  captureRegionTemplate: 'region:capture-template',
   showFile: 'file:show',
   setViewHidden: 'browser:set-view-hidden',
   // 主进程 → 渲染进程事件

@@ -131,6 +131,22 @@ export const CanvasRegionSchema = z.object({
   clickPoint: RatioPointSchema.default({ x: 0.5, y: 0.5 }),
   /** 采集时 canvas 的 CSS 显示尺寸，用于宽高比偏移告警 */
   captureSize: SizeSchema.optional(),
+  /**
+   * 图像模板：截取时区域里的画面。设了之后，点击此区域时先在搜索范围里找这张图、点在找到的位置；
+   * 条件“画面里有区域的图像”判断能不能找到。在应用里截取，不手写
+   */
+  template: z
+    .object({
+      /** PNG（base64），按 CSS 像素保存 */
+      png: z.string().max(2_000_000),
+      /** 截取时 canvas 的 CSS 宽度：画布显示尺寸变了按比例缩放模板 */
+      canvasWidth: z.number().positive(),
+      /** near：区域及四周各一个区域大小的范围；canvas：整个画布 */
+      search: z.enum(['near', 'canvas']).default('near'),
+      /** 相似度达到多少算找到（0.5–1） */
+      threshold: z.number().min(0.5).max(1).default(0.85),
+    })
+    .optional(),
 });
 export type CanvasRegion = z.infer<typeof CanvasRegionSchema>;
 
@@ -186,6 +202,8 @@ export const ConditionSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('urlMatch'), binding: UrlBindingSchema, negate }),
   /** 区域所属 canvas 已挂载且尺寸非 0 */
   z.object({ kind: z.literal('canvasReady'), regionId: ref('region'), negate }),
+  /** 画面里找得到区域的图像模板 */
+  z.object({ kind: z.literal('regionImage'), regionId: ref('region'), negate }),
   /** 区域截图中与 color 接近（各通道差 ≤ tolerance）的像素占比 ≥ minRatio，例如按钮由灰变亮 */
   z.object({
     kind: z.literal('regionColor'),

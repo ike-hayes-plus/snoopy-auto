@@ -89,6 +89,7 @@
 | `data` | 运行数据满足比较 | `key`、`path`、`op`、`value` |
 | `script` | 页面里的表达式为真 | `expression`，如 `document.readyState === 'complete'` |
 | `canvasReady` / `regionColor` | 画布就绪 / 区域颜色 | `regionId` 等 |
+| `regionImage` | 画面里找得到区域的图像模板 | `regionId`。模板（区域的 `template`）要在应用里截取，不要手写 |
 
 每种条件都可加 `"negate": true` 取反。能用 `domVisible`、`domText` 表达的不要写 `script`：导入时脚本和表达式需要人确认，也更难看懂。
 

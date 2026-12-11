@@ -53,6 +53,7 @@ export async function startFixtures(): Promise<FixtureServers> {
   let wsUrl = '';
   const main = await listen('127.0.0.1', async (p) => {
     if (p === '/index.html') return (await readFile(join(dir, 'index.html'), 'utf8')).replace('__GAME_ORIGIN__', gameOrigin);
+    if (p === '/sprite.html') return readFile(join(dir, 'sprite.html'), 'utf8');
     if (p === '/ws.html') return (await readFile(join(dir, 'ws.html'), 'utf8')).replace('__WS_URL__', wsUrl);
     return null;
   });

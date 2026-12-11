@@ -55,6 +55,7 @@ export function registerIpc(win: BrowserWindow, ctl: AppController, updater: Upd
   handle(IPC.runScript, (id: unknown, timeoutMs: unknown) => ctl.runScript(z.string().min(1).parse(id), z.number().int().min(1000).max(3_600_000).optional().parse(timeoutMs)));
   handle(IPC.stopScript, () => ctl.stopScript());
   handle(IPC.sampleRegionColor, (id: unknown) => ctl.sampleRegionColor(z.string().min(1).parse(id)));
+  handle(IPC.captureRegionTemplate, (id: unknown) => ctl.captureRegionTemplate(z.string().min(1).parse(id)));
   handle(IPC.getRuntimeData, () => ctl.runtimeData?.view() ?? []);
   handle(IPC.deleteRuntimeData, (key: unknown) => void ctl.runtimeData?.delete(z.string().parse(key)));
   handle(IPC.clearRuntimeData, () => ctl.runtimeData?.clear());

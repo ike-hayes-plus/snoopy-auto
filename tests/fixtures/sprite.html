@@ -1,0 +1,41 @@
+<!doctype html>
+<html>
+<head><meta name="viewport" content="width=device-width,initial-scale=1" /></head>
+<body style="margin:0">
+  <!-- 模板匹配测试：起伏纹理背景上画一个图案；?x=&y= 图案位置（画布像素，负数不画），?w= 画布 CSS 宽度，?hue=1 换图案颜色 -->
+  <canvas id="c" width="400" height="300"></canvas>
+  <script>
+    const q = new URLSearchParams(location.search);
+    const c = document.getElementById('c');
+    const cssW = Number(q.get('w') || 400);
+    c.style.cssText = `width:${cssW}px;height:${cssW * 0.75}px;display:block`;
+    const g = c.getContext('2d');
+    const img = g.createImageData(400, 300);
+    for (let y = 0; y < 300; y++) for (let x = 0; x < 400; x++) {
+      const o = (y * 400 + x) * 4;
+      img.data[o] = 128 + 60 * Math.sin(x * 0.07) * Math.cos(y * 0.05);
+      img.data[o + 1] = 128 + 60 * Math.sin(x * 0.031 + y * 0.043);
+      img.data[o + 2] = 128 + 60 * Math.cos(x * 0.052 - y * 0.027);
+      img.data[o + 3] = 255;
+    }
+    g.putImageData(img, 0, 0);
+    const x = Number(q.get('x') || 60);
+    const y = Number(q.get('y') || 60);
+    if (x >= 0) {
+      const hue = q.get('hue') === '1';
+      g.fillStyle = hue ? '#1d4ed8' : '#dc2626';
+      g.fillRect(x, y, 40, 40);
+      g.fillStyle = hue ? '#facc15' : '#ffffff';
+      g.beginPath(); g.arc(x + 20, y + 20, 12, 0, Math.PI * 2); g.fill();
+      g.fillStyle = '#111';
+      g.fillRect(x + 16, y + 4, 8, 32);
+    }
+    window.clicks = [];
+    c.addEventListener('click', (e) => {
+      const r = c.getBoundingClientRect();
+      // 换算成画布像素
+      window.clicks.push({ x: (e.clientX - r.left) * 400 / r.width, y: (e.clientY - r.top) * 300 / r.height });
+    });
+  </script>
+</body>
+</html>

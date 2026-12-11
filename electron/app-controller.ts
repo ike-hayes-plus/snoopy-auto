@@ -28,7 +28,7 @@ import { RuntimeData } from '../core/runtime-data';
 import { readSchemeFile, Workspace } from '../core/workspace';
 import { codeInScheme, type CodeSummary } from '../shared/scheme-file';
 import { dominantColor } from '../core/runner/region-color';
-import { findRegion, regionShot } from '../core/runner/targets';
+import { captureTemplate, findRegion, regionShot } from '../core/runner/targets';
 import { computeJob, describeResult } from '../core/runner/steps';
 
 export interface ControllerEvents {
@@ -914,6 +914,13 @@ export class AppController {
     const shot = await regionShot(env, findRegion(env, regionId));
     if (!shot.ok) throw new Error(shot.reason);
     return dominantColor(shot.value);
+  }
+
+  async captureRegionTemplate(regionId: string): Promise<{ png: string; canvasWidth: number }> {
+    const page = this.session?.page;
+    if (!page) throw new Error('请先打开浏览器');
+    const env = { page, config: this.effectiveConfig() };
+    return captureTemplate(env, findRegion(env, regionId));
   }
 
   async openLogDir(): Promise<void> {
