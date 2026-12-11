@@ -50,6 +50,8 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm exec electron-vite build
+      # 发版前跑全部端到端测试（推送 main 时只跑了快的）
+      - run: pnpm exec vitest run --project e2e --project e2e-slow --no-file-parallelism
       - run: pnpm exec electron-builder ${{ matrix.target }} --publish always
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -10,10 +10,11 @@
 | `pnpm build` | 构建到 `out/` |
 | `pnpm start` | 运行构建产物 |
 | `pnpm typecheck` | 类型检查 |
-| `pnpm test` | 单元测试（`shared/`、`electron/` 下的 `*.test.ts`） |
+| `pnpm test` | 单元测试（`shared/`、`electron/`、`src/` 下的 `*.test.ts`） |
 | `pnpm check-scheme <文件>` | 检查方案文件（格式、引用、子流程调用、缺选择器），不打开浏览器；入口 `electron/cli.ts`，用 Node 运行 `out/main/cli.js` |
 | `pnpm schema` | 改了 `shared/types.ts` 后重新生成 `docs/scheme.schema.json`（单元测试会核对它与 schema 一致） |
-| `pnpm test:e2e` | 先构建，再用本机 Chrome 与 Electron 跑端到端测试（`tests/`） |
+| `pnpm test:e2e` | 先构建，再用本机 Chrome 与 Electron 跑快的端到端测试（约 2 分钟） |
+| `pnpm test:e2e:full` | 跑全部端到端测试（约 5 分钟）；快慢分组见 `vitest.config.ts` |
 | `pnpm dist:win` / `pnpm dist:mac` | 构建并用 electron-builder 打安装包到 `release/<版本号>/`（用法见 [README](../README.md#打包安装包)） |
 
 ## 打包说明
@@ -31,8 +32,8 @@
 
 ## CI 与发布
 
-- **CI**（`.github/workflows/ci.yml`）：推送 main 或提 PR 时，在 macOS 与 Windows 上运行类型检查、单元测试和端到端测试。
-- **发布**（`.github/workflows/release.yml`）：推送 `v*` 标签后，在 macOS 与 Windows 上打包，上传到同名的草稿 Release；两个平台都成功后写上更新内容（上个版本以来的提交标题）并自动发布，再删掉比它旧的草稿（只删 Release，标签保留）。
+- **CI**（`.github/workflows/ci.yml`）：在 macOS 与 Windows 上运行类型检查、单元测试和端到端测试。推送 main 只跑快的端到端测试；PR、每天夜间（北京时间 2 点）和手动触发跑全部。
+- **发布**（`.github/workflows/release.yml`）：推送 `v*` 标签后，在 macOS 与 Windows 上先跑全部端到端测试再打包，上传到同名的草稿 Release；两个平台都成功后写上更新内容（上个版本以来的提交标题）并自动发布，再删掉比它旧的草稿（只删 Release，标签保留）。
 
 ### 自动更新
 
@@ -58,6 +59,7 @@
 ## 端到端测试
 
 - 需要本机安装 Chrome（外部 Chrome 相关测试以无头模式运行）。
+- **快慢分组**（`vitest.config.ts` 的 `SLOW_E2E`）：启动整个 Electron 应用的、拟人输入、无人值守恢复、代理这几个文件归慢组，其余是快组。新加的测试一个文件超过 15 秒左右就放进慢组。
 - 按文件顺序执行：应用有单实例锁，两个 Electron 实例不能同时运行。跑测试前先关掉开发模式启动的应用。
 - 每个测试使用临时数据目录（`SNOOPY_DATA_DIR`），不影响 `userData/`。
 - 测试页在 `tests/fixtures/`：主页面在 `127.0.0.1`，游戏页在 `localhost`（形成跨域 iframe），带倒计时 canvas、广告弹窗、登录表单与 WebSocket 回声服务。

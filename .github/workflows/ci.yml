@@ -1,10 +1,13 @@
-# 每次推送 main / 提 PR：在 macOS 与 Windows 上跑类型检查、单元测试与端到端测试
+# 在 macOS 与 Windows 上跑类型检查、单元测试与端到端测试。
+# 推送 main 只跑快的端到端测试；PR、每天夜间（北京时间 2 点）与手动触发跑全部（分组见 vitest.config.ts）
 name: CI
 
 on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: '0 18 * * *'
   workflow_dispatch:
 
 concurrency:
@@ -36,4 +39,4 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       # 端到端测试需要本机 Chrome（GitHub 托管的 macOS / Windows 机器已预装）
-      - run: pnpm test:e2e
+      - run: pnpm ${{ github.event_name == 'push' && 'test:e2e' || 'test:e2e:full' }}

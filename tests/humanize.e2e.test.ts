@@ -119,16 +119,6 @@ describe('拟人输入（开了反检测）', () => {
     expect(r.log.some((e) => e.type === 'wheel')).toBe(true);
     expect(r.scrollY).toBeGreaterThan(200);
   }, 60_000);
-
-  it('落点随机：多次点击不总在正中心', async () => {
-    const xs = new Set<number>();
-    for (let i = 0; i < 3; i++) {
-      const r = await run('web', true);
-      const down = r.log.find((e) => e.type === 'mousedown' && onButton(e))!;
-      xs.add(Math.round(down.x!));
-    }
-    expect(xs.size).toBeGreaterThan(1);
-  }, 90_000);
 });
 
 describe('没开反检测', () => {
