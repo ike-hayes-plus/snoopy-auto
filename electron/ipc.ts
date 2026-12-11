@@ -11,7 +11,7 @@ import { PACK_ID } from '../shared/types';
 import { MAX_LIST } from './datasets';
 
 const FlowId = z.string().min(1);
-const PickMode = z.enum(['idle', 'pickDom', 'pickCanvas', 'drawRegion']);
+const PickMode = z.enum(['idle', 'pickDom', 'pickCanvas', 'drawRegion', 'record']);
 const Url = z.string().min(1);
 const Area = z.object({
   x: z.number().finite(),

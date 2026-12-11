@@ -10,13 +10,13 @@ import { proxyLabel } from '../../shared/network';
 import { resolveAccount } from '../../shared/variables';
 import { api } from '../lib/api';
 import { IssuesButton, PackBadge } from './packs-ui';
-import { useStore } from '../store';
+import { useStore, type PickTarget } from '../store';
 import { NetworkDialog } from './NetworkDialog';
 import { MoreMenu } from './MoreMenu';
 import { UpdateNotice, updateMenuItems, useUpdateState } from './Update';
 import { Button, cx, Input, NumberInput, Segmented, Select, Toggle } from './ui';
 
-const PICK_HINT = {
+const PICK_HINT: Record<Exclude<PickTarget['kind'], 'record'>, string> = {
   newDom: '取色器：在页面中点击要采集的元素',
   dom: '取色器：点击元素以重新采集选择器',
   newRegion: '画框采集：在 canvas 上按住拖拽画出区域',
@@ -402,7 +402,16 @@ export function TopBar() {
           </span>
         )}
         <div className="ml-auto flex min-w-0 items-center gap-3 text-[12px] text-slate-400">
-          {pick ? (
+          {pick?.kind === 'record' ? (
+            <span className="flex min-w-0 items-center gap-2 rounded-md border border-red-500/50 bg-red-500/10 py-0.5 pr-1 pl-2.5 text-red-200">
+              <span className="size-2 shrink-0 animate-pulse rounded-full bg-red-500" />
+              <span className="truncate">录制中：页面上的点击、输入、回车会记成流程的步骤</span>
+              <Button className="h-6 shrink-0 px-2" tone="ghost" onClick={() => void cancelPick()}>
+                <Square size={12} />
+                停止录制
+              </Button>
+            </span>
+          ) : pick ? (
             <span className="flex min-w-0 items-center gap-2 rounded-md border border-amber-500/50 bg-amber-500/10 py-0.5 pr-1 pl-2.5 text-amber-200">
               <span className="truncate">{PICK_HINT[pick.kind]}，Esc 取消</span>
               <Button className="h-6 shrink-0 px-2" tone="ghost" onClick={() => void cancelPick()}>

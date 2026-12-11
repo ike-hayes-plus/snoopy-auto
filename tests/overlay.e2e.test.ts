@@ -7,7 +7,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { ComponentStatuses, OverlayEvent } from '../shared/overlay';
-import type { AppConfig } from '../shared/types';
+import { createDefaultConfig, type AppConfig } from '../shared/types';
+import { applyRecorded, startRecording } from '../src/lib/recording';
 import { OverlayController } from '../electron/browser/overlay';
 import { PageBridge } from '../electron/browser/page-bridge';
 import { launchChrome, type BrowserSession } from '../electron/browser/sessions';
@@ -136,6 +137,89 @@ describe('采集', () => {
     await page().keyboard.press('Escape');
     await nextEvent('pickCancelled');
     expect(overlay.pickMode).toBe('idle');
+  });
+});
+
+describe('录制', () => {
+  const recorded = () => events.filter((e) => e.type === 'recorded').map(({ type: _t, pageUrl: _u, ...rest }) => rest);
+
+  it('页面照常响应；记下点击、输入（失焦或回车时）、回车、iframe 里 canvas 的点击点；跳转后接着录', async () => {
+    await overlay.setMode('record');
+    await page().locator('#user').click();
+    await page().keyboard.type('alice');
+    await page().locator('#pass').click();
+    await page().keyboard.type('pw');
+    await page().keyboard.press('Enter');
+    await page().locator('#submit').click();
+    // 页面照常响应：登录拿到输入的值，随后弹出广告
+    expect(await page().evaluate('window.loggedIn')).toEqual({ u: 'alice', p: 'pw' });
+    await page().locator('#ad-close').click();
+    const b = await canvasBox();
+    await page().mouse.click(b.x + 100, b.y + 75);
+    await expect.poll(() => recorded().length).toBe(8);
+    // 输入在失焦时提交，先于下一次点击
+    expect(recorded()).toEqual([
+      { action: 'click', selector: '#user', label: 'user', framePath: [] },
+      { action: 'input', selector: '#user', label: 'user', value: 'alice', secret: false, framePath: [] },
+      { action: 'click', selector: '#pass', label: 'pass', framePath: [] },
+      { action: 'input', selector: '#pass', label: 'pass', value: 'pw', secret: true, framePath: [] },
+      { action: 'key', key: 'Enter', framePath: [] },
+      { action: 'click', selector: '#submit', label: '登录', framePath: [] },
+      { action: 'click', selector: '#ad-close', label: '关闭', framePath: [] },
+      expect.objectContaining({ action: 'canvasClick', selector: '#game', framePath: ['#game-frame'], size: { width: 300, height: 400 } }),
+    ]);
+    expect(overlay.pickMode).toBe('record');
+
+    // 刷新页面后，新文档也在录制
+    events = [];
+    await page().reload();
+    await page().locator('#submit').waitFor();
+    await expect
+      .poll(async () => {
+        await page().locator('#submit').click();
+        return recorded().length;
+      })
+      .toBeGreaterThan(0);
+    expect(recorded()[0]).toMatchObject({ action: 'click', selector: '#submit' });
+
+    // 停止后不再记
+    await overlay.setMode('idle');
+    events = [];
+    await page().locator('#user').click();
+    await new Promise((r) => setTimeout(r, 300));
+    expect(recorded()).toEqual([]);
+  });
+
+  it('录下的操作生成流程，回放能完成同样的操作', async () => {
+    const recordedConfig = createDefaultConfig();
+    recordedConfig.browser.pageMode = 'web';
+    startRecording(recordedConfig, page().url());
+    await overlay.setMode('record');
+    await page().locator('#user').click();
+    await page().keyboard.type('alice');
+    await page().locator('#pass').click();
+    await page().keyboard.type('pw');
+    await page().locator('#submit').click();
+    await page().locator('#ad-close').click();
+    await expect.poll(() => events.filter((e) => e.type === 'recorded').length).toBe(6);
+    await overlay.setMode('idle');
+    for (const e of events) if (e.type === 'recorded') applyRecorded(recordedConfig, e);
+    expect(recordedConfig.flows[0]!.steps.map((s) => s.type)).toEqual(['navigate', 'input', 'input', 'click', 'click']);
+
+    // 换到空白页，用生成的配置从头回放
+    await page().goto('about:blank');
+    config = recordedConfig;
+    const runner = new FlowRunner({
+      getSession: () => session,
+      getConfig: () => config,
+      screenshotDir: await mkdtemp(join(tmpdir(), 'snoopy-shot-')),
+      onLog: () => undefined,
+      onState: (s) => void overlay.setLocked(s.status !== 'idle'),
+    });
+    await runner.start(config.flows[0]!.id);
+    expect(runner.getState()).toMatchObject({ status: 'idle' });
+    expect(await page().evaluate('window.loggedIn')).toEqual({ u: 'alice', p: 'pw' });
+    expect(await page().locator('#ad').getAttribute('class')).toBe('');
   });
 });
 

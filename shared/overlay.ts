@@ -6,8 +6,20 @@
  */
 import type { RatioPoint, RatioRect, Size } from './types';
 
-/** idle：仅显示标记；pickDom：取色器；pickCanvas：点选宿主 canvas；drawRegion：在 canvas 上画框 */
-export type PickMode = 'idle' | 'pickDom' | 'pickCanvas' | 'drawRegion';
+/**
+ * idle：仅显示标记；pickDom：取色器；pickCanvas：点选宿主 canvas；drawRegion：在 canvas 上画框；
+ * record：录制（页面照常响应，记下真实操作，见 inject-script/recorder）
+ */
+export type PickMode = 'idle' | 'pickDom' | 'pickCanvas' | 'drawRegion' | 'record';
+
+/** 录下的一个操作；selector 在本 frame 文档内唯一，label 用来给组件起名 */
+export type RecordedAction =
+  | { action: 'click'; selector: string; label: string }
+  | { action: 'canvasClick'; selector: string; label: string; point: RatioPoint; size: Size }
+  | { action: 'input'; selector: string; label: string; value: string; secret: boolean }
+  | { action: 'key'; key: 'Enter' | 'Escape' }
+  /** 录不了的操作（下拉框、文件框等），界面提示用户手动补上 */
+  | { action: 'unsupported'; selector: string; label: string; what: string };
 
 export interface RegionMarker {
   id: string;
@@ -40,7 +52,8 @@ export type InjectEvent =
   | { type: 'canvasPicked'; selector: string; size: Size }
   | { type: 'regionDrawn'; selector: string; rect: RatioRect; size: Size }
   | { type: 'regionEdited'; id: string; rect: RatioRect; size: Size }
-  | { type: 'pickCancelled' };
+  | { type: 'pickCancelled' }
+  | ({ type: 'recorded' } & RecordedAction);
 
 /** 主进程补全 iframe 路径与顶层网址后转给界面 */
 export type OverlayEvent = InjectEvent & { framePath: string[]; pageUrl: string };

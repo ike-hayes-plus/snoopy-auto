@@ -8,6 +8,7 @@ import { composeConfig, configToPack, packOf, packToConfig, prefixed, type Compo
 import type { AppConfig, PackInfo } from '../shared/types';
 import { api, errorText } from './lib/api';
 import { newDom, newRegion, pathOf } from './lib/factory';
+import { applyRecorded, startRecording } from './lib/recording';
 
 const SAVE_DEBOUNCE_MS = 300;
 
@@ -25,13 +26,16 @@ export type PickTarget =
   | { kind: 'newDom' }
   | { kind: 'dom'; id: string }
   | { kind: 'newRegion' }
-  | { kind: 'canvasHost'; regionId: string };
+  | { kind: 'canvasHost'; regionId: string }
+  /** 录制：操作记成当前流程的步骤，直到点“停止录制” */
+  | { kind: 'record' };
 
 const PICK_MODE: Record<PickTarget['kind'], PickMode> = {
   newDom: 'pickDom',
   dom: 'pickDom',
   newRegion: 'drawRegion',
   canvasHost: 'pickCanvas',
+  record: 'record',
 };
 
 interface Store {
@@ -73,6 +77,8 @@ interface Store {
   pick: PickTarget | null;
   startPick(target: PickTarget): Promise<void>;
   cancelPick(): Promise<void>;
+  /** 开始录制到当前流程（停止用 cancelPick） */
+  startRecording(): Promise<void>;
   editingRegionId: string | null;
   setEditingRegion(id: string | null): void;
   /** 新采集到的组件 id，列表据此展开 */
@@ -190,12 +196,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const applyOverlayEvent = useCallback(
     (e: OverlayEvent) => {
       const target = pickRef.current;
-      if (e.type !== 'regionEdited') setPick(null);
+      if (e.type === 'recorded' && target?.kind !== 'record') return;
+      if (e.type !== 'regionEdited' && e.type !== 'recorded') setPick(null);
       // 编辑包时，采集到的 iframe 路径去掉方案为这个包设的入口框架（包里存相对入口框架的路径）；
       // 入口框架不为空时不绑定网址（页面网址是平台的，包里不该写死）
       const pack = editingRef.current;
       const entry = (pack && schemeRef.current?.packs.find((p) => p.id === pack.pack.id)?.framePath) || [];
-      if ((e.type === 'domPicked' || e.type === 'canvasPicked' || e.type === 'regionDrawn') && entry.length) {
+      const located = e.type === 'domPicked' || e.type === 'canvasPicked' || e.type === 'regionDrawn' || (e.type === 'recorded' && e.action !== 'key');
+      if (located && entry.length) {
         const inside = entry.every((x, k) => e.framePath[k] === x);
         if (!inside) {
           log('warn', `采集到的元素不在这个包的入口框架（${entry.join(' → ')}）里，没有采用`);
@@ -269,6 +277,12 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         case 'pickCancelled':
           log('info', '已取消采集');
           break;
+        case 'recorded': {
+          let note: ReturnType<typeof applyRecorded> | undefined;
+          update((d) => void (note = applyRecorded(d, e)));
+          if (note) log(note.level, note.message);
+          break;
+        }
       }
     },
     [update, log],
@@ -328,6 +342,23 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     },
     [browser.open, log, run],
   );
+
+  const startRecord = useCallback(async () => {
+    if (!browser.open) {
+      log('warn', '请先打开浏览器');
+      return;
+    }
+    if (!(await run(() => api().setPickMode('record').then(() => true)))) return;
+    pickRef.current = { kind: 'record' };
+    setPick(pickRef.current);
+    update((d) => void startRecording(d, browser.url));
+    log('info', '开始录制：在页面上点击、输入、回车，会依次记成当前流程的步骤；点“停止录制”结束');
+  }, [browser.open, browser.url, log, run, update]);
+
+  // 流程开始运行时录制随之停止（主进程运行时会把页面切回空闲）
+  useEffect(() => {
+    if (runner.status !== 'idle' && pickRef.current?.kind === 'record') setPick(null);
+  }, [runner.status]);
 
   const cancelPick = useCallback(async () => {
     setPick(null);
@@ -446,6 +477,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         pick,
         startPick,
         cancelPick,
+        startRecording: startRecord,
         editingRegionId,
         setEditingRegion,
         focusId,

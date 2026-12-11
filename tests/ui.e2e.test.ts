@@ -211,6 +211,29 @@ it('H5 内嵌视图中用真实鼠标取色（采集期间鼠标不被模拟成�
   expect(cfg.domComponents.some((c) => c.selector === '#submit' && c.id !== 'submit')).toBe(true);
 }, 30_000);
 
+it('录制：操作追加为当前流程的步骤，复用已有组件；停止后不再记', async () => {
+  const before = (await savedConfig()).flows.find((f) => f.name === '登录领奖')!.steps.length;
+  await ui.getByRole('button', { name: '录制', exact: true }).click();
+  await ui.getByText('录制中：页面上的点击、输入、回车会记成流程的步骤').waitFor();
+  const view = await viewPage();
+  // 在页面内模拟录下的操作（真实操作的录制已在 overlay 端到端测试覆盖）
+  const send = (payload: object) => view.evaluate((p) => (window as any).__snoopyKit.send({ ch: 'overlay', id: 0, payload: p }), payload);
+  await send({ type: 'recorded', action: 'input', selector: '#user', label: 'user', value: 'bob', secret: false });
+  await send({ type: 'recorded', action: 'click', selector: '#status', label: '已登录' });
+  await ui.getByText('录下：点击「登录状态」').waitFor();
+  await ui.getByRole('button', { name: '停止录制' }).click();
+  await ui.getByText('录制中：页面上的点击、输入、回车会记成流程的步骤').waitFor({ state: 'detached' });
+  await send({ type: 'recorded', action: 'key', key: 'Enter' });
+  await new Promise((r) => setTimeout(r, 800));
+  const cfg = await savedConfig();
+  const steps = cfg.flows.find((f) => f.name === '登录领奖')!.steps;
+  expect(steps.length).toBe(before + 2);
+  const user = cfg.domComponents.find((c) => c.selector === '#user')!;
+  expect(steps.at(-2)).toMatchObject({ type: 'input', componentId: user.id, value: 'bob' });
+  expect(steps.at(-1)).toMatchObject({ type: 'click', target: { kind: 'dom', componentId: 'status' } });
+  expect(cfg.domComponents.filter((c) => c.selector === '#user')).toHaveLength(1);
+}, 30_000);
+
 it('脚本弹窗：打开时隐藏内嵌页面，从模板新建并在当前页执行', async () => {
   const viewVisible = () =>
     app.evaluate(({ BrowserWindow }) => (BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().startsWith('about:'))!.contentView.children[0] as Electron.WebContentsView).getVisible());

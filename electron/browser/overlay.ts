@@ -11,7 +11,7 @@ import type { Frame, Page } from 'playwright-core';
 import injectBundle from 'virtual:inject-script';
 import { z } from 'zod';
 import type { ComponentStatuses, FrameMarkers, InjectApi, OverlayEvent, PickMode } from '../../shared/overlay';
-import { RatioRectSchema, SizeSchema, type AppConfig, type UrlBinding } from '../../shared/types';
+import { RatioPointSchema, RatioRectSchema, SizeSchema, type AppConfig, type UrlBinding } from '../../shared/types';
 import { matchUrl } from '../../shared/url-matcher';
 import { interpolate } from '../../shared/variables';
 import { resolveFrame } from '../runner/targets';
@@ -23,12 +23,25 @@ const API_EXPR = `${KIT_STORE_EXPR}.overlay`;
 
 const SYNC_INTERVAL_MS = 1000;
 
-const InjectEventSchema = z.discriminatedUnion('type', [
+const selector = z.string().min(1).max(2000);
+const label = z.string().max(200);
+const RecordedSchema = z.discriminatedUnion('action', [
+  z.object({ type: z.literal('recorded'), action: z.literal('click'), selector, label }),
+  z.object({ type: z.literal('recorded'), action: z.literal('canvasClick'), selector, label, point: RatioPointSchema, size: SizeSchema }),
+  z.object({ type: z.literal('recorded'), action: z.literal('input'), selector, label, value: z.string().max(2000), secret: z.boolean() }),
+  z.object({ type: z.literal('recorded'), action: z.literal('key'), key: z.enum(['Enter', 'Escape']) }),
+  z.object({ type: z.literal('recorded'), action: z.literal('unsupported'), selector, label, what: z.string().max(50) }),
+]);
+
+const InjectEventSchema = z.union([
+  RecordedSchema,
+  z.discriminatedUnion('type', [
   z.object({ type: z.literal('domPicked'), selector: z.string().min(1).max(2000), text: z.string().max(200) }),
   z.object({ type: z.literal('canvasPicked'), selector: z.string().min(1).max(2000), size: SizeSchema }),
   z.object({ type: z.literal('regionDrawn'), selector: z.string().min(1).max(2000), rect: RatioRectSchema, size: SizeSchema }),
   z.object({ type: z.literal('regionEdited'), id: z.string().min(1), rect: RatioRectSchema, size: SizeSchema }),
   z.object({ type: z.literal('pickCancelled') }),
+  ]),
 ]);
 
 /** 调用 frame 内的注入接口；脚本缺失时先注入再重试。frame 已销毁时返回 undefined */
@@ -148,7 +161,9 @@ export class OverlayController {
   /** 采集/编辑时让鼠标保持鼠标语义（H5 模式默认把鼠标模拟成触摸，悬停与拖拽会失效） */
   private async updatePointerMode(): Promise<void> {
     if (this.session instanceof EmbeddedSession) {
-      await this.session.setMouseAsTouch(this.mode === 'idle' && !this.editing).catch(() => undefined);
+      // 录制时页面要照常响应，保持触摸语义
+      const normal = this.mode === 'idle' || this.mode === 'record';
+      await this.session.setMouseAsTouch(normal && !this.editing).catch(() => undefined);
     }
   }
 
@@ -156,7 +171,10 @@ export class OverlayController {
     const parsed = InjectEventSchema.safeParse(payload);
     if (!parsed.success) return;
     const e = parsed.data;
-    if (e.type !== 'regionEdited') {
+    if (e.type === 'recorded') {
+      // 录制一直进行到界面停止，不回到空闲
+      if (this.mode !== 'record') return;
+    } else if (e.type !== 'regionEdited') {
       // 采集类事件只在对应模式下接受，完成或取消后回到空闲
       const expected: Record<string, PickMode> = { domPicked: 'pickDom', canvasPicked: 'pickCanvas', regionDrawn: 'drawRegion' };
       if (e.type !== 'pickCancelled' && expected[e.type] !== this.mode) return;
@@ -249,9 +267,11 @@ export class OverlayController {
       slot(frame).doms.push({ id: d.id, label: d.name || d.selector, selector: d.selector, visible: cfg.showMarkers });
     }
 
-    // 每个 frame 都下发（空标记用于清除旧框）
+    // 每个 frame 都下发（空标记用于清除旧框）；录制中给新打开、跳转了的 frame 也开上录制
+    const recording = this.mode === 'record';
     await Promise.all(
       page.frames().map(async (f) => {
+        if (recording) await callInject(f, 'setMode', 'record');
         const ready = await callInject(f, 'setMarkers', byFrame.get(f) ?? { regions: [], doms: [] });
         if (ready) for (const [id, ok] of Object.entries(ready)) if (ok) status[id] = 'ready';
       }),

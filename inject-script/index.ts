@@ -27,6 +27,7 @@ import {
 } from '../shared/overlay';
 import { pageBridge } from '../shared/page-bridge';
 import type { Size } from '../shared/types';
+import { createRecorder } from './recorder';
 import { selectorFor } from './selector';
 
 /** 主进程注入时在外层定义（见 electron/browser/overlay.ts） */
@@ -76,6 +77,9 @@ function install(): InjectApi {
     | null = null;
 
   const emit = (e: InjectEvent) => bridge.send('overlay', e);
+  /** 采集类模式：吞掉页面交互、显示十字光标。录制不算（页面要照常响应） */
+  const picking = () => mode !== 'idle' && mode !== 'record';
+  const recorder = createRecorder((a) => emit({ type: 'recorded', ...a }), (el) => el.hasAttribute(OVERLAY_ATTR));
 
   function ensureRoot(): ShadowRoot | null {
     if (host?.isConnected && root) return root;
@@ -224,7 +228,7 @@ function install(): InjectApi {
 
   function loop() {
     render();
-    const active = mode !== 'idle' || markers.regions.some((m) => m.visible) || markers.doms.some((m) => m.visible);
+    const active = picking() || markers.regions.some((m) => m.visible) || markers.doms.some((m) => m.visible);
     raf = active ? requestAnimationFrame(loop) : 0;
   }
 
@@ -321,7 +325,7 @@ function install(): InjectApi {
   }
 
   function onClick(e: MouseEvent) {
-    if (mode === 'idle') return;
+    if (!picking()) return;
     e.preventDefault();
     e.stopImmediatePropagation();
     if (mode === 'drawRegion') return;
@@ -333,13 +337,13 @@ function install(): InjectApi {
 
   /** 采集模式下吞掉页面交互，防止跳转、提交、弹窗等副作用 */
   function onBlocked(e: Event) {
-    if (mode === 'idle') return;
+    if (!picking()) return;
     e.stopImmediatePropagation();
     if (e.type === 'mousedown' || e.type === 'submit' || e.type === 'contextmenu' || e.type === 'auxclick') e.preventDefault();
   }
 
   function onKey(e: KeyboardEvent) {
-    if (mode !== 'idle' && e.key === 'Escape') {
+    if (picking() && e.key === 'Escape') {
       e.preventDefault();
       e.stopImmediatePropagation();
       emit({ type: 'pickCancelled' });
@@ -361,10 +365,11 @@ function install(): InjectApi {
       // 每次同步都会调；模式没变时不碰页面（改 cursor 会给 <html> 留下 style 属性）
       if (next === mode) return;
       mode = next;
+      recorder.set(next === 'record');
       hover = null;
       if (drag?.kind === 'draw') drag = null;
       const html = document.documentElement;
-      if (html && next !== 'idle') html.style.setProperty('cursor', 'crosshair');
+      if (html && picking()) html.style.setProperty('cursor', 'crosshair');
       else if (html) {
         html.style.removeProperty('cursor');
         if (!html.style.length) html.removeAttribute('style');

@@ -501,7 +501,8 @@ function UnattendedEditor({ flow, onChange }: { flow: Flow; onChange(f: Flow): v
 }
 
 function FlowSection() {
-  const { config, view, update, runner, packLabel, runtimeId } = useStore();
+  const { config, view, update, runner, packLabel, runtimeId, pick, browser, startRecording, cancelPick } = useStore();
+  const recording = pick?.kind === 'record';
   const flow = view.flows.find((f) => f.id === config.activeFlowId) ?? view.flows[0];
   // 包的流程只读（可以试运行、复制为方案的流程）
   const flowIndex = flow ? config.flows.findIndex((f) => f.id === flow.id) : -1;
@@ -543,6 +544,23 @@ function FlowSection() {
     <section className="flex min-h-0 flex-1 flex-col border-b border-line">
       <div className="flex items-center justify-between px-4 pt-3.5 pb-2.5">
         <h2 className="text-[14px] font-semibold whitespace-nowrap text-slate-100">流程编排</h2>
+        <Button
+          className={cx('ml-auto mr-2 h-7 px-2', recording && 'border-red-500/60 bg-red-500/15 text-red-200')}
+          disabled={!recording && (!!pack || !idle || !browser.open)}
+          title={
+            recording
+              ? '停止录制'
+              : pack
+                ? '包里的流程只读，不能录制'
+                : !browser.open
+                  ? '先打开浏览器'
+                  : '录制：在页面上操作，点击、输入、回车依次记成当前流程的步骤，组件自动采集'
+          }
+          onClick={() => void (recording ? cancelPick() : startRecording())}
+        >
+          <span className={cx('size-2 rounded-full bg-red-500', recording && 'animate-pulse')} />
+          {recording ? '停止' : '录制'}
+        </Button>
         <Select
           className="h-7 w-[128px] border-blue-500/40 bg-blue-500/10 text-blue-200"
           value=""
