@@ -17,7 +17,7 @@
  */
 import { execFile } from 'node:child_process';
 import { watch, type FSWatcher } from 'node:fs';
-import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual, promisify } from 'node:util';
 import { z } from 'zod';
@@ -69,7 +69,23 @@ type Read = { pack: Pack; files: Map<string, string>; source?: string } | { prob
 /** 读到的包和它在哪：folder 为包文件夹，repo 为它所在的 git 仓库（单个包就是 folder，集合里的是集合文件夹） */
 type Located = Read & { folder: string; repo: string };
 
-const hasPackFile = (folder: string) => readFile(join(folder, PACK_FILE)).then(() => true, () => false);
+const hasPackFile = (folder: string) => access(join(folder, PACK_FILE)).then(() => true, () => false);
+
+/**
+ * 改名文件夹。Windows 上文件夹里有文件正被打开（自动重读、杀毒软件、git）时改名会报 EPERM / EBUSY，
+ * 稍等重试，最多约 2 秒
+ */
+async function renameDir(from: string, to: string): Promise<void> {
+  for (let i = 0; ; i++) {
+    try {
+      return await rename(from, to);
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if (i >= 20 || (code !== 'EPERM' && code !== 'EBUSY' && code !== 'EACCES')) throw e;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  }
+}
 
 /** 包集合（自己没有 pack.json）里的包文件夹名 */
 async function collectionPacks(folder: string): Promise<string[]> {
@@ -255,7 +271,7 @@ export class PackStore {
       this.writing++;
       this.writes++;
       try {
-        await rename(tmp, target);
+        await renameDir(tmp, target);
       } finally {
         this.writing--;
       }
@@ -300,7 +316,7 @@ export class PackStore {
     this.writes++;
     try {
       const folder = this.folder(id);
-      await rename(folder, join(dirname(folder), `${id}.${why}-${stamp()}`)).catch((e: NodeJS.ErrnoException) => {
+      await renameDir(folder, join(dirname(folder), `${id}.${why}-${stamp()}`)).catch((e: NodeJS.ErrnoException) => {
         if (e.code !== 'ENOENT') throw e;
       });
     } finally {

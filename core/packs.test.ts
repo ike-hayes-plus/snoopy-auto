@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { PackSchema } from '../shared/types';
 import { parseGitSpec, PackStore } from './packs';
@@ -171,13 +171,15 @@ describe('从 git 安装包', () => {
 
     const [info] = (await store.installFromGit(src, async ([p]) => (asked.push(p!.id), true)))!;
     expect(asked).toEqual(['shop', 'shop']);
-    expect(info).toMatchObject({ source: src, pack: { id: 'shop', version: '1.0.0', scripts: [{ code: 'return 1;' }] } });
+    expect(info).toMatchObject({ pack: { id: 'shop', version: '1.0.0', scripts: [{ code: 'return 1;' }] } });
+    // git 记下的地址写法随平台不同（Windows 上斜杠方向、短路径名），按仓库文件夹名比
+    expect(basename(info!.source!)).toBe(basename(src));
     expect(await readdir(join(dir, 'packs'))).toEqual(['shop']);
     await expect(store.installFromGit(src, async () => true)).rejects.toThrow('本机已有包「shop」，要换新版本请点“更新”');
 
     // 重新打开仍知道来源
     store.close();
-    expect((await open(dir)).store.get('shop')?.source).toBe(src);
+    expect(basename((await open(dir)).store.get('shop')!.source!)).toBe(basename(src));
   });
 
   it('更新：拉取新提交后重新读入；固定在标签上的不能更新', async () => {
@@ -216,7 +218,7 @@ describe('从 git 安装包', () => {
     const asked: string[][] = [];
     const list = await store.installFromGit(src, async (packs) => (asked.push(packs.map((p) => p.id)), true));
     expect(asked).toEqual([['base', 'game']]);
-    expect(list?.map((i) => [i.pack.id, i.source])).toEqual([['base', src], ['game', src]]);
+    expect(list?.map((i) => [i.pack.id, basename(i.source!)])).toEqual([['base', 'my-packs'], ['game', 'my-packs']]);
     expect(await readdir(join(dir, 'packs'))).toEqual(['my-packs']);
     expect(store.folder('game')).toBe(join(dir, 'packs', 'my-packs', 'game'));
     await expect(store.installFromGit(src, async () => true)).rejects.toThrow('本机已有包「base」');
