@@ -31,7 +31,7 @@ async function harness(input: unknown) {
   const session = await launchChrome(config.browser, { headless: true });
   const logs: LogEntry[] = [];
   const data = new RuntimeData();
-  const datasets = new DatasetStore(await mkdtemp(join(tmpdir(), 'snoopy-ds-')));
+  const datasets = new DatasetStore(await mkdtemp(join(tmpdir(), 'test-ds-')));
   const host = await ScriptHost.attach(session.page, await PageBridge.attach(session.page), (level, message) => logs.push({ time: Date.now(), level, message }), data, () => datasets);
   const compute = new NodeComputeHost({ getData: () => data, getDatasets: () => datasets, log: (level, message) => logs.push({ time: Date.now(), level, message }) });
   const runner = new FlowRunner({
@@ -40,7 +40,7 @@ async function harness(input: unknown) {
     compute: (job, timeoutMs, signal) => compute.run({ ...job, account: '甲' }, timeoutMs, signal),
     getData: () => data,
     getConfig: () => config,
-    screenshotDir: await mkdtemp(join(tmpdir(), 'snoopy-shot-')),
+    screenshotDir: await mkdtemp(join(tmpdir(), 'test-shot-')),
     onLog: (e) => logs.push(e),
     onState: () => undefined,
   });
@@ -133,13 +133,13 @@ it('页面脚本读写持久数据集；出错时 Promise 失败并在日志中�
         id: 's',
         name: '记录',
         timing: 'now',
-        code: `const bets = snoopy.dataset('bets');
+        code: `const bets = auto.dataset('bets');
 await bets.add({ id: 'r7', side: 'B', amount: 20 });
 await bets.update('r7', { result: 'win', profit: 19 });
-const auto = await bets.add({ side: 'P' });
+const generated = await bets.add({ side: 'P' });
 let err = '';
 try { await bets.add({ id: 'r7' }); } catch (e) { err = String(e.message || e); }
-return { one: await bets.get('r7'), list: (await bets.list({ limit: 1 })).map((r) => r.side), autoId: typeof auto.id, err };`,
+return { one: await bets.get('r7'), list: (await bets.list({ limit: 1 })).map((r) => r.side), autoId: typeof generated.id, err };`,
       },
     ],
     flows: [{ id: 'f', steps: [{ id: 'run', type: 'injectScript', scriptId: 's', saveAs: 'out' }] }],

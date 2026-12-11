@@ -86,7 +86,7 @@ describe('门禁状态', () => {
     config = { ...config, canvasRegions: config.canvasRegions.map((r) => ({ ...r, binding: { ...r.binding, pattern: '/other' } })) };
     await overlay.sync();
     expect(status.claim).toBe('otherPage');
-    await page().screenshot({ path: join(tmpdir(), 'snoopy-overlay-markers.png') });
+    await page().screenshot({ path: join(tmpdir(), 'page-overlay-markers.png') });
   });
 });
 
@@ -118,7 +118,7 @@ describe('采集', () => {
     await page().mouse.down();
     await page().mouse.move(b.x + 90, b.y + 80, { steps: 3 });
     await page().mouse.move(b.x + 150, b.y + 120, { steps: 3 });
-    await page().screenshot({ path: join(tmpdir(), 'snoopy-overlay-drawing.png') });
+    await page().screenshot({ path: join(tmpdir(), 'page-overlay-drawing.png') });
     await page().mouse.up();
     const e = await nextEvent('regionDrawn');
     if (e.type !== 'regionDrawn') throw new Error();
@@ -212,7 +212,7 @@ describe('录制', () => {
     const runner = new FlowRunner({
       getSession: () => session,
       getConfig: () => config,
-      screenshotDir: await mkdtemp(join(tmpdir(), 'snoopy-shot-')),
+      screenshotDir: await mkdtemp(join(tmpdir(), 'test-shot-')),
       onLog: () => undefined,
       onState: (s) => void overlay.setLocked(s.status !== 'idle'),
     });
@@ -253,7 +253,7 @@ describe('编辑区域', () => {
     expect(resized.rect.x).toBeCloseTo(0.35, 2);
     expect(resized.rect.w * 300).toBeCloseTo(170, 0);
     expect(resized.rect.h * 400).toBeCloseTo(50, 0);
-    await page().screenshot({ path: join(tmpdir(), 'snoopy-overlay-editing.png') });
+    await page().screenshot({ path: join(tmpdir(), 'page-overlay-editing.png') });
   });
 
   it('流程运行时锁定编辑，标记框不挡住真实点击', async () => {
@@ -261,7 +261,7 @@ describe('编辑区域', () => {
     const runner = new FlowRunner({
       getSession: () => session,
       getConfig: () => config,
-      screenshotDir: await mkdtemp(join(tmpdir(), 'snoopy-shot-')),
+      screenshotDir: await mkdtemp(join(tmpdir(), 'test-shot-')),
       onLog: () => undefined,
       onState: (s) => void overlay.setLocked(s.status !== 'idle'),
     });

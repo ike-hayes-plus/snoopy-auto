@@ -14,6 +14,7 @@ import type { LogEntry, RunnerState } from '../shared/ipc';
 import { demoConfig } from './fixtures/demo-config';
 import { PAGE, SW } from './fixtures/fingerprint-page';
 import { startFixtures, type FixtureServers } from './fixtures/server';
+import { appEnv } from './helpers/app-env';
 
 let fx: FixtureServers;
 let app: ElectronApplication;
@@ -24,14 +25,14 @@ beforeAll(async () => {
   app = await _electron.launch({
     executablePath: electronPath as unknown as string,
     args: [join(import.meta.dirname, '..')],
-    env: { ...process.env, SNOOPY_DATA_DIR: await mkdtemp(join(tmpdir(), 'snoopy-data-')) },
+    env: appEnv({ DATA_DIR: await mkdtemp(join(tmpdir(), 'test-data-')) }),
   });
   ui = await app.firstWindow();
-  await ui.waitForFunction(() => 'snoopy' in window);
+  await ui.waitForFunction(() => 'api' in window);
   await ui.evaluate(() => {
-    const w = window as unknown as { logs: unknown[]; snoopy: { onLogs(cb: (e: unknown[]) => void): void } };
+    const w = window as unknown as { logs: unknown[]; api: { onLogs(cb: (e: unknown[]) => void): void } };
     w.logs = [];
-    w.snoopy.onLogs((e) => w.logs.push(...e));
+    w.api.onLogs((e) => w.logs.push(...e));
   });
 }, 60_000);
 
@@ -44,7 +45,7 @@ it('内置浏览器（H5 模拟 + 缩放显示）跑通 iframe canvas 流程', a
   const config = demoConfig(fx.host);
   config.browser.url = '{{host}}/index.html';
   await ui.evaluate(async (c) => {
-    const s = (window as any).snoopy;
+    const s = (window as any).api;
     await s.saveConfig(c);
     // 中央区域高度不足 844，触发缩放
     s.setViewArea({ x: 400, y: 80, width: 640, height: 600 });
@@ -59,12 +60,12 @@ it('内置浏览器（H5 模拟 + 缩放显示）跑通 iframe canvas 流程', a
     return v.webContents.executeJavaScript('JSON.stringify({ events: window.events, w: innerWidth, h: innerHeight, dpr: devicePixelRatio, btn: document.getElementById("submit").getBoundingClientRect() })');
   });
   const text = logs.map((l) => `${l.level} ${l.message}`).join('\n') + '\n' + pageInfo;
-  await writeFile(join(tmpdir(), 'snoopy-electron-e2e.log'), text);
+  await writeFile(join(tmpdir(), 'test-electron-e2e.log'), text);
   expect(state.error, text).toBeUndefined();
   expect(state.stepStatuses).toMatchObject({ s7: 'done', s8: 'done' });
   expect(text).toContain('已关闭弹窗「广告」');
 
-  const browser = await ui.evaluate(() => (window as any).snoopy.getBrowserState());
+  const browser = await ui.evaluate(() => (window as any).api.getBrowserState());
   expect(browser).toMatchObject({ open: true, kind: 'builtin' });
   expect(browser.url).toContain('/index.html');
 
@@ -75,14 +76,14 @@ it('内置浏览器（H5 模拟 + 缩放显示）跑通 iframe canvas 流程', a
   });
   expect(bounds.height).toBe(600);
   expect(bounds.width).toBe(Math.round(390 * (600 / 844)));
-  await saveWindowShot('snoopy-electron-h5.png');
+  await saveWindowShot('electron-h5.png');
 }, 60_000);
 
 it.each(['h5', 'web'] as const)('内置浏览器开反检测（拟人输入 + 缩放显示，%s 模式）跑通主流程', async (pageMode) => {
   const base = demoConfig(fx.host);
   const config = { ...base, browser: { ...base.browser, url: '{{host}}/index.html', pageMode, antiDetect: true } };
   await ui.evaluate(async (c) => {
-    const s = (window as any).snoopy;
+    const s = (window as any).api;
     await s.closeBrowser();
     await s.saveConfig(c);
     s.setViewArea({ x: 400, y: 80, width: 640, height: 600 });
@@ -107,7 +108,7 @@ it('内置浏览器 Web 模式（鼠标点击 + 缩放显示）', async () => {
   const base = demoConfig(fx.host);
   const config = { ...base, browser: { ...base.browser, pageMode: 'web' as const, viewport: { width: 1280, height: 800 } } };
   await ui.evaluate(async (c) => {
-    const s = (window as any).snoopy;
+    const s = (window as any).api;
     (window as any).logs.length = 0;
     await s.saveConfig(c);
     await s.openBrowser();
@@ -119,7 +120,7 @@ it('内置浏览器 Web 模式（鼠标点击 + 缩放显示）', async () => {
   expect(state.stepStatuses).toMatchObject({ s7: 'done', s8: 'done' });
   const bounds = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().startsWith('about:'))!.contentView.children[0]!.getBounds());
   expect(bounds.width).toBe(640);
-  await saveWindowShot('snoopy-electron-web.png');
+  await saveWindowShot('electron-web.png');
 }, 60_000);
 
 it('内置浏览器：区域颜色条件、对话框自动确定、页面崩溃后自动恢复', async () => {
@@ -143,7 +144,7 @@ it('内置浏览器：区域颜色条件、对话框自动确定、页面崩溃�
     ],
   };
   await ui.evaluate(async (c) => {
-    const s = (window as any).snoopy;
+    const s = (window as any).api;
     (window as any).logs.length = 0;
     await s.saveConfig(c);
     await s.openBrowser();
@@ -156,7 +157,7 @@ it('内置浏览器：区域颜色条件、对话框自动确定、页面崩溃�
   expect(text()).toContain('页面弹出确认框「继续吗？」，已点确定');
   expect(text()).toMatch(/步骤 3 · 等待 Canvas「领奖按钮」 颜色接近 #ff9900（≥50%） 完成/);
 
-  const color: string = await ui.evaluate(() => (window as any).snoopy.sampleRegionColor('claim'));
+  const color: string = await ui.evaluate(() => (window as any).api.sampleRegionColor('claim'));
   expect(color).toMatch(/^#(f[0-9a-f])(9[0-9a-f]|8[0-9a-f]|a[0-9a-f])(0[0-9a-f]|1[0-9a-f])$/);
 
   // 空闲时页面崩溃：自动恢复（重新加载视图并重新连接），之后流程照常运行
@@ -168,12 +169,12 @@ it('内置浏览器：区域颜色条件、对话框自动确定、页面崩溃�
   expect(text()).toContain('页面崩溃，正在恢复页面');
   expect(text()).toContain('页面已恢复');
 
-  await ui.evaluate(() => (window as any).snoopy.runFlow('rel'));
+  await ui.evaluate(() => (window as any).api.runFlow('rel'));
   state = await waitIdle();
   logs = await ui.evaluate(() => (window as any).logs);
   expect(state.error, text()).toBeUndefined();
   expect(state.stepStatuses).toMatchObject({ r3: 'done', r5: 'done' });
-  await saveWindowShot('snoopy-electron-recovered.png');
+  await saveWindowShot('electron-recovered.png');
 }, 90_000);
 
 it('H5 按所选机型切换 User-Agent 与像素比', async () => {
@@ -183,13 +184,13 @@ it('H5 按所选机型切换 User-Agent 与像素比', async () => {
   const chromeMajor: string = (await app.evaluate(() => process.versions.chrome)).split('.')[0]!;
   const device = async (viewport: { width: number; height: number }) => {
     await ui.evaluate(async (c) => {
-      const s = (window as any).snoopy;
+      const s = (window as any).api;
       await s.saveConfig(c);
       await s.navigate(`${c.browser.url}?r=${Math.random()}`);
     }, { ...base, browser: { ...base.browser, url: `${fx.host}/index.html`, viewport } });
     return JSON.parse(await pageEval('JSON.stringify({ ua: navigator.userAgent, dpr: devicePixelRatio, w: innerWidth })')) as { ua: string; dpr: number; w: number };
   };
-  await ui.evaluate(() => (window as any).snoopy.openBrowser());
+  await ui.evaluate(() => (window as any).api.openBrowser());
 
   expect(await device({ width: 390, height: 844 })).toMatchObject({ ua: expect.stringContaining('iPhone OS'), dpr: 3, w: 390 });
   expect(await device({ width: 375, height: 667 })).toMatchObject({ ua: expect.stringContaining('iPhone OS'), dpr: 2, w: 375 });
@@ -207,13 +208,13 @@ it('清除网站数据：本地存储与 Cookie 被删除并重新加载页面',
     app.evaluate(({ BrowserWindow }, code) => (BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().startsWith('about:'))!.contentView.children[0] as Electron.WebContentsView).webContents.executeJavaScript(code), js);
   const base = demoConfig(fx.host);
   await ui.evaluate(async (c) => {
-    const s = (window as any).snoopy;
+    const s = (window as any).api;
     await s.saveConfig(c);
     await s.openBrowser();
   }, { ...base, browser: { ...base.browser, url: `${fx.host}/index.html` } });
   await pageEval("localStorage.setItem('cdn', 'bad'); document.cookie = 'k=v; max-age=3600'; 1");
   expect(await pageEval("[localStorage.getItem('cdn'), document.cookie]")).toEqual(['bad', 'k=v']);
-  await ui.evaluate(() => (window as any).snoopy.clearBrowserData());
+  await ui.evaluate(() => (window as any).api.clearBrowserData());
   for (const end = Date.now() + 5000; Date.now() < end; await new Promise((r) => setTimeout(r, 100))) {
     if ((await pageEval('document.readyState').catch(() => '')) === 'complete') break;
   }
@@ -235,7 +236,7 @@ it('内置浏览器指纹（Android 机型）：页面与各类 Worker 身份一
     const base = demoConfig(fx.host);
     await ui.evaluate(
       async (c) => {
-        const s = (window as any).snoopy;
+        const s = (window as any).api;
         await s.saveConfig(c);
         await s.openBrowser();
       },
@@ -258,7 +259,7 @@ it('内置浏览器指纹（Android 机型）：页面与各类 Worker 身份一
     expect(after['sec-ch-ua-arch']).toBeUndefined();
 
     // 反检测自检：内置浏览器挂着标记层、对话框处理、用户脚本时，痕迹与身份检查全部通过
-    await ui.evaluate(() => (window as any).snoopy.selfCheck());
+    await ui.evaluate(() => (window as any).api.selfCheck());
     const rows: { name: string; ok: boolean | null; detail: string }[] = await app.evaluate(
       ({ BrowserWindow }, code) => (BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().startsWith('about:'))!.contentView.children[0] as Electron.WebContentsView).webContents.executeJavaScript(code),
       'window.selfCheck',
@@ -273,7 +274,7 @@ it('内置浏览器指纹（Android 机型）：页面与各类 Worker 身份一
 
 async function waitIdle(): Promise<RunnerState> {
   for (const deadline = Date.now() + 30_000; ; ) {
-    const state: RunnerState = await ui.evaluate(() => (window as any).snoopy.getRunnerState());
+    const state: RunnerState = await ui.evaluate(() => (window as any).api.getRunnerState());
     if (state.status === 'idle' || Date.now() > deadline) return state;
     await new Promise((r) => setTimeout(r, 200));
   }

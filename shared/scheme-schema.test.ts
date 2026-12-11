@@ -8,5 +8,5 @@ import { SchemeFileSchema } from './scheme-file';
  */
 it('提交的 docs/scheme.schema.json 与 schema 生成结果一致', async () => {
   const schema = z.toJSONSchema(SchemeFileSchema, { io: 'input', unrepresentable: 'any', reused: 'ref' });
-  await expect(JSON.stringify({ title: '方案文件（snoopy-scheme）', ...schema }, null, 2) + '\n').toMatchFileSnapshot('../docs/scheme.schema.json');
+  await expect(JSON.stringify({ title: '方案文件（scheme）', ...schema }, null, 2) + '\n').toMatchFileSnapshot('../docs/scheme.schema.json');
 });

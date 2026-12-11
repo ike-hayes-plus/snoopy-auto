@@ -4,7 +4,7 @@
  *   用户点“重启更新”或正常退出时，由一个脚本在应用退出后替换 .app（不依赖 Apple 证书，见 update-core.ts）。
  * - Windows 安装版：electron-updater 下载安装包，退出时静默安装。
  * - Windows 免安装版：只提示有新版本，点了打开下载页。
- * 开发版（未打包）不检查；SNOOPY_UPDATE_URL 可指定版本信息的地址（测试用），SNOOPY_UPDATE_APP 指定要替换的应用。
+ * 开发版（未打包）不检查；<前缀>_UPDATE_URL 可指定版本信息的地址（测试用），<前缀>_UPDATE_APP 指定要替换的应用。
  */
 import { spawn } from 'node:child_process';
 import { chmodSync, createWriteStream, writeFileSync } from 'node:fs';
@@ -13,18 +13,18 @@ import { dirname, join } from 'node:path';
 import { Writable } from 'node:stream';
 import { app, net, shell } from 'electron';
 import type { AppUpdater } from 'electron-updater';
+import { envVar, RELEASES_URL } from '../shared/brand';
 import type { LogLevel, UpdateState } from '../shared/ipc';
 import { isNewer, MAC_INSTALL_SCRIPT, macBundleOf, macZip, parseFeed, sha512, unpackMacApp } from './update-core';
 
-const RELEASES = 'https://github.com/ike-hayes-plus/snoopy-auto/releases';
-const FEED = (process.env.SNOOPY_UPDATE_URL || `${RELEASES}/latest/download`).replace(/\/+$/, '');
+const FEED = (process.env[envVar('UPDATE_URL')] || `${RELEASES_URL}/latest/download`).replace(/\/+$/, '');
 const FIRST_CHECK_MS = 15_000;
 const CHECK_EVERY_MS = 6 * 3600_000;
 
 type Kind = 'off' | 'mac' | 'nsis' | 'manual';
 
 function kindOf(): Kind {
-  if (!app.isPackaged && !process.env.SNOOPY_UPDATE_URL) return 'off';
+  if (!app.isPackaged && !process.env[envVar('UPDATE_URL')]) return 'off';
   if (process.platform === 'darwin') return 'mac';
   // 免安装版由 electron-builder 的启动器设置这个环境变量
   if (process.platform === 'win32' && !process.env.PORTABLE_EXECUTABLE_DIR) return 'nsis';
@@ -94,7 +94,7 @@ export class Updater {
   }
 
   openDownloadPage(): Promise<void> {
-    return shell.openExternal(this.state.version ? `${RELEASES}/tag/v${this.state.version}` : `${RELEASES}/latest`);
+    return shell.openExternal(this.state.version ? `${RELEASES_URL}/tag/v${this.state.version}` : `${RELEASES_URL}/latest`);
   }
 
   // ───────────── 内部 ─────────────
@@ -163,7 +163,7 @@ export class Updater {
 
   /** 要替换的应用；放在不能替换的位置、没有写权限时说明原因 */
   private async macTarget(): Promise<string> {
-    const target = process.env.SNOOPY_UPDATE_APP || (app.isPackaged ? macBundleOf(process.execPath) : null);
+    const target = process.env[envVar('UPDATE_APP')] || (app.isPackaged ? macBundleOf(process.execPath) : null);
     if (!target) throw new Error('开发版不能安装更新');
     try {
       await access(dirname(target), constants.W_OK);
@@ -176,7 +176,7 @@ export class Updater {
   /** 应用退出后由脚本替换；relaunch 为换好后重新打开 */
   private installMacOnQuit(relaunch: boolean): void {
     if (this.macInstalled || !this.macApp) return;
-    const target = process.env.SNOOPY_UPDATE_APP || (app.isPackaged ? safe(() => macBundleOf(process.execPath)) : null);
+    const target = process.env[envVar('UPDATE_APP')] || (app.isPackaged ? safe(() => macBundleOf(process.execPath)) : null);
     if (!target) return;
     this.macInstalled = true;
     const script = join(this.updatesDir, 'install.sh');

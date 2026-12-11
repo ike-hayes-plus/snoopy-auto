@@ -770,8 +770,8 @@ function DataList() {
     const t = setInterval(() => setNow(Date.now()), 500);
     return () => clearInterval(t);
   }, [ticking]);
-  if (!browser.open) return <p className="px-4 text-[12px] text-slate-600">运行数据随浏览器存在，打开浏览器后脚本可用 snoopy.set 写入。</p>;
-  if (!runtimeData.length) return <p className="px-4 text-[12px] text-slate-600">暂无数据。在脚本中用 snoopy.set('round', 值, {'{'} ttl: 毫秒 {'}'}) 写入。</p>;
+  if (!browser.open) return <p className="px-4 text-[12px] text-slate-600">运行数据随浏览器存在，打开浏览器后脚本可用 auto.set 写入。</p>;
+  if (!runtimeData.length) return <p className="px-4 text-[12px] text-slate-600">暂无数据。在脚本中用 auto.set('round', 值, {'{'} ttl: 毫秒 {'}'}) 写入。</p>;
   return (
     <div className="space-y-1 px-3 pb-3">
       {runtimeData.map((d) => (
@@ -798,7 +798,7 @@ function DataList() {
 function DatasetList() {
   const { datasets, setDatasetDialog } = useStore();
   if (!datasets.length)
-    return <p className="px-4 text-[12px] text-slate-600">暂无数据集。在脚本中用 snoopy.dataset('bets').add({'{'} ... {'}'}) 写入，按方案保存到磁盘，重启后仍在。</p>;
+    return <p className="px-4 text-[12px] text-slate-600">暂无数据集。在脚本中用 auto.dataset('bets').add({'{'} ... {'}'}) 写入，按方案保存到磁盘，重启后仍在。</p>;
   return (
     <div className="space-y-1 px-3 pb-3">
       {datasets.map((d) => (

@@ -12,7 +12,7 @@ const RESOLVED = `\0${ID}`;
 /** @param root 项目根目录（配置文件会被打包到别处，不能用本文件位置推算） */
 export function injectScriptPlugin(root: string): Plugin {
   return {
-    name: 'snoopy-inject-script',
+    name: 'inject-script',
     resolveId: (id) => (id === ID ? RESOLVED : undefined),
     async load(id) {
       if (id !== RESOLVED) return;

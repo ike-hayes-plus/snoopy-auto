@@ -5,11 +5,13 @@ import { mkdtemp, readdir, readFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
+import { APP_NAME } from '../shared/brand';
 import type { LogEntry } from '../shared/ipc';
 import type { RunReport } from '../shared/report';
 import { parseSchemeFile } from '../shared/scheme-file';
 import { checkScheme } from '../shared/scheme-check';
 import type { Pack } from '../shared/types';
+import { resolveDataDir } from './config-store';
 import { parseDataRows, type DataRow } from './data-rows';
 import { readPackFolder } from './packs';
 import { summarize, writeReport } from './report';
@@ -28,7 +30,7 @@ const USAGE = `用法：
     --var-env <变量名=环境变量名>  从环境变量取值覆盖变量（密码别写在命令行里），可重复
     --data <文件>           数据驱动：CSV（首行为列名）或 JSON（对象数组），每行运行一次，列名为变量名
     --packs <目录>          方案文件没带的包，从本机的 packs 目录找
-    --report <目录>         报告与失败截图放在哪里，默认 ./snoopy-report
+    --report <目录>         报告与失败截图放在哪里，默认 ./report
     --state <目录>          数据集存放目录，多次运行之间保留；默认每次用新的临时目录
     --headed                显示浏览器窗口（默认不显示）
     退出码：0 全部通过，1 有失败（断言不成立、步骤出错、中止），2 用法不对或方案有问题，130 被中断。
@@ -99,7 +101,7 @@ async function run(args: string[]): Promise<number> {
       'var-env': { type: 'string', multiple: true },
       data: { type: 'string' },
       packs: { type: 'string' },
-      report: { type: 'string', default: 'snoopy-report' },
+      report: { type: 'string', default: 'report' },
       state: { type: 'string' },
       headed: { type: 'boolean', default: false },
     },
@@ -123,7 +125,7 @@ async function run(args: string[]): Promise<number> {
     }
   }
   const reportDir = resolve(values.report);
-  const stateDir = values.state ? resolve(values.state) : await mkdtemp(join(tmpdir(), 'snoopy-state-'));
+  const stateDir = values.state ? resolve(values.state) : await mkdtemp(join(tmpdir(), `${APP_NAME}-state-`));
 
   // 第一次 Ctrl+C 停止运行并写出报告，第二次直接退出
   const abort = new AbortController();
@@ -146,7 +148,7 @@ async function run(args: string[]): Promise<number> {
     headless: !values.headed,
     reportDir,
     stateDir,
-    ocrCacheDir: join(process.env.SNOOPY_DATA_DIR || join(homedir(), '.snoopy-auto'), 'ocr'),
+    ocrCacheDir: join(resolveDataDir({ env: process.env, homeDir: homedir() }), 'ocr'),
     signal: abort.signal,
     onLog: printLog,
     onRun: async (r, i) => {

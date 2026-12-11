@@ -49,9 +49,9 @@ const PAGE_SCRIPT = `window.selfCheck = (async () => {
   // ── 自动化痕迹 ──
   const T = '自动化痕迹';
   add(T, 'navigator.webdriver', navigator.webdriver === false || (safari && navigator.webdriver === undefined), navigator.webdriver);
-  const leaks = Object.getOwnPropertyNames(window).filter((k) => /snoopy|playwright|puppeteer|__pw|cdc_|selenium|webdriver|domAutomation/i.test(k));
+  const leaks = Object.getOwnPropertyNames(window).filter((k) => /__pageBridge|__pageKit|__rawPixels|playwright|puppeteer|__pw|cdc_|selenium|webdriver|domAutomation/i.test(k));
   add(T, '页面全局变量', leaks.length === 0, leaks.join(', ') || '无');
-  const nodes = [...document.querySelectorAll('*')].filter((el) => /snoopy|playwright/i.test(el.tagName) || [...el.attributes].some((a) => /snoopy|playwright/i.test(a.name)));
+  const nodes = [...document.querySelectorAll('*')].filter((el) => /page-overlay|playwright/i.test(el.tagName) || [...el.attributes].some((a) => /page-overlay|playwright/i.test(a.name)));
   add(T, '页面元素', nodes.length === 0, nodes.map((el) => el.tagName.toLowerCase()).join(', ') || '无');
 
   const toString = Function.prototype.toString;
@@ -91,7 +91,7 @@ const PAGE_SCRIPT = `window.selfCheck = (async () => {
   let stack = '';
   try { probeCaller(); } catch (e) { stack = String(e.stack); }
   const second = stack.split('\\n')[1] || '';
-  add(T, '出错时的调用栈', /probeCaller/.test(second) && !/snoopy|playwright|__puppeteer/i.test(stack), second.trim() || stack.slice(0, 80));
+  add(T, '出错时的调用栈', /probeCaller/.test(second) && !/playwright|__puppeteer/i.test(stack), second.trim() || stack.slice(0, 80));
 
   // ── 身份一致 ──
   const I = '身份一致';

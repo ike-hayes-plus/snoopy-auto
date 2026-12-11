@@ -38,7 +38,7 @@ async function harness(input: unknown) {
     getSession: () => session,
     getConfig: () => config,
     getData: () => new RuntimeData(),
-    screenshotDir: await mkdtemp(join(tmpdir(), 'snoopy-shot-')),
+    screenshotDir: await mkdtemp(join(tmpdir(), 'test-shot-')),
     onLog: (e) => logs.push(e),
     onState: (s) => states.push(s),
     notify: (title, body) => notes.push(`${title}｜${body}`),

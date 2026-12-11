@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { LogEntry } from '../shared/ipc';
 import { formatLine, LogSink } from './log-sink';
 
-const tempDir = () => mkdtemp(join(tmpdir(), 'snoopy-log-'));
+const tempDir = () => mkdtemp(join(tmpdir(), 'test-log-'));
 const DAY = 86_400_000;
 const T0 = new Date(2026, 11, 9, 17, 9, 45, 676).getTime();
 const entry = (message: string, level: LogEntry['level'] = 'info', time = T0): LogEntry => ({ time, level, message });

@@ -6,6 +6,11 @@
   "type": "module",
   "description": "跨平台 H5 / Web 自动化测试与流程操作桌面工具",
   "repository": "github:ike-hayes-plus/snoopy-auto",
+  "brand": {
+    "displayName": "Snoopy Auto",
+    "appId": "com.snoopyauto.app",
+    "envPrefix": "SNOOPY"
+  },
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "vitest run --project unit",

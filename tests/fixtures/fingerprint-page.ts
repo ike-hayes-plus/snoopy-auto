@@ -40,7 +40,7 @@ window.measure = async () => {
 window.noise = async () => {
   const draw = () => {
     const c = document.createElement('canvas'); c.width = 200; c.height = 40;
-    const x = c.getContext('2d'); x.font = '16px Arial'; x.fillStyle = '#069'; x.fillText('snoopy 指纹 😃', 2, 20);
+    const x = c.getContext('2d'); x.font = '16px Arial'; x.fillStyle = '#069'; x.fillText('canvas 指纹 😃', 2, 20);
     return c.toDataURL();
   };
   const solid = () => {
@@ -58,7 +58,7 @@ window.noise = async () => {
   // 带 RAW_PIXELS 读到的原始像素与加了噪声的不同
   const rawDiff = () => {
     const c = document.createElement('canvas'); c.width = 200; c.height = 40;
-    const x = c.getContext('2d'); x.font = '16px Arial'; x.fillText('snoopy 指纹 😃', 2, 20);
+    const x = c.getContext('2d'); x.font = '16px Arial'; x.fillText('canvas 指纹 😃', 2, 20);
     const noisy = x.getImageData(0, 0, 200, 40).data;
     const raw = x.getImageData(0, 0, 200, 40, { ${JSON.stringify(RAW_PIXELS)}: true }).data;
     let n = 0; for (let i = 0; i < raw.length; i++) if (raw[i] !== noisy[i]) n++;

@@ -150,7 +150,7 @@ export interface DataMatchValue {
 /** 运行数据比较：数据名、字段路径、比较方式、比较值 */
 export function DataMatchFields<T extends DataMatchValue>({ value, onChange, keyLabel = '数据名' }: { value: T; onChange(v: T): void; keyLabel?: string }) {
   const { runtimeData } = useStore();
-  const listId = 'snoopy-data-keys';
+  const listId = 'data-keys';
   return (
     <div className="space-y-1.5">
       <div className="flex gap-1.5">
@@ -356,7 +356,7 @@ export function ConditionEditor({ value, onChange }: { value: Condition; onChang
       {value.kind === 'data' && (
         <>
           <DataMatchFields value={value} onChange={(v) => onChange(v)} />
-          <p className="text-[11.5px] leading-snug text-slate-500">数据由脚本 snoopy.set 写入；不存在或已失效时不成立。</p>
+          <p className="text-[11.5px] leading-snug text-slate-500">数据由脚本 auto.set 写入；不存在或已失效时不成立。</p>
         </>
       )}
       {value.kind === 'script' && (

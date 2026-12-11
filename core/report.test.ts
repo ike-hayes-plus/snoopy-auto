@@ -41,7 +41,7 @@ describe('运行报告', () => {
   });
 
   it('写出 JSON、HTML（转义、截图相对路径）与 JUnit XML', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'snoopy-report-'));
+    const dir = await mkdtemp(join(tmpdir(), 'test-report-'));
     const rec = new ReportRecorder({ scheme: '<演示>', flowId: 'f', flow: '登录', row: { 账号: 'a&b' } });
     rec.step(step({}));
     rec.step(step({ index: 1, label: '看到<欢迎>', type: 'assert', outcome: 'failed', reason: '没看到 "欢迎"', screenshot: join(dir, 'shots', '1.png'), attempts: 3 }));

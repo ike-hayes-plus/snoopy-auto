@@ -45,7 +45,7 @@ describe('反检测自检', () => {
     expect(rows.filter((r) => r.ok).length).toBeGreaterThan(15);
 
     // 页面通道收起后：日志（不要结果）、数据集（要结果，未配置时报错）与对话框都还能用
-    const code = "snoopy.log('你好'); return await snoopy.dataset('d').list().catch((e) => e.message)";
+    const code = "auto.log('你好'); return await auto.dataset('d').list().catch((e) => e.message)";
     const result = await scripts.apply(UserScriptSchema.parse({ id: 'x', name: '测试', code, timing: 'now' }), 5000);
     expect(result).toBe('数据集不可用');
     await expect.poll(() => logs.some((l) => l.includes('你好'))).toBe(true);

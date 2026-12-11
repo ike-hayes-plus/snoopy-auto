@@ -65,7 +65,7 @@ async function run(pageMode: 'h5' | 'web', antiDetect: boolean) {
     const runner = new FlowRunner({
       getSession: () => session,
       getConfig: () => config,
-      screenshotDir: await mkdtemp(join(tmpdir(), 'snoopy-shot-')),
+      screenshotDir: await mkdtemp(join(tmpdir(), 'test-shot-')),
       onLog: (e) => logs.push(e),
       onState: () => undefined,
     });

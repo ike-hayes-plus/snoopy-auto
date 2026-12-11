@@ -5,7 +5,7 @@
 import { z } from 'zod';
 import { AppConfigSchema, PackSchema, type AppConfig, type Pack } from './types';
 
-export const EXPORT_FORMAT = 'snoopy-scheme';
+export const EXPORT_FORMAT = 'scheme';
 
 export const SchemeFileSchema = z.object({
   format: z.literal(EXPORT_FORMAT),

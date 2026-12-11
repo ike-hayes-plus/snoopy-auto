@@ -57,7 +57,7 @@ beforeEach(async () => {
     getSession: () => session,
     getScriptHost: () => host,
     getConfig: () => config,
-    screenshotDir: await mkdtemp(join(tmpdir(), 'snoopy-shot-')),
+    screenshotDir: await mkdtemp(join(tmpdir(), 'test-shot-')),
     onLog: (e) => logs.push(e),
     onState: () => undefined,
   });
@@ -94,6 +94,27 @@ it('立即执行脚本出错时步骤失败', async () => {
   config = { ...config, scripts: [...config.scripts, { id: 'bad', name: '坏脚本', timing: 'now', scope: 'top', framePath: [], autoInject: false, code: 'throw new Error("boom")' }] };
   config.flows[0]!.steps = [config.flows[0]!.steps[1]!, StepSchema.parse({ id: 'x', type: 'injectScript', scriptId: 'bad' })];
   await expect(runner.start('f')).rejects.toThrow(/boom/);
+});
+
+it('脚本里自己声明 auto、bridge 时遮住接口对象，不报重复声明（立即执行与加载前注入都一样）', async () => {
+  const code = "const auto = 1; const bridge = 2; window.shadowed = auto + bridge; return auto + bridge;";
+  config = {
+    ...config,
+    scripts: [
+      ...config.scripts,
+      { id: 'now', name: '立即', timing: 'now', scope: 'top', framePath: [], autoInject: false, code },
+      { id: 'load', name: '加载前', timing: 'beforeLoad', scope: 'top', framePath: [], autoInject: false, code },
+    ],
+  };
+  config.flows[0]!.steps = [
+    StepSchema.parse({ id: 'load', type: 'injectScript', scriptId: 'load' }),
+    config.flows[0]!.steps[1]!,
+    StepSchema.parse({ id: 'now', type: 'injectScript', scriptId: 'now' }),
+  ];
+  await runner.start('f');
+  expect(logs.map((l) => l.message).join('\n')).toContain('脚本「立即」返回：3');
+  expect(await session.page.evaluate('window.shadowed')).toBe(3);
+  expect(lines('脚本出错')).toHaveLength(0);
 });
 
 it('自动注入：打开页面前同步，取消后移除', async () => {

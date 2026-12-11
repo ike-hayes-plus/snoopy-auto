@@ -36,9 +36,9 @@ window.WebSocket = class extends Native {
       const text = String(event.data);
       if (!text.startsWith('echo:{')) return;
       const msg = JSON.parse(text.slice(5));
-      if (msg.type === 'newRound') snoopy.set('round', { id: msg.id, status: 'open', endsAt: Date.now() + msg.countdown * 1000 }, { ttl: msg.countdown * 1000 });
-      if (msg.type === 'settle') snoopy.set('settle', { id: msg.id, win: msg.win });
-      if (msg.type === 'bad') snoopy.set('a.b', 1).catch(() => {});
+      if (msg.type === 'newRound') auto.set('round', { id: msg.id, status: 'open', endsAt: Date.now() + msg.countdown * 1000 }, { ttl: msg.countdown * 1000 });
+      if (msg.type === 'settle') auto.set('settle', { id: msg.id, win: msg.win });
+      if (msg.type === 'bad') auto.set('a.b', 1).catch(() => {});
     });
   }
 };`;
@@ -49,7 +49,7 @@ beforeEach(async () => {
     variables: [{ id: 'v', name: 'host', value: fx.host }],
     scripts: [
       { id: 'ws', name: 'WS 数据', timing: 'beforeLoad', code: WS_DATA },
-      { id: 'read', name: '读数据', timing: 'now', code: "const r = await snoopy.get('round'); return { id: r.id };" },
+      { id: 'read', name: '读数据', timing: 'now', code: "const r = await auto.get('round'); return { id: r.id };" },
     ],
     flows: [
       {
@@ -80,7 +80,7 @@ beforeEach(async () => {
     getScriptHost: () => host,
     getData: () => data,
     getConfig: () => config,
-    screenshotDir: await mkdtemp(join(tmpdir(), 'snoopy-shot-')),
+    screenshotDir: await mkdtemp(join(tmpdir(), 'test-shot-')),
     onLog: (e) => logs.push(e),
     onState: () => undefined,
   });

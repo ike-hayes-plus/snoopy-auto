@@ -10,6 +10,7 @@ import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
 import type { AppConfig } from '../shared/types';
 import { demoConfig } from './fixtures/demo-config';
 import { startFixtures, type FixtureServers } from './fixtures/server';
+import { appEnv } from './helpers/app-env';
 
 let fx: FixtureServers;
 let app: ElectronApplication;
@@ -19,7 +20,7 @@ const shot = (name: string) => join(tmpdir(), name);
 
 beforeAll(async () => {
   fx = await startFixtures();
-  dataDir = await mkdtemp(join(tmpdir(), 'snoopy-ui-'));
+  dataDir = await mkdtemp(join(tmpdir(), 'test-ui-'));
   const config = demoConfig(fx.host);
   config.browser.url = '{{host}}/index.html';
   config.activeFlowId = 'main';
@@ -67,7 +68,7 @@ beforeAll(async () => {
   app = await _electron.launch({
     executablePath: electronPath as unknown as string,
     args: [join(import.meta.dirname, '..')],
-    env: { ...process.env, SNOOPY_DATA_DIR: dataDir },
+    env: appEnv({ DATA_DIR: dataDir }),
   });
   ui = await app.firstWindow();
   await ui.getByText('环境与变量配置').waitFor();
@@ -142,7 +143,7 @@ async function captureView(name: string) {
 }
 
 it('初始界面展示预置配置', async () => {
-  await ui.screenshot({ path: shot('snoopy-ui-initial.png') });
+  await ui.screenshot({ path: shot('ui-initial.png') });
   await expect(ui.getByText('账号框').count()).resolves.toBeGreaterThan(0);
   await expect(ui.getByText('领奖按钮').count()).resolves.toBeGreaterThan(0);
   await expect(ui.locator('select').filter({ hasText: '登录领奖' }).count()).resolves.toBe(1);
@@ -153,16 +154,16 @@ it('打开内置浏览器后组件状态变为已就绪', async () => {
   await ui.getByText('已就绪').first().waitFor({ timeout: 15_000 });
   // 显示比例为“适应”时，下拉里显示实际比例
   await expect.poll(() => ui.getByLabel('显示比例').locator('option[value="fit"]').textContent()).toMatch(/^适应\d+%$/);
-  await ui.screenshot({ path: shot('snoopy-ui-opened.png') });
+  await ui.screenshot({ path: shot('ui-opened.png') });
 }, 30_000);
 
 it('点击运行流程，步骤全部完成', async () => {
   await ui.getByRole('button', { name: '运行流程' }).click();
   await ui.getByText('流程「登录领奖」执行完成').waitFor({ timeout: 30_000 });
   await expect(ui.getByText('已完成').count()).resolves.toBe(8);
-  await ui.screenshot({ path: shot('snoopy-ui-run.png') });
-  await captureView('snoopy-ui-view-run.png');
-  await captureWindow('snoopy-ui-window-run.png');
+  await ui.screenshot({ path: shot('ui-run.png') });
+  await captureView('ui-view-run.png');
+  await captureWindow('ui-window-run.png');
 }, 40_000);
 
 it('取色器采集回填为新 DOM 组件（含绑定网址）', async () => {
@@ -170,7 +171,7 @@ it('取色器采集回填为新 DOM 组件（含绑定网址）', async () => {
   await ui.getByText('取色器：在页面中点击要采集的元素').waitFor();
   const view = await viewPage();
   // 在页面内模拟一次点击采集（真实点击已在 overlay 端到端测试覆盖）
-  await view.evaluate(() => (window as any).__snoopyKit.send({ ch: 'overlay', id: 0, payload: { type: 'domPicked', selector: '#status', text: '已登录' } }));
+  await view.evaluate(() => (window as any).__pageKit.send({ ch: 'overlay', id: 0, payload: { type: 'domPicked', selector: '#status', text: '已登录' } }));
   await ui.getByText('已采集 DOM：#status').waitFor();
   await new Promise((r) => setTimeout(r, 600));
   const cfg = await savedConfig();
@@ -181,16 +182,16 @@ it('展开 Canvas 区域进入编辑，页面拖动结果回写配置', async ()
   await ui.getByText('领奖按钮').first().click();
   await ui.getByText('展开时可在页面上拖动标记框').waitFor();
   await new Promise((r) => setTimeout(r, 1200));
-  await captureView('snoopy-ui-view-editing.png');
+  await captureView('ui-view-editing.png');
   const view = await viewPage();
   const game = view.frames().find((f) => f.url().includes('game.html'))!;
   await game.evaluate(() =>
-    (window as any).__snoopyKit.send({ ch: 'overlay', id: 0, payload: { type: 'regionEdited', id: 'claim', rect: { x: 0.2, y: 0.7, w: 0.6, h: 0.12 }, size: { width: 300, height: 400 } } }),
+    (window as any).__pageKit.send({ ch: 'overlay', id: 0, payload: { type: 'regionEdited', id: 'claim', rect: { x: 0.2, y: 0.7, w: 0.6, h: 0.12 }, size: { width: 300, height: 400 } } }),
   );
   await new Promise((r) => setTimeout(r, 800));
   const cfg = await savedConfig();
   expect(cfg.canvasRegions.find((r) => r.id === 'claim')!.rect).toEqual({ x: 0.2, y: 0.7, w: 0.6, h: 0.12 });
-  await ui.screenshot({ path: shot('snoopy-ui-editing.png') });
+  await ui.screenshot({ path: shot('ui-editing.png') });
 }, 30_000);
 
 it('H5 内嵌视图中用真实鼠标取色（采集期间鼠标不被模拟成触摸）', async () => {
@@ -201,7 +202,7 @@ it('H5 内嵌视图中用真实鼠标取色（采集期间鼠标不被模拟成�
     const r = document.getElementById('ad-close')!.closest('body')!.querySelector('#submit')!.getBoundingClientRect();
     return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
   });
-  const scale: number = await ui.evaluate(async () => (await (window as any).snoopy.getBrowserState()).scale);
+  const scale: number = await ui.evaluate(async () => (await (window as any).api.getBrowserState()).scale);
   // CDP 输入坐标按缩放后的视图像素解释
   await view.mouse.move(box.x * scale, box.y * scale);
   await view.mouse.click(box.x * scale, box.y * scale);
@@ -217,7 +218,7 @@ it('录制：操作追加为当前流程的步骤，复用已有组件；停止�
   await ui.getByText('录制中：页面上的点击、输入、回车会记成流程的步骤').waitFor();
   const view = await viewPage();
   // 在页面内模拟录下的操作（真实操作的录制已在 overlay 端到端测试覆盖）
-  const send = (payload: object) => view.evaluate((p) => (window as any).__snoopyKit.send({ ch: 'overlay', id: 0, payload: p }), payload);
+  const send = (payload: object) => view.evaluate((p) => (window as any).__pageKit.send({ ch: 'overlay', id: 0, payload: p }), payload);
   await send({ type: 'recorded', action: 'input', selector: '#user', label: 'user', value: 'bob', secret: false });
   await send({ type: 'recorded', action: 'click', selector: '#status', label: '已登录' });
   await ui.getByText('录下：点击「登录状态」').waitFor();
@@ -273,7 +274,7 @@ it('运行数据页签：脚本写入后显示值与剩余有效期，可清空'
   await ui.getByRole('button', { name: /^脚本/ }).click();
   await ui.getByRole('button', { name: '新建脚本' }).click();
   await ui.getByRole('button', { name: '立即执行一次', exact: true }).click();
-  await ui.getByLabel('脚本代码').fill("await snoopy.set('round', { id: 42, status: 'open' }, { ttl: 90000 });");
+  await ui.getByLabel('脚本代码').fill("await auto.set('round', { id: 42, status: 'open' }, { ttl: 90000 });");
   await ui.getByRole('button', { name: '在当前页执行' }).click();
   await ui.getByText(/脚本「脚本 \d+」执行完成/).waitFor({ timeout: 5000 });
   await ui.getByRole('button', { name: '完成' }).click();
@@ -291,7 +292,7 @@ it('数据集页签与表格；观察模式开关与步骤执行控制选项保�
   await ui.getByRole('button', { name: '新建脚本' }).click();
   await ui.getByRole('button', { name: '立即执行一次', exact: true }).click();
   await ui.getByLabel('脚本代码').fill(
-    "const d = snoopy.dataset('bets'); await d.add({ id: 'r1', side: 'B', amount: 20, net: 19 }); await d.add({ id: 'r2', side: 'P', amount: 30, net: -30 }); await d.add({ id: 'r3', side: 'B', amount: 10, net: 9.5 });",
+    "const d = auto.dataset('bets'); await d.add({ id: 'r1', side: 'B', amount: 20, net: 19 }); await d.add({ id: 'r2', side: 'P', amount: 30, net: -30 }); await d.add({ id: 'r3', side: 'B', amount: 10, net: 9.5 });",
   );
   await ui.getByRole('button', { name: '在当前页执行' }).click();
   await ui.getByText(/脚本「脚本 \d+」执行完成/).last().waitFor({ timeout: 5000 });
@@ -392,7 +393,7 @@ it('库与计算脚本：在隔离进程中试运行；死循环超时后结束�
 
 it('网络：存多个代理，顶栏切换代理或直连，选择保存在方案里', async () => {
   // 先关掉浏览器：测试用的代理地址连不上，空闲时切换会按新设置重开
-  await ui.evaluate(() => (window as any).snoopy.closeBrowser());
+  await ui.evaluate(() => (window as any).api.closeBrowser());
   await ui.getByRole('button', { name: '网络', exact: true }).click();
   const dlg = ui.getByRole('dialog', { name: '网络' });
   await dlg.getByRole('button', { name: '新建', exact: true }).click();
@@ -462,7 +463,7 @@ it('方案：新建空白方案并切换，切回后配置还在；重命名、�
   await nameInputs.first().fill('登录领奖');
   await nameInputs.first().press('Enter');
   await expect.poll(async () => ui.getByLabel('当前方案', { exact: true }).locator('option').allTextContents()).toContain('登录领奖');
-  const file = join(dataDir, '导出.snoopy.json');
+  const file = join(dataDir, '导出.scheme.json');
   await app.evaluate(({ dialog }, p) => {
     dialog.showMessageBox = (async () => ({ response: 0, checkboxChecked: false })) as typeof dialog.showMessageBox;
     dialog.showSaveDialog = (async () => ({ canceled: false, filePath: p })) as typeof dialog.showSaveDialog;
@@ -471,7 +472,7 @@ it('方案：新建空白方案并切换，切回后配置还在；重命名、�
   await ui.getByTitle('导出').first().click();
   await ui.getByText(`已导出方案「登录领奖」到 ${file}`).waitFor();
   const exported = await readFile(file, 'utf8');
-  expect(exported).toContain('"format": "snoopy-scheme"');
+  expect(exported).toContain('"format": "scheme"');
   expect(exported).not.toContain('"value": "secret"');
   // 代理密码不导出，账号保留
   expect(exported).not.toContain('pw-literal');
@@ -581,7 +582,7 @@ it('主窗口不会被拖入的文件或链接替换，界面调用仍可用', a
       await wc.executeJavaScript(`location.href = ${JSON.stringify(u)}`);
       await new Promise((r) => setTimeout(r, 300));
     }
-    const ipcOk = await wc.executeJavaScript('window.snoopy.loadConfig().then((r) => !!r.config)');
+    const ipcOk = await wc.executeJavaScript('window.api.loadConfig().then((r) => !!r.config)');
     const ui = await wc.executeJavaScript('document.body.innerText.includes("环境与变量配置")');
     const unchanged = wc.getURL() === before && !wc.isLoading();
     wc.reload();

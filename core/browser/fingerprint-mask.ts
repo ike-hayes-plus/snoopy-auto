@@ -14,7 +14,7 @@
  *
  * 噪声由种子（按账号固定）和像素位置 / 采样序号决定：同一账号多次读取结果一致，不同账号各不相同；
  * Canvas 只改颜色与右侧相邻像素不同的像素（文字、图形边缘），纯色区域保持纯色，避免被"同色像素不一致"识破。
- * 用户脚本要按精确颜色判断时用 snoopy.pixels(ctx, x, y, w, h)：getImageData 的第 5 个参数带 RAW_PIXELS 时不加噪声
+ * 用户脚本要按精确颜色判断时用 auto.pixels(ctx, x, y, w, h)：getImageData 的第 5 个参数带 RAW_PIXELS 时不加噪声
  * （原生会忽略设置对象里不认识的字段，没有注入时同样返回原始像素）。
  * 改写后的函数用 Proxy 包装，name / length 不变，toString 仍显示原生代码。
  *
@@ -44,7 +44,7 @@ export interface FingerprintMask {
 }
 
 /** getImageData 设置对象里带上此字段为 true 时返回不加噪声的像素；maskFingerprint 内按同名字面量判断 */
-export const RAW_PIXELS = '__snoopyRawPixels';
+export const RAW_PIXELS = '__rawPixels';
 
 /** 由账号标识生成噪声种子（FNV-1a） */
 export function fingerprintSeed(key: string): number {
@@ -103,7 +103,7 @@ export function maskFingerprint(mask: FingerprintMask): void {
   // 同一环境只改写一次：重复改写会让 Canvas 噪声（按位异或）互相抵消、Audio 噪声叠加。
   // 再次执行（如换了机型后接管仍在运行的 Service Worker）只把新配置交给已有的改写，改写在调用时读取当前配置。
   // 暗号经改写后的 toString 传递（原生 toString 忽略参数），不留任何可枚举的标记
-  const MARK = 'snoopy-fingerprint-mask';
+  const MARK = 'fingerprint-mask';
   const toString = Function.prototype.toString;
   if (Reflect.apply(toString, toString, [MARK, mask]) === MARK) return;
   let cfg = mask;
@@ -300,7 +300,7 @@ export function maskFingerprint(mask: FingerprintMask): void {
     patch(ctx.prototype, 'getImageData', (t, self, args) => {
       const image: Any = Reflect.apply(t, self, args);
       // 与 RAW_PIXELS 一致：自动化自己的脚本读原始像素
-      if (args[4]?.__snoopyRawPixels === true) return image;
+      if (args[4]?.__rawPixels === true) return image;
       noisePixels(image.data, image.width, Math.trunc(Number(args[0])) || 0, Math.trunc(Number(args[1])) || 0);
       return image;
     });

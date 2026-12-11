@@ -1,5 +1,5 @@
 /**
- * 主进程 ↔ 渲染进程契约。preload 按此暴露 window.snoopy。
+ * 主进程 ↔ 渲染进程契约。preload 按此暴露 window.api。
  */
 import type { DatasetStats, StatsQuery } from './dataset-stats';
 import type { ComponentStatuses, OverlayEvent, PickMode } from './overlay';
@@ -135,7 +135,7 @@ export interface LoadConfigResult {
   packs?: PackInfo[];
 }
 
-export interface SnoopyApi {
+export interface AppApi {
   loadConfig(): Promise<LoadConfigResult>;
   /** 校验并保存到当前方案，主进程随后以此为准执行；schemeId 与当前方案不符时拒绝 */
   saveConfig(config: AppConfig, schemeId?: string): Promise<AppConfig>;

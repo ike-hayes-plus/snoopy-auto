@@ -1,6 +1,6 @@
 /**
  * 计算脚本宿主：隐藏的沙箱渲染进程（sandbox、无 Node、上下文隔离、独立分区、禁止联网与跳转），
- * 首次使用时创建。脚本在其中执行，只能经预加载暴露的 __snoopyHost 调回主进程（日志、运行数据、数据集）。
+ * 首次使用时创建。脚本在其中执行，只能经预加载暴露的 __computeHost 调回主进程（日志、运行数据、数据集）。
  * 超时或停止时强制结束该进程，下次使用时重建，死循环不会拖住主进程或被测页面。
  */
 import { fileURLToPath } from 'node:url';
@@ -8,7 +8,7 @@ import { BrowserWindow, ipcMain, session } from 'electron';
 import { handleHostCall, type HostCallDeps } from '../core/compute/host-calls';
 import { RUNTIME_JS, type ComputeJob, type ComputeOutcome } from '../core/compute/runtime';
 
-const PARTITION = 'snoopy-compute';
+const PARTITION = 'compute';
 const CHANNEL = 'compute:call';
 
 /** 所有宿主共用一个 IPC 处理：按发送方找到对应的宿主 */
@@ -61,7 +61,7 @@ export class ComputeHost {
         const onAbort = () => fail('已停止');
         signal?.addEventListener('abort', onAbort, { once: true });
         win.webContents
-          .executeJavaScript(`__snoopyRun(${JSON.stringify({ ...job, id })})`, true)
+          .executeJavaScript(`__computeRun(${JSON.stringify({ ...job, id })})`, true)
           .then((r: ComputeOutcome) => resolve(r), () => reject(new Error('计算进程意外结束')))
           .finally(() => {
             if (timer) clearTimeout(timer);

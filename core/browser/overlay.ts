@@ -18,7 +18,7 @@ import { resolveFrame } from '../runner/targets';
 import { BRIDGE_TOKEN, KIT_STORE_EXPR, type PageBridge } from './page-bridge';
 import { EmbeddedSession, type BrowserSession } from './sessions';
 
-const injectCode = `(() => {\nconst SNOOPY_BRIDGE_TOKEN = ${JSON.stringify(BRIDGE_TOKEN)};\n${injectBundle}\n})();`;
+const injectCode = `(() => {\nconst PAGE_BRIDGE_TOKEN = ${JSON.stringify(BRIDGE_TOKEN)};\n${injectBundle}\n})();`;
 const API_EXPR = `${KIT_STORE_EXPR}.overlay`;
 
 const SYNC_INTERVAL_MS = 1000;

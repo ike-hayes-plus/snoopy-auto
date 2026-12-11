@@ -44,7 +44,7 @@ pnpm dev
 | `pnpm dist:mac` | `snoopy-auto-mac-arm64.dmg`（Apple 芯片）、`snoopy-auto-mac-x64.dmg`（Intel） |
 
 - dmg 只能在 Mac 上打；exe 在 Mac 或 Windows 上都能打（不需要 Wine）。
-- 版本号取自 `package.json` 的 `version`，文件名不带版本号（下载链接要始终指向最新版），按版本分目录存放。配置见 [`electron-builder.yml`](electron-builder.yml)。
+- 版本号取自 `package.json` 的 `version`，文件名不带版本号（下载链接要始终指向最新版），按版本分目录存放。配置见 [`electron-builder.cjs`](electron-builder.cjs)。
 - 正式发版用 GitHub Actions 打包，不在本机打。步骤见 [开发说明 · 发布新版本](docs/development.md#发布新版本)。
 - 安装包未签名，首次打开的系统提示见上面的[下载](#下载)。
 
@@ -87,7 +87,7 @@ pnpm dev
 **多个账号**：同一方案要换着用几套账号时（比如测试账号余额用完要换号），在左栏“账号”中添加：
 - 每个账号可以覆盖上面变量的值，例如只填自己的“账号”“密码”；留空的沿用默认值。流程不用改，`{{账号}}` 按当前账号取值。
 - 顶部下拉框切换账号。浏览器开着时，会换成该账号的会话：内置浏览器的登录状态按账号分开保存，切回来时还在。外部 Chrome 每次打开都是全新会话。切换会清空运行数据，流程运行中不能切换。
-- 配置了账号后，日志前面会带上 `[账号名]`；脚本中可用 `snoopy.account` 读到当前账号名，写记录时可以带上。
+- 配置了账号后，日志前面会带上 `[账号名]`；脚本中可用 `auto.account` 读到当前账号名，写记录时可以带上。
 - 停用的账号不会被选中，也不参与自动换号。导出方案选择“不包含密码”时，账号里密码类变量的值也会清空。
 
 ### 3. 采集组件
@@ -206,14 +206,14 @@ pnpm dev
 脚本中可用：
 
 ```js
-snoopy.log('收到消息', data);                                   // 写执行日志（还有 warn / error）
-await snoopy.set('round', { id: 1024, status: 'open' }, { ttl: 15000 }); // 写运行数据，15 秒后失效
-await snoopy.get('round');
-await snoopy.del('round');
-snoopy.pixels(ctx, x, y, 1, 1).data;                            // 读 Canvas 原始像素
+auto.log('收到消息', data);                                   // 写执行日志（还有 warn / error）
+await auto.set('round', { id: 1024, status: 'open' }, { ttl: 15000 }); // 写运行数据，15 秒后失效
+await auto.get('round');
+await auto.del('round');
+auto.pixels(ctx, x, y, 1, 1).data;                            // 读 Canvas 原始像素
 ```
 
-开了反检测时，浏览器会给页面读到的 Canvas 像素加一点指纹噪声（文字、图形边缘的像素颜色差 1），页面自己的 `getImageData` 也一样。脚本要按精确颜色判断时用 `snoopy.pixels`，它读到的总是原始像素。
+开了反检测时，浏览器会给页面读到的 Canvas 像素加一点指纹噪声（文字、图形边缘的像素颜色差 1），页面自己的 `getImageData` 也一样。脚本要按精确颜色判断时用 `auto.pixels`，它读到的总是原始像素。
 
 运行数据是本次浏览器会话内的临时数据，关闭浏览器即清空，到期自动失效。在流程中这样使用：
 - 条件“运行数据”：如 `round` 的 `status` 等于 `open`。
@@ -225,7 +225,7 @@ snoopy.pixels(ctx, x, y, 1, 1).data;                            // 读 Canvas �
 **持久数据集**：需要长期保留的记录（抓取的结果、操作记录等）写入数据集。数据集按方案保存到磁盘，关闭浏览器、重启应用后仍在：
 
 ```js
-const bets = snoopy.dataset('bets');
+const bets = auto.dataset('bets');
 await bets.add({ id: 'r1024', side: 'B', amount: 20 });   // id 可省略，自动生成；统一存为字符串
 await bets.update('r1024', { result: 'win', profit: 19 }); // 按 id 合并修改
 await bets.get('r1024');

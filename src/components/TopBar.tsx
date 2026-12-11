@@ -23,7 +23,7 @@ const PICK_HINT: Record<Exclude<PickTarget['kind'], 'record'>, string> = {
   canvasHost: '点选：点击作为宿主的 canvas',
 };
 
-const ZOOM_KEY = 'snoopy.viewZoom';
+const ZOOM_KEY = 'viewZoom';
 
 const AUTO_CLOSE_HINT = '识别到“弹窗关闭”规则中的弹窗即自动关闭；测试目标本身是弹窗时请关闭，或在步骤中单独设置';
 const isResponsive = (s: BrowserSettings) => s.responsive && s.kind === 'builtin';

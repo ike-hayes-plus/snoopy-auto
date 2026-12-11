@@ -429,7 +429,7 @@ export type NativeDialogSettings = z.infer<typeof NativeDialogSchema>;
 // ───────────────────────── 脚本 ─────────────────────────
 
 /**
- * 用户脚本。代码中可用 snoopy.log / warn / error 输出到执行日志。
+ * 用户脚本。代码中可用 auto.log / warn / error 输出到执行日志。
  * - beforeLoad：页面加载前注入（之后每次打开/刷新页面都先于页面代码执行），可拦截 WebSocket、fetch 等；
  *   注入时也会在当前页面执行一次。
  * - now：在当前页面立即执行一次，可 await，return 的值写入日志。

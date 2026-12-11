@@ -1,17 +1,17 @@
 /**
  * 用户脚本注入。
  *
- * - 用户代码包在 async 函数里执行，可用 snoopy.log / warn / error 写执行日志（经页面通道回传，校验后截断）。
+ * - 用户代码包在 async 函数里执行，可用 auto.log / warn / error 写执行日志（经页面通道回传，校验后截断）。
  * - beforeLoad：addInitScript 安装，之后每个新文档都先于页面代码执行；同时在当前文档执行一次。
  *   同一脚本按内容版本去重：版本未变不重复安装；修改后替换旧的 init script。
  *   同一文档内用通道 kit 里的标记防重复执行（修改后的新版本会在当前文档再执行一次，刷新页面后只保留新版本）。
  * - now：在当前文档立即执行，返回值交给调用方。
- * - 运行数据：snoopy.set(key, value, { ttl }) / snoopy.get(key) / snoopy.del(key)，均返回 Promise；
+ * - 运行数据：auto.set(key, value, { ttl }) / auto.get(key) / auto.del(key)，均返回 Promise；
  *   写入出错（数据名不合法、过大等）时 Promise 失败，并在执行日志中提示（同一错误 5 秒内只提示一次）。
- * - snoopy.account：当前账号名（未配置账号时为空字符串）。
- * - snoopy.pixels(ctx, x, y, w, h)：读 Canvas 原始像素。开了反检测时页面里的 getImageData 带指纹噪声（边缘像素低位会变），
+ * - auto.account：当前账号名（未配置账号时为空字符串）。
+ * - auto.pixels(ctx, x, y, w, h)：读 Canvas 原始像素。开了反检测时页面里的 getImageData 带指纹噪声（边缘像素低位会变），
  *   按精确颜色判断时用这个。
- * - 持久数据集：snoopy.dataset(name).add(row) / update(id, patch) / get(id) / list({ limit })，按方案保存到磁盘；
+ * - 持久数据集：auto.dataset(name).add(row) / update(id, patch) / get(id) / list({ limit })，按方案保存到磁盘；
  *   get / list 返回记录字段（含 id），出错同上。
  */
 import { createHash } from 'node:crypto';
@@ -50,10 +50,10 @@ function versionOf(s: UserScript): string {
   return createHash('sha1').update(JSON.stringify([s.code, s.scope, s.name])).digest('hex').slice(0, 10);
 }
 
-/** 页面内的 snoopy 日志对象 */
+/** 页面内的 auto 对象（用户脚本的接口） */
 function prelude(name: string, account: string): string {
   return `${BRIDGE_JS}
-const snoopy = (() => {
+const auto = (() => {
   const fmt = (a) => { if (typeof a === 'string') return a; try { return JSON.stringify(a); } catch { return String(a); } };
   const send = (level, args) => bridge.send('log', { script: ${JSON.stringify(name)}, level, text: args.map(fmt).join(' ').slice(0, ${MAX_LOG}) });
   const data = (op, key, rest) => bridge.call('data', { op, script: ${JSON.stringify(name)}, key: String(key), ...rest });
@@ -86,15 +86,17 @@ if (store[${key}] === ${JSON.stringify(versionOf(s))}) return;
 store[${key}] = ${JSON.stringify(versionOf(s))};
 try {
 ${s.code}
-} catch (e) { snoopy.error('脚本出错：' + (e && e.stack || e)); }
+} catch (e) { auto.error('脚本出错：' + (e && e.stack || e)); }
 })();`;
 }
 
-/** 立即执行用：错误抛给调用方 */
+/** 立即执行用：错误抛给调用方。用户代码单独成块，里面再声明 auto、bridge 时遮住我们的，而不是重复声明报错 */
 function evalCode(s: UserScript, account: string): string {
   return `(async () => {
 ${prelude(s.name, account)}
+{
 ${s.code}
+}
 })()`;
 }
 
@@ -130,7 +132,7 @@ export class ScriptHost {
     private readonly account: string,
   ) {}
 
-  /** @param data 运行数据（随浏览器存在）；为 null 时页面里的 snoopy.set/get/del 会失败 */
+  /** @param data 运行数据（随浏览器存在）；为 null 时页面里的 auto.set/get/del 会失败 */
   static async attach(
     page: Page,
     bridge: PageBridge,

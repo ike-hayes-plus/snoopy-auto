@@ -20,7 +20,7 @@ const vm = require('node:vm');
 const pending = new Map();
 let seq = 0;
 const context = vm.createContext({
-  __snoopyHost: (jobId, op, args) => new Promise((resolve, reject) => {
+  __computeHost: (jobId, op, args) => new Promise((resolve, reject) => {
     const id = seq++;
     pending.set(id, { resolve, reject });
     parentPort.postMessage({ type: 'call', seq: id, jobId, op, args });
@@ -30,7 +30,7 @@ const context = vm.createContext({
 vm.runInContext(workerData.runtime, context);
 parentPort.on('message', async (m) => {
   if (m.type === 'run') {
-    const outcome = await context.__snoopyRun(m.job);
+    const outcome = await context.__computeRun(m.job);
     parentPort.postMessage({ type: 'done', jobId: m.job.id, outcome });
   } else if (m.type === 'reply') {
     const p = pending.get(m.seq);

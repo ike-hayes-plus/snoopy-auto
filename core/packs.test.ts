@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { PackSchema } from '../shared/types';
 import { PackStore } from './packs';
 
-const tempDir = () => mkdtemp(join(tmpdir(), 'snoopy-packs-'));
+const tempDir = () => mkdtemp(join(tmpdir(), 'test-packs-'));
 const stores: PackStore[] = [];
 async function open(dir: string, onChange?: () => void, onIssue?: (m: string) => void) {
   const r = await PackStore.open(dir, onChange, onIssue);

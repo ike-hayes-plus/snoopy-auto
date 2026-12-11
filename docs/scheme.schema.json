@@ -1,11 +1,11 @@
 {
-  "title": "方案文件（snoopy-scheme）",
+  "title": "方案文件（scheme）",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
   "properties": {
     "format": {
       "type": "string",
-      "const": "snoopy-scheme"
+      "const": "scheme"
     },
     "version": {
       "type": "number",

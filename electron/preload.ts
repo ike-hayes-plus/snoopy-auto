@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import { IPC, type SnoopyApi } from '../shared/ipc';
+import { IPC, type AppApi } from '../shared/ipc';
 
 const subscribe = <T>(channel: string, cb: (payload: T) => void) => {
   const listener = (_: unknown, payload: T) => cb(payload);
@@ -7,7 +7,7 @@ const subscribe = <T>(channel: string, cb: (payload: T) => void) => {
   return () => void ipcRenderer.removeListener(channel, listener);
 };
 
-const api: SnoopyApi = {
+const api: AppApi = {
   loadConfig: () => ipcRenderer.invoke(IPC.loadConfig),
   saveConfig: (config, schemeId) => ipcRenderer.invoke(IPC.saveConfig, config, schemeId),
   switchScheme: (id) => ipcRenderer.invoke(IPC.switchScheme, id),
@@ -70,4 +70,4 @@ const api: SnoopyApi = {
   onComponentStatus: (cb) => subscribe(IPC.evComponentStatus, cb),
 };
 
-contextBridge.exposeInMainWorld('snoopy', api);
+contextBridge.exposeInMainWorld('api', api);

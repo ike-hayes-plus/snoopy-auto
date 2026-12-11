@@ -1,12 +1,12 @@
-import type { SnoopyApi } from '../../shared/ipc';
+import type { AppApi } from '../../shared/ipc';
 
 declare global {
   interface Window {
-    snoopy: SnoopyApi;
+    api: AppApi;
   }
 }
 
-export const api = (): SnoopyApi => window.snoopy;
+export const api = (): AppApi => window.api;
 
 /** 去掉 IPC 包装前缀，只留可读原因 */
 export function errorText(e: unknown): string {

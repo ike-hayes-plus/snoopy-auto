@@ -3,4 +3,4 @@
  */
 import { contextBridge, ipcRenderer } from 'electron';
 
-contextBridge.exposeInMainWorld('__snoopyHost', (jobId: string, op: string, args: unknown) => ipcRenderer.invoke('compute:call', jobId, op, args));
+contextBridge.exposeInMainWorld('__computeHost', (jobId: string, op: string, args: unknown) => ipcRenderer.invoke('compute:call', jobId, op, args));

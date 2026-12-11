@@ -5,7 +5,7 @@ import { parseSchemeFile } from './scheme-file';
 import { checkScheme } from './scheme-check';
 import { PackSchema } from './types';
 
-const file = (config: unknown, packs: unknown[] = []) => parseSchemeFile({ format: 'snoopy-scheme', version: 1, name: '测试', config, packs });
+const file = (config: unknown, packs: unknown[] = []) => parseSchemeFile({ format: 'scheme', version: 1, name: '测试', config, packs });
 
 describe('检查方案文件', () => {
   it('docs/examples 里的示例方案没有问题', async () => {

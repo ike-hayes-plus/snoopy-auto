@@ -14,26 +14,27 @@ import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { UpdateState } from '../shared/ipc';
 import { sha512 } from '../electron/update-core';
+import { appEnv } from './helpers/app-env';
 
 const run = promisify(execFile);
-const ZIP = `snoopy-auto-mac-${process.arch}.zip`;
+const ZIP = `app-mac-${process.arch}.zip`;
 
 /** 临时签名的假应用：Info.plist 写版本号，可执行文件用 /usr/bin/true */
 async function fakeApp(dir: string, version: string): Promise<string> {
-  const app = join(dir, 'snoopy-auto.app');
+  const app = join(dir, 'app.app');
   await mkdir(join(app, 'Contents', 'MacOS'), { recursive: true });
   await writeFile(
     join(app, 'Contents', 'Info.plist'),
     `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleExecutable</key><string>snoopy-auto</string>
-<key>CFBundleIdentifier</key><string>test.snoopy-auto.update</string>
+<key>CFBundleExecutable</key><string>app</string>
+<key>CFBundleIdentifier</key><string>test.app.update</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>${version}</string>
 </dict></plist>`,
   );
-  await copyFile('/usr/bin/true', join(app, 'Contents', 'MacOS', 'snoopy-auto'));
+  await copyFile('/usr/bin/true', join(app, 'Contents', 'MacOS', 'app'));
   await run('/usr/bin/codesign', ['--force', '--deep', '--sign', '-', app]);
   return app;
 }
@@ -51,7 +52,7 @@ describe.runIf(process.platform === 'darwin')('自动更新（Mac）', () => {
   let target: string;
 
   beforeAll(async () => {
-    dir = await mkdtemp(join(tmpdir(), 'snoopy-update-e2e-'));
+    dir = await mkdtemp(join(tmpdir(), 'test-update-e2e-'));
     const built = await fakeApp(join(dir, 'build'), '9.9.9');
     await run('/usr/bin/ditto', ['-c', '-k', '--keepParent', built, join(dir, ZIP)]);
     zip = await readFile(join(dir, ZIP));
@@ -65,16 +66,11 @@ describe.runIf(process.platform === 'darwin')('自动更新（Mac）', () => {
       res.end();
     });
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
-    dataDir = await mkdtemp(join(tmpdir(), 'snoopy-data-'));
+    dataDir = await mkdtemp(join(tmpdir(), 'test-data-'));
     app = await _electron.launch({
       executablePath: electronPath as unknown as string,
       args: [join(import.meta.dirname, '..')],
-      env: {
-        ...process.env,
-        SNOOPY_DATA_DIR: dataDir,
-        SNOOPY_UPDATE_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
-        SNOOPY_UPDATE_APP: target,
-      },
+      env: appEnv({ DATA_DIR: dataDir, UPDATE_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, UPDATE_APP: target }),
     });
     ui = await app.firstWindow();
     await ui.getByText('环境与变量配置').waitFor();
@@ -88,8 +84,8 @@ describe.runIf(process.platform === 'darwin')('自动更新（Mac）', () => {
   const setFeed = async (version: string, hash?: string) => {
     feed = `version: ${version}\nfiles:\n  - url: ${ZIP}\n    sha512: ${hash ?? (await sha512(join(dir, ZIP)))}\n    size: ${zip.length}\n`;
   };
-  const check = () => ui.evaluate(() => (window as any).snoopy.checkForUpdates());
-  const state = (): Promise<UpdateState> => ui.evaluate(() => (window as any).snoopy.getUpdateState());
+  const check = () => ui.evaluate(() => (window as any).api.checkForUpdates());
+  const state = (): Promise<UpdateState> => ui.evaluate(() => (window as any).api.getUpdateState());
   /** 等检查结束（自动检查可能正在进行） */
   const settled = async () => {
     await expect.poll(async () => (await state()).status, { timeout: 30_000 }).not.toMatch(/checking|downloading/);
@@ -117,7 +113,7 @@ describe.runIf(process.platform === 'darwin')('自动更新（Mac）', () => {
     await setFeed('9.9.9');
     await check();
     expect(await settled()).toMatchObject({ status: 'ready', version: '9.9.9', percent: 100 });
-    expect(await versionOf(join(dataDir, 'updates', '9.9.9', 'snoopy-auto.app'))).toBe('9.9.9');
+    expect(await versionOf(join(dataDir, 'updates', '9.9.9', 'app.app'))).toBe('9.9.9');
     const button = ui.getByRole('button', { name: /重启更新到 9\.9\.9/ });
     await button.waitFor();
 

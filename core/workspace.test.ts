@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { AppConfigSchema, PackSchema } from '../shared/types';
 import { readSchemeFile, Workspace } from './workspace';
 
-const tempDir = () => mkdtemp(join(tmpdir(), 'snoopy-ws-'));
+const tempDir = () => mkdtemp(join(tmpdir(), 'test-ws-'));
 
 describe('多方案存储', () => {
   it('首次启动：建一个空白的默认方案', async () => {
@@ -56,7 +56,7 @@ describe('多方案存储', () => {
       ],
       accounts: [{ id: 'a1', name: '甲', values: { u: 'user_a', p: 'pass_a' } }],
     });
-    const out = join(dir, '导出.snoopy.json');
+    const out = join(dir, '导出.scheme.json');
     const pack = PackSchema.parse({ id: 'mine', name: '我的包', variables: [{ id: 'k', name: '密钥', kind: 'secret', value: 'pack-secret' }] });
     await ws.exportTo(ws.activeId, out, false, [pack]);
     const text = await readFile(out, 'utf8');
@@ -102,7 +102,7 @@ describe('多方案存储', () => {
     expect(cfg.accounts[0]!.values.p).toBe('pw-account');
     expect(cfg.browser.network.proxies[0]!.password).toBe('pw-proxy');
 
-    const out = join(dir, '带密码.snoopy.json');
+    const out = join(dir, '带密码.scheme.json');
     await reopened.exportTo(ws.activeId, out, true);
     const text = await readFile(out, 'utf8');
     for (const pw of ['pw-var', 'pw-account', 'pw-proxy']) expect(text).toContain(pw);

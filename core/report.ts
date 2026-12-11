@@ -6,6 +6,7 @@
  */
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
+import { APP_NAME } from '../shared/brand';
 import type { LogEntry } from '../shared/ipc';
 import type { ReportStatus, RunReport, StepResult } from '../shared/report';
 
@@ -177,7 +178,7 @@ export function renderJunit(reports: readonly RunReport[]): string {
 ${cases.join('\n')}${err}
   </testsuite>`;
   });
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<testsuites name="snoopy">\n${suites.join('\n')}\n</testsuites>\n`;
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<testsuites name="${APP_NAME}">\n${suites.join('\n')}\n</testsuites>\n`;
 }
 
 /** 写出 report.json（运行的数组）/ report.html / junit.xml */

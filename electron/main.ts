@@ -5,6 +5,7 @@ import { app, BrowserWindow, ipcMain } from 'electron';
 import { IPC } from '../shared/ipc';
 import { AppController } from './app-controller';
 import { resolveDataDir } from '../core/config-store';
+import { DISPLAY_NAME } from '../shared/brand';
 import { isFromUi, registerIpc } from './ipc';
 import { LogSink } from '../core/log-sink';
 import { Updater } from './updater';
@@ -39,7 +40,7 @@ async function createWindow(): Promise<void> {
     minWidth: 1100,
     minHeight: 700,
     backgroundColor: '#0b0f17',
-    title: 'Snoopy Auto',
+    title: DISPLAY_NAME,
     webPreferences: {
       preload: fileURLToPath(new URL('../preload/preload.cjs', import.meta.url)),
       sandbox: true,
@@ -53,9 +54,7 @@ async function createWindow(): Promise<void> {
     if (!isAppUrl(e.url)) e.preventDefault();
   });
 
-  // SNOOPY_DATA_DIR 可指定数据目录（测试或多套配置）
-  const dataDir =
-    process.env.SNOOPY_DATA_DIR || resolveDataDir({ isPackaged: app.isPackaged, projectRoot: app.getAppPath(), homeDir: homedir() });
+  const dataDir = resolveDataDir({ env: process.env, homeDir: homedir(), devRoot: app.isPackaged ? undefined : app.getAppPath() });
   const send = (channel: string, payload: unknown) => {
     if (!win.isDestroyed()) win.webContents.send(channel, payload);
   };

@@ -1,5 +1,5 @@
 /**
- * 页面与主进程之间的通道（页面一侧）。我们注入页面的代码（标记层、对话框处理、用户脚本的 snoopy 对象）都经它收发：
+ * 页面与主进程之间的通道（页面一侧）。我们注入页面的代码（标记层、对话框处理、用户脚本的 auto 对象）都经它收发：
  *
  * - 发：kit.send({ ch, id, payload }) 调用唯一的 Playwright binding（BRIDGE_BINDING）；id 不为 0 时主进程算完后
  *   用 frame.evaluate 调 deliver 交回结果（不用 Playwright 自带的返回值，见下）。
@@ -15,8 +15,8 @@
  * pageBridge 会被序列化进页面，必须自包含。
  */
 
-export const BRIDGE_BINDING = '__snoopyBridge';
-export const KIT_GLOBAL = '__snoopyKit';
+export const BRIDGE_BINDING = '__pageBridge';
+export const KIT_GLOBAL = '__pageKit';
 /** exposeBinding 留在页面里的全局（Playwright 1.65） */
 export const PLAYWRIGHT_GLOBALS = ['__playwright__binding__', '__playwright__binding__controller__'] as const;
 
@@ -53,11 +53,11 @@ export function pageBridge(token: string): PageBridge {
     }
     if (hidden && typeof hidden === 'object') return hidden as PageKit;
     const g = globalThis as unknown as Record<string, unknown>;
-    if (!g.__snoopyKit) {
-      const send = (msg: BridgeMessage) => void (g.__snoopyBridge as ((m: BridgeMessage) => Promise<unknown>) | undefined)?.(msg)?.catch(() => undefined);
-      Object.defineProperty(g, '__snoopyKit', { value: { send, store: {} }, configurable: true });
+    if (!g.__pageKit) {
+      const send = (msg: BridgeMessage) => void (g.__pageBridge as ((m: BridgeMessage) => Promise<unknown>) | undefined)?.(msg)?.catch(() => undefined);
+      Object.defineProperty(g, '__pageKit', { value: { send, store: {} }, configurable: true });
     }
-    return g.__snoopyKit as PageKit;
+    return g.__pageKit as PageKit;
   };
   return {
     kit,
@@ -93,7 +93,7 @@ export function deliverResult({ token, id, ok, value }: { token: string; id: num
   } catch {
     // 同 pageBridge
   }
-  const kit = (k && typeof k === 'object' ? k : (globalThis as unknown as Record<string, unknown>).__snoopyKit) as PageKit | undefined;
+  const kit = (k && typeof k === 'object' ? k : (globalThis as unknown as Record<string, unknown>).__pageKit) as PageKit | undefined;
   const p = kit?.store.pending?.get(id);
   if (!p) return;
   kit!.store.pending!.delete(id);

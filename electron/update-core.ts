@@ -4,7 +4,7 @@
  * 版本信息文件由 electron-builder 发版时生成（latest-mac.yml / latest.yml），和安装包一起放在 GitHub Release 上：
  *   version: 0.2.2
  *   files:
- *     - url: snoopy-auto-mac-arm64.zip
+ *     - url: <产品名>-mac-arm64.zip
  *       sha512: <base64>
  *       size: 123
  */
@@ -98,7 +98,7 @@ xattr -dr com.apple.quarantine "$old" 2>/dev/null
 exit 0
 `;
 
-/** Mac：当前运行的应用（…/snoopy-auto.app）；不在可替换的位置时说明原因 */
+/** Mac：当前运行的应用（…/<产品名>.app）；不在可替换的位置时说明原因 */
 export function macBundleOf(execPath: string): string {
   const m = /^(.*?\.app)\/Contents\/MacOS\//.exec(execPath);
   if (!m) throw new Error('找不到应用所在的位置');

@@ -189,7 +189,7 @@ export class Workspace {
 
   /** 导入为新方案（方案带的包不在这里装） */
   async importFrom(file: SchemeFile): Promise<SchemeMeta> {
-    return this.create(file.name || basename(file.path).replace(/(\.snoopy)?\.json$/i, '') || '导入的方案', file.config);
+    return this.create(file.name || basename(file.path).replace(/(\.scheme)?\.json$/i, '') || '导入的方案', file.config);
   }
 
   private uniqueName(name: string, exceptId?: string): string {

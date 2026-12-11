@@ -12,6 +12,7 @@ import { existsSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { APP_NAME } from '../../shared/brand';
 
 export interface ChromeProcess {
   /** 浏览器级调试地址（ws://127.0.0.1:端口/devtools/browser/…） */
@@ -100,7 +101,7 @@ const START_TIMEOUT_MS = 30_000;
 
 export async function startChrome(opts: { headless: boolean; args: string[] }): Promise<ChromeProcess> {
   const exe = chromePath();
-  const userDataDir = await mkdtemp(join(tmpdir(), 'snoopy-chrome-'));
+  const userDataDir = await mkdtemp(join(tmpdir(), `${APP_NAME}-chrome-`));
   const args = [
     ...BASE_ARGS,
     ...(opts.headless ? HEADLESS_ARGS : []),

@@ -10,14 +10,14 @@ const run = promisify(execFile);
 
 const FEED = `version: 0.2.2
 files:
-  - url: snoopy-auto-mac-arm64.zip
+  - url: app-mac-arm64.zip
     sha512: abc==
     size: 10
-  - url: snoopy-auto-mac-x64.zip
+  - url: app-mac-x64.zip
     sha512: def==
-  - url: snoopy-auto-mac-arm64.dmg
+  - url: app-mac-arm64.dmg
     sha512: ghi==
-path: snoopy-auto-mac-arm64.zip
+path: app-mac-arm64.zip
 releaseDate: '2026-12-11T00:00:00.000Z'
 `;
 
@@ -25,7 +25,7 @@ describe('版本信息', () => {
   it('解析 latest-mac.yml，按芯片取 zip', () => {
     const feed = parseFeed(FEED);
     expect(feed.version).toBe('0.2.2');
-    expect(macZip(feed, 'arm64')).toEqual({ url: 'snoopy-auto-mac-arm64.zip', sha512: 'abc==', size: 10 });
+    expect(macZip(feed, 'arm64')).toEqual({ url: 'app-mac-arm64.zip', sha512: 'abc==', size: 10 });
     expect(macZip(feed, 'x64').sha512).toBe('def==');
     expect(() => macZip(feed, 'ppc')).toThrow('没有 ppc 芯片');
     expect(() => parseFeed('version: abc')).toThrow('版本号格式不对');
@@ -42,16 +42,16 @@ describe('版本信息', () => {
   });
 
   it('应用在可替换的位置才能更新', () => {
-    expect(macBundleOf('/Applications/snoopy-auto.app/Contents/MacOS/snoopy-auto')).toBe('/Applications/snoopy-auto.app');
-    expect(() => macBundleOf('/Volumes/snoopy-auto/snoopy-auto.app/Contents/MacOS/snoopy-auto')).toThrow('拖到「应用程序」');
-    expect(() => macBundleOf('/private/var/folders/x/AppTranslocation/1/d/snoopy-auto.app/Contents/MacOS/snoopy-auto')).toThrow('拖到「应用程序」');
+    expect(macBundleOf('/Applications/app.app/Contents/MacOS/app')).toBe('/Applications/app.app');
+    expect(() => macBundleOf('/Volumes/app/app.app/Contents/MacOS/app')).toThrow('拖到「应用程序」');
+    expect(() => macBundleOf('/private/var/folders/x/AppTranslocation/1/d/app.app/Contents/MacOS/app')).toThrow('拖到「应用程序」');
     expect(() => macBundleOf('/usr/local/bin/electron')).toThrow('找不到');
   });
 });
 
 describe.runIf(process.platform !== 'win32')('Mac 替换脚本', () => {
   const setup = async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'snoopy-update-'));
+    const dir = await mkdtemp(join(tmpdir(), 'test-update-'));
     const script = join(dir, 'install.sh');
     await writeFile(script, MAC_INSTALL_SCRIPT);
     const old = join(dir, 'Apps', 'a.app');

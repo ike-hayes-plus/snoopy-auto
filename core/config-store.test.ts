@@ -2,18 +2,20 @@ import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { DATA_DIR_NAME, envVar } from '../shared/brand';
 import { loadConfigFile, resolveDataDir, saveConfigFile } from './config-store';
 
 const CONFIG_FILE = 'demo.json';
 const loadConfig = (dir: string) => loadConfigFile(join(dir, CONFIG_FILE));
 const saveConfig = (dir: string, input: unknown) => saveConfigFile(join(dir, CONFIG_FILE), input);
 
-const tempDir = () => mkdtemp(join(tmpdir(), 'snoopy-cfg-'));
+const tempDir = () => mkdtemp(join(tmpdir(), 'test-cfg-'));
 
 describe('config-store', () => {
   it('数据目录：开发 vs 打包', () => {
-    expect(resolveDataDir({ isPackaged: false, projectRoot: '/p', homeDir: '/h' })).toBe(join('/p', 'userData'));
-    expect(resolveDataDir({ isPackaged: true, projectRoot: '/p', homeDir: '/h' })).toBe(join('/h', '.snoopy-auto'));
+    expect(resolveDataDir({ env: {}, devRoot: '/p', homeDir: '/h' })).toBe(join('/p', 'userData'));
+    expect(resolveDataDir({ env: {}, homeDir: '/h' })).toBe(join('/h', DATA_DIR_NAME));
+    expect(resolveDataDir({ env: { [envVar('DATA_DIR')]: '/d' }, devRoot: '/p', homeDir: '/h' })).toBe('/d');
   });
 
   it('无文件返回默认配置且不写盘', async () => {

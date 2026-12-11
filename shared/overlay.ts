@@ -72,4 +72,4 @@ export interface InjectApi {
 }
 
 /** 注入时用于识别自身覆盖层，遮挡检测会忽略带此属性的元素 */
-export const OVERLAY_ATTR = 'data-snoopy-overlay';
+export const OVERLAY_ATTR = 'data-page-overlay';

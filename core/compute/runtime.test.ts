@@ -13,7 +13,7 @@ afterAll(() => hosts.forEach((h) => h.dispose()));
 
 async function setup() {
   const data = new RuntimeData();
-  const datasets = new DatasetStore(await mkdtemp(join(tmpdir(), 'snoopy-ds-')));
+  const datasets = new DatasetStore(await mkdtemp(join(tmpdir(), 'test-ds-')));
   const logs: string[] = [];
   const host = new NodeComputeHost({ getData: () => data, getDatasets: () => datasets, log: (l, m) => logs.push(`${l} ${m}`) });
   hosts.push(host);

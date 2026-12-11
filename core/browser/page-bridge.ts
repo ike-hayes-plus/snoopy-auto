@@ -8,7 +8,7 @@ import { z } from 'zod';
 import { BRIDGE_BINDING, deliverResult, KIT_GLOBAL, pageBridge, PLAYWRIGHT_GLOBALS } from '../../shared/page-bridge';
 
 /** 取 kit 的暗号：每次启动应用随机生成，页面猜不到 */
-export const BRIDGE_TOKEN = `snoopy-kit-${randomBytes(12).toString('hex')}`;
+export const BRIDGE_TOKEN = randomBytes(12).toString('hex');
 
 /** 开了反检测时交给页面里指纹脚本的配置：收起并从 window 删掉这些全局，kit 凭暗号取 */
 export const BRIDGE_MASK = {

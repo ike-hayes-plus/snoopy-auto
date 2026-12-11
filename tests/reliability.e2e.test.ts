@@ -40,7 +40,7 @@ beforeEach(async () => {
   config.browser.pageMode = 'web';
   session = await launchChrome(config.browser, { headless: true });
   logs = [];
-  shotDir = await mkdtemp(join(tmpdir(), 'snoopy-shot-'));
+  shotDir = await mkdtemp(join(tmpdir(), 'test-shot-'));
   const attach = async () => {
     bridge = await PageBridge.attach(session.page);
     dialogs = await DialogGuard.attach(session.page, bridge, () => config.dialogs, pushLog);

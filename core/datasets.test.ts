@@ -7,7 +7,7 @@ import { DatasetRouter, DatasetStore, MAX_DATASET_ROWS, toCsv } from './datasets
 
 const store = async (onChange?: (name: string) => void) => {
   let t = 1_000;
-  return new DatasetStore(await mkdtemp(join(tmpdir(), 'snoopy-ds-')), onChange, () => (t += 1000));
+  return new DatasetStore(await mkdtemp(join(tmpdir(), 'test-ds-')), onChange, () => (t += 1000));
 };
 
 describe('DatasetStore', () => {
@@ -88,7 +88,7 @@ describe('DatasetRouter', () => {
   const routing = (schemeId: string, owners: [string, string][] = []) => ({ schemeId, owners: new Map(owners), packNames: new Map([['bac', '示例游戏']]) });
 
   it('包声明的数据集写进包的目录，两个方案共用并记下首次写入的方案；其他照旧按方案', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'snoopy-router-'));
+    const root = await mkdtemp(join(tmpdir(), 'test-router-'));
     let changes = 0;
     const router = new DatasetRouter(root, () => changes++);
     router.setRouting(routing('k8', [['回合', 'bac']]));
@@ -112,7 +112,7 @@ describe('DatasetRouter', () => {
   });
 
   it('方案目录里的同名数据集由包接管；列表带归属', async () => {
-    const root = await mkdtemp(join(tmpdir(), 'snoopy-router-'));
+    const root = await mkdtemp(join(tmpdir(), 'test-router-'));
     const router = new DatasetRouter(root);
     router.setRouting(routing('k8'));
     router.add('回合', { id: 'old' });

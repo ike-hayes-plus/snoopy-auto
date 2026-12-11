@@ -9,7 +9,7 @@ coverage/
 # 本地数据：配置含明文密码，还有失败截图，不入库
 userData/
 # 导出的方案文件可能含密码
-*.snoopy.json
+/*.scheme.json
 
 # 环境变量、密钥与日志
 .env*

@@ -16,7 +16,7 @@ let fx: FixtureServers;
 let dir: string;
 beforeAll(async () => {
   fx = await startFixtures();
-  dir = await mkdtemp(join(tmpdir(), 'snoopy-cli-'));
+  dir = await mkdtemp(join(tmpdir(), 'test-cli-'));
 });
 afterAll(() => fx.close());
 
@@ -86,7 +86,7 @@ describe('命令行 run', () => {
     expect(runs[1]!.steps.at(-1)!.screenshot).toMatch(/\.png$/);
     expect((await readFile(join(report, 'junit.xml'), 'utf8')).match(/<testsuite /g)).toHaveLength(2);
 
-    const env = await cli(['run', file, '--var', '测试账号=dave', '--var-env', '期望=SNOOPY_TEST_EXPECT', '--report', join(dir, 'r3')], { SNOOPY_TEST_EXPECT: 'dave' });
+    const env = await cli(['run', file, '--var', '测试账号=dave', '--var-env', '期望=TEST_EXPECT', '--report', join(dir, 'r3')], { TEST_EXPECT: 'dave' });
     expect(env.code, env.out).toBe(0);
   }, 90_000);
 
@@ -100,7 +100,7 @@ describe('命令行 run', () => {
     const col = await cli(['run', file, '--data', data]);
     expect(col.code).toBe(2);
     expect(col.out).toContain('数据文件的列「用户名」不是方案里的变量');
-    expect((await cli(['run', file, '--var-env', '期望=SNOOPY_NOT_SET'])).out).toContain('环境变量 SNOOPY_NOT_SET 没有设置');
+    expect((await cli(['run', file, '--var-env', '期望=TEST_NOT_SET'])).out).toContain('环境变量 TEST_NOT_SET 没有设置');
     expect((await cli(['run', file, '--nope'])).code).toBe(2);
     expect((await cli(['check'])).code).toBe(2);
   }, 60_000);

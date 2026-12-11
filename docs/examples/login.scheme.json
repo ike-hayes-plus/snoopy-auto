@@ -1,5 +1,5 @@
 {
-  "format": "snoopy-scheme",
+  "format": "scheme",
   "version": 1,
   "name": "示例：登录后搜索",
   "config": {

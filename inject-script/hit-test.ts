@@ -25,7 +25,7 @@ export interface HitResult {
  */
 export function hitTestElement(el: Element, point: HitPoint): HitResult {
   // 跳过本工具的标记覆盖层（属性名同 shared/overlay.ts 的 OVERLAY_ATTR，此处须写死）
-  const top = el.ownerDocument.elementsFromPoint(point.x, point.y).find((e) => !e.hasAttribute('data-snoopy-overlay'));
+  const top = el.ownerDocument.elementsFromPoint(point.x, point.y).find((e) => !e.hasAttribute('data-page-overlay'));
   const hit = !!top && (top === el || el.contains(top));
   let occluder: string | undefined;
   if (!hit) {

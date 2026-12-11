@@ -20,7 +20,7 @@
 
 ## 打包说明
 
-- 配置在 `electron-builder.yml`。只打入 `out/` 与运行时依赖（`dependencies`），开发依赖不进安装包。
+- 配置在 `electron-builder.cjs`（应用 ID、产品名从 `package.json` 取）。只打入 `out/` 与运行时依赖（`dependencies`），开发依赖不进安装包。
 - `build/` 目录放的是构建插件，所以打包资源目录改为 `resources/`。
 - 应用图标：源文件 `resources/icon.svg`，导出为 `resources/icon.png`（1024×1024，透明背景）。electron-builder 据此生成 macOS 的 icns 与 Windows 的 ico。修改 SVG 后需重新导出 PNG。
 - macOS 未购买开发者证书，只做 ad-hoc 签名（Apple 芯片要求至少有签名才能运行），并关闭 hardened runtime（ad-hoc 签名下开启可能无法启动）。正式分发需要 Apple Developer 证书并配置签名与公证。
@@ -42,7 +42,7 @@
 
 - **Mac**：读 Release 上的 `latest-mac.yml`，下载本机芯片的 zip，校验 sha512、解压后检查版本号和签名完整，然后在应用退出时由脚本替换 `.app`（先改名留旧版，换失败就改回去）。不用 Electron 自带的 Squirrel.Mac，因为它要求 Apple 开发者证书签名；应用自己下载的文件不带隔离标记，换上去打开不会再弹“无法验证开发者”。应用要在可写的位置（如「应用程序」文件夹），从 dmg 里或 App Translocation 下直接运行时不能更新。
 - **Windows 安装版**：electron-updater 读 `latest.yml` 下载安装包，退出时静默安装。**免安装版**只提示有新版本、打开下载页。
-- 开发版（未打包）不检查。测试时用 `SNOOPY_UPDATE_URL` 指定版本信息的地址、`SNOOPY_UPDATE_APP` 指定要替换的应用。
+- 开发版（未打包）不检查。测试时用环境变量 `<前缀>_UPDATE_URL` 指定版本信息的地址、`<前缀>_UPDATE_APP` 指定要替换的应用（前缀见下文「品牌与改名」，现在是 `SNOOPY`）。
 - 每台电脑第一次装带自动更新的版本（0.2.2 及以后）仍要手动下载安装。
 
 ### 发布新版本
@@ -62,9 +62,25 @@
 - 需要本机安装 Chrome（外部 Chrome 相关测试以无头模式运行）。
 - **快慢分组**（`vitest.config.ts` 的 `SLOW_E2E`）：启动整个 Electron 应用的、拟人输入、无人值守恢复、代理这几个文件归慢组，其余是快组。新加的测试一个文件超过 15 秒左右就放进慢组。
 - 按文件顺序执行：应用有单实例锁，两个 Electron 实例不能同时运行。跑测试前先关掉开发模式启动的应用。
-- 每个测试使用临时数据目录（`SNOOPY_DATA_DIR`），不影响 `userData/`。
+- 每个测试使用临时数据目录（`<前缀>_DATA_DIR`，见 `tests/helpers/app-env.ts`），不影响 `userData/`。
 - 测试页在 `tests/fixtures/`：主页面在 `127.0.0.1`，游戏页在 `localhost`（形成跨域 iframe），带倒计时 canvas、广告弹窗、登录表单与 WebSocket 回声服务。
-- 界面测试的截图保存在系统临时目录（`snoopy-ui-*.png`、`snoopy-electron-*.png`）。
+- 界面测试的截图保存在系统临时目录（`ui-*.png`、`electron-*.png`）。
+
+## 品牌与改名
+
+对外的名字都从 `package.json` 取（`shared/brand.ts` 汇总，打包配置 `electron-builder.cjs` 也读它）：
+
+| 字段 | 用在哪里 |
+|---|---|
+| `name` | 安装包与 `.app` 文件名、数据目录 `~/.<name>`、Electron 的应用数据目录（内置浏览器的登录状态）、临时目录前缀、JUnit 报告名 |
+| `repository` | 自动更新与“查看更新内容”的 GitHub 发布页 |
+| `brand.displayName` | 窗口标题 |
+| `brand.appId` | 系统识别应用用的 ID |
+| `brand.envPrefix` | 环境变量前缀：`<前缀>_DATA_DIR` 等 |
+
+改名时改这几个字段，再把 `README.md`、`NOTICE` 里的名字和下载链接替换掉。数据目录与应用 ID 都会变，系统会把它当成另一个应用：旧数据要手动搬到新目录。
+
+与品牌无关、改名时不变：用户脚本的接口对象 `auto`、方案文件格式 `scheme`（`.scheme.json`）、注入页面的标识（`__pageBridge` 等）与内置浏览器的分区名（`persist:scheme-…`）。
 
 | 文件 | 覆盖内容 |
 |---|---|

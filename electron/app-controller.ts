@@ -28,6 +28,7 @@ import { FlowRunner } from '../core/runner/flow-runner';
 import { RuntimeData } from '../core/runtime-data';
 import { readSchemeFile, Workspace } from '../core/workspace';
 import { codeInScheme, type CodeSummary } from '../shared/scheme-file';
+import { APP_NAME } from '../shared/brand';
 import { dominantColor } from '../core/runner/region-color';
 import { captureTemplate, findRegion, regionShot } from '../core/runner/targets';
 import { computeJob, describeResult } from '../core/runner/steps';
@@ -54,7 +55,7 @@ const hostOf = (url: string) => {
     return url;
   }
 };
-const partitionFor = (schemeId: string, accountId: string | null) => (accountId ? `persist:snoopy-${schemeId}-${accountId}` : `persist:snoopy-${schemeId}`);
+const partitionFor = (schemeId: string, accountId: string | null) => (accountId ? `persist:scheme-${schemeId}-${accountId}` : `persist:scheme-${schemeId}`);
 
 export class AppController {
   private config: AppConfig = createDefaultConfig();
@@ -519,7 +520,7 @@ export class AppController {
     }
     const r = await dialog.showSaveDialog(this.win, {
       title: '导出方案',
-      defaultPath: `${name.replace(/[\\/:*?"<>|]/g, '_')}.snoopy.json`,
+      defaultPath: `${name.replace(/[\\/:*?"<>|]/g, '_')}.scheme.json`,
       filters: [{ name: '方案文件', extensions: ['json'] }],
     });
     if (r.canceled || !r.filePath) return null;
@@ -775,7 +776,7 @@ export class AppController {
         targetId: targetInfo.targetId,
         cdpEndpoint: await devToolsEndpoint(),
         chromeVersion: process.versions.chrome,
-        userAgent: view.webContents.getUserAgent().replace(/\s*Electron\/\S+/, '').replace(/\s*snoopy-auto\/\S+/, ''),
+        userAgent: view.webContents.getUserAgent().replace(/\s*Electron\/\S+/, '').replace(new RegExp(`\\s*${APP_NAME}/\\S+`), ''),
         seed: partitionFor(this.ws.activeId, accountId),
         view: {
           setClientHints: (identity) => this.setClientHints(view, identity),

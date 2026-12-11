@@ -18,13 +18,13 @@
    它会检查格式、引用的组件 / 流程 / 脚本是否存在、子流程是否循环调用、组件有没有选择器。有错误时把输出原样贴回给 AI 让它改。方案引用了本机已有的包时加 `--packs <数据目录>/packs`。退出码：0 没有错误，1 有错误，2 文件读不了或格式不符。
 4. 在应用里“管理 → 导入方案”。方案里有脚本或页面表达式时会列出来请你确认，看一眼再导入。
 5. 打开浏览器进入各个页面，看组件的标记框是否落在对的元素上，不对的在左栏展开它点“重新取色”。选择器是 AI 根据 HTML 猜的，页面实际渲染出来可能不同。先开“观察模式”跑一遍。
-6. 也可以不导入，直接用命令行跑一遍：`pnpm run-scheme 方案.json --headed`。失败时把 `snoopy-report/report.json` 里失败步骤的原因贴回给 AI。
+6. 也可以不导入，直接用命令行跑一遍：`pnpm run-scheme 方案.json --headed`。失败时把 `report/report.json` 里失败步骤的原因贴回给 AI。
 
 ## 文件结构
 
 ```json
 {
-  "format": "snoopy-scheme",
+  "format": "scheme",
   "version": 1,
   "name": "方案名",
   "config": { "...": "方案内容，见下文" },
@@ -113,7 +113,7 @@
 要做的事：<用一两句话描述，如“打开登录页登录，等首页出现后在搜索框搜索关键词并截图”>
 
 要求：
-- 严格按格式定义输出一个完整的 JSON，format 为 "snoopy-scheme"，version 为 1；只输出 JSON。
+- 严格按格式定义输出一个完整的 JSON，format 为 "scheme"，version 为 1；只输出 JSON。
 - 选择器只用 HTML 里真实存在的属性，优先 id、name、data-*、aria-label，不要用 nth-child 和看起来是自动生成的类名。
 - 会变的值（网址、账号、关键词）做成变量；密码做成 secret 变量，值留空。
 - 能用 domVisible / domText 条件就不要写 script 表达式。

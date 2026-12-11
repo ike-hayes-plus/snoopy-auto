@@ -1,5 +1,5 @@
 /**
- * 计算脚本运行时：一段自包含的 JS（installRuntime 的源码），在隐藏的沙箱渲染进程中安装为 __snoopyRun。
+ * 计算脚本运行时：一段自包含的 JS（installRuntime 的源码），在隐藏的沙箱渲染进程中安装为 __computeRun。
  * 测试中可在 Node 的 vm 里安装同一段代码，行为一致。
  *
  * 计算脚本可用：
@@ -27,14 +27,14 @@ export interface ComputeJob {
 
 export type ComputeOutcome = { ok: true; value: unknown } | { ok: false; error: string };
 
-/** 宿主调用：运行时经 globalThis.__snoopyHost(jobId, op, args) 回到主进程 */
+/** 宿主调用：运行时经 globalThis.__computeHost(jobId, op, args) 回到主进程 */
 export type HostOp = 'log' | 'set' | 'list' | 'get' | 'add' | 'update';
 
 /* 注意：此函数会被转成源码字符串在另一个环境执行，不能引用外部变量 */
 function installRuntime(): void {
   const g = globalThis as unknown as {
-    __snoopyHost: (jobId: string, op: string, args: unknown) => Promise<unknown>;
-    __snoopyRun: (job: ComputeJob) => Promise<ComputeOutcome>;
+    __computeHost: (jobId: string, op: string, args: unknown) => Promise<unknown>;
+    __computeRun: (job: ComputeJob) => Promise<ComputeOutcome>;
   };
   const fmt = (a: unknown) => {
     if (typeof a === 'string') return a;
@@ -46,10 +46,10 @@ function installRuntime(): void {
   };
   // 宿主抛回的错误来自另一个环境，不能用 instanceof Error 判断
   const message = (e: unknown) => (e && typeof e === 'object' && 'message' in e ? String((e as { message: unknown }).message) : String(e));
-  g.__snoopyRun = async (job) => {
+  g.__computeRun = async (job) => {
     // Electron 的 invoke 会给错误加上 "Error invoking remote method …" 前缀，去掉
     const host = (op: string, args: unknown) =>
-      g.__snoopyHost(job.id, op, args).catch((e: unknown) => {
+      g.__computeHost(job.id, op, args).catch((e: unknown) => {
         throw new Error(message(e).replace(/^Error invoking remote method '[^']*': (Error: )?/, ''));
       });
     const send = (level: string) => (...a: unknown[]) => {

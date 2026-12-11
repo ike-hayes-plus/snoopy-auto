@@ -62,7 +62,7 @@ function CodeEditor({ value, onChange, readOnly }: { value: string; onChange(v: 
         onChange(`${value.slice(0, a)}  ${value.slice(b)}`);
         requestAnimationFrame(() => el.setSelectionRange(a + 2, a + 2));
       }}
-      placeholder={'// snoopy.log / warn / error 写执行日志\n// await snoopy.set(数据名, 值, { ttl: 毫秒 }) / snoopy.get(数据名) / snoopy.del(数据名) 读写运行数据'}
+      placeholder={'// auto.log / warn / error 写执行日志\n// await auto.set(数据名, 值, { ttl: 毫秒 }) / auto.get(数据名) / auto.del(数据名) 读写运行数据'}
       className="min-h-0 w-full flex-1 resize-none rounded-md border border-line bg-[#0a0f18] p-3 font-mono text-[12.5px] leading-[1.6] text-slate-200 outline-none select-text placeholder:text-slate-600 focus:border-blue-500/70"
     />
   );
@@ -218,8 +218,8 @@ export function ScriptDialog() {
                 {script.timing === 'now' && '立即执行一次：在当前页面执行，可使用 await，return 的值写入执行日志；出错时步骤失败。'}
                 {inPage && (
                   <>
-                    {' '}可用 <code className="text-slate-300">snoopy.log / warn / error</code> 写执行日志，<code className="text-slate-300">snoopy.set / get / del</code> 读写运行数据（随浏览器存在，可设 ttl 自动失效），
-                    <code className="text-slate-300">snoopy.dataset(名称)</code> 读写持久数据集；按精确颜色判断 Canvas 时用 <code className="text-slate-300">snoopy.pixels(ctx, x, y, w, h)</code>（页面里的 getImageData 带指纹噪声）。
+                    {' '}可用 <code className="text-slate-300">auto.log / warn / error</code> 写执行日志，<code className="text-slate-300">auto.set / get / del</code> 读写运行数据（随浏览器存在，可设 ttl 自动失效），
+                    <code className="text-slate-300">auto.dataset(名称)</code> 读写持久数据集；按精确颜色判断 Canvas 时用 <code className="text-slate-300">auto.pixels(ctx, x, y, w, h)</code>（页面里的 getImageData 带指纹噪声）。
                   </>
                 )}
                 {script.timing === 'library' && (

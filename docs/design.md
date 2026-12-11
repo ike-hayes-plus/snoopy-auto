@@ -29,7 +29,7 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
   - H5 模式经 CDP 模拟移动设备（触摸、iPhone UA、DPR 3），并按中央区域等比缩放显示。
   - CDP 输入坐标按缩放后的视图像素解释，点击时乘以显示缩放比。
   - 关闭后台节流：窗口被遮挡或最小化时，页面定时器照常运行。
-  - 存储分区按方案隔离（`persist:snoopy-<方案id>`）。
+  - 存储分区按方案隔离（`persist:scheme-<方案id>`）。
 - **外部 Chrome**：自己启动本机已安装的 Chrome（`chrome-process.ts`：临时用户目录、沿用 Playwright 对 Chrome 的默认参数，含关闭后台节流；调试端口由 Chrome 自选，地址从启动输出读），独立窗口，每次打开都是全新的上下文。代理设在浏览器上下文上，认证由 Playwright 应答。不用 Playwright 的 `launch`：它经管道直连，没法插入下面的转发。
 - **调试连接转发**：两种浏览器都由 Playwright 经 `WorkerMask`（`worker-mask.ts`）连接：本机 WebSocket 服务，消息原样转发（只按开头的 `id` / `method` 判断，截图等大消息不解析），只拦下 Worker 的附加通知（见下文反检测）。
 - **点击方式**：H5 模式发送触摸点按（浏览器随后合成 click），Web 模式发送鼠标点击。坐标统一为顶层视口 CSS 像素。
@@ -71,7 +71,7 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
 ## 4. 注入脚本与标记覆盖层
 
 - 注入脚本经 `addInitScript` 与对现有 frame 的 `evaluate` 进入页面每个 frame（含跨域 iframe）。事件经页面通道（4.1）回传，主进程校验后处理；它的接口记在通道 kit 的 `store.overlay`，不挂全局。打包成没有导出的 ES 代码，由主进程包进函数执行（IIFE 会留一个全局变量）。
-- 覆盖层放在关闭的 Shadow DOM 中，默认不拦截鼠标。没有要显示的东西（标记都隐藏、不在采集）时宿主元素 `<snoopy-overlay>` 移出页面，要显示时再建。
+- 覆盖层放在关闭的 Shadow DOM 中，默认不拦截鼠标。没有要显示的东西（标记都隐藏、不在采集）时宿主元素 `<page-overlay>` 移出页面，要显示时再建。
 - **门禁**：总开关 + 区域单独开关 + 绑定网址匹配 + 目标就绪（存在、尺寸非 0、可见），全部满足才显示，每秒及页面导航时同步。
 - **采集**：取色器 / canvas 点选 / 画框完成后，主进程从事件所在 frame 逐层向上反查 iframe 路径并回填；绑定网址默认填当前页路径（精确匹配）。
 - **编辑**：展开的 Canvas 区域可在页面上拖动、八向缩放，结果写回配置。
@@ -80,11 +80,11 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
 
 ## 4.1 页面通道
 
-我们注入页面的代码（标记层、对话框处理、用户脚本的 `snoopy` 对象）都经 `core/browser/page-bridge.ts` 与主进程通信，页面一侧在 `shared/page-bridge.ts`。
-- 每个页面只暴露一个 binding `__snoopyBridge`，消息 `{ ch, id, payload }` 按 `ch`（log / data / dataset / dialog / overlay）分发；`id` 非 0 时主进程算完用 `frame.evaluate` 交回结果，不用 Playwright 自带的返回值。
+我们注入页面的代码（标记层、对话框处理、用户脚本的 `auto` 对象）都经 `core/browser/page-bridge.ts` 与主进程通信，页面一侧在 `shared/page-bridge.ts`。
+- 每个页面只暴露一个 binding `__pageBridge`，消息 `{ ch, id, payload }` 按 `ch`（log / data / dataset / dialog / overlay）分发；`id` 非 0 时主进程算完用 `frame.evaluate` 交回结果，不用 Playwright 自带的返回值。
 - 各段注入代码共用的状态放在 kit 的 `store` 里（标记层接口、对话框策略与原函数、脚本防重复标记、待返回的调用）。
-- 没开反检测：kit 是不可枚举的全局 `__snoopyKit`。
-- 开了反检测：`attachPage` 挂完所有 binding 与注入后调用 `session.seal()`，带 `bridge` 配置再注入一次指纹脚本（排在最后）。它把 `__snoopyBridge`、`__snoopyKit` 和 Playwright 的 `__playwright__binding__` / `__playwright__binding__controller__` 收进闭包并从 window 删掉；kit 只能经改写后的 `Function.prototype.toString` 带每次启动随机生成的暗号取到。Playwright 每次调用都按名字找这些全局，`send` 时同步放回、调完立即删掉，并清掉控制器里等不到结果的回调。已替换的 `alert / confirm / prompt` 在这时伪装成原生（之后再替换的直接伪装）。
+- 没开反检测：kit 是不可枚举的全局 `__pageKit`。
+- 开了反检测：`attachPage` 挂完所有 binding 与注入后调用 `session.seal()`，带 `bridge` 配置再注入一次指纹脚本（排在最后）。它把 `__pageBridge`、`__pageKit` 和 Playwright 的 `__playwright__binding__` / `__playwright__binding__controller__` 收进闭包并从 window 删掉；kit 只能经改写后的 `Function.prototype.toString` 带每次启动随机生成的暗号取到。Playwright 每次调用都按名字找这些全局，`send` 时同步放回、调完立即删掉，并清掉控制器里等不到结果的回调。已替换的 `alert / confirm / prompt` 在这时伪装成原生（之后再替换的直接伪装）。
 - 内嵌视图的 `seal` 在首次 emulate 之后才注入；指纹配置变化时连同收起的注入一起替换；恢复页面后重新 `seal`。
 
 ## 5. 流程执行器
@@ -136,7 +136,7 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
 
 - `config.accounts`：每个账号是一组按变量 id 的取值覆盖（非空才覆盖）。主进程用 `effectiveConfig()` 生成覆盖后的配置，交给执行器、标记层、会话保持和打开网址使用；配置与账号不变时返回同一对象，执行器不会误判为“配置已更新”。
 - 当前账号：浏览器开着时为会话所属账号；打开时还没有账号则为空，沿用默认变量和按方案的登录状态。浏览器关着时为界面选择的账号（`activeAccountId`）。
-- 会话隔离：内置浏览器的分区为 `persist:snoopy-<方案id>-<账号id>`，未配置账号时为 `persist:snoopy-<方案id>`。外部 Chrome 每次都是新上下文。
+- 会话隔离：内置浏览器的分区为 `persist:scheme-<方案id>-<账号id>`，未配置账号时为 `persist:scheme-<方案id>`。外部 Chrome 每次都是新上下文。
 - 换会话（`replaceSession`）：手动切换和自动换号共用。先停会话保持、卸下页面级功能、清空运行数据、关闭旧会话，再用新账号的分区打开，并打开起始网址。不停止执行器；期间页面关闭事件不触发“浏览器已关闭”。执行器的 `ctx.page / scripts / data` 都是取值函数，自动指向新会话。
 - 自动换号（`unattended.autoSwitchAccount`，默认关）：规则动作为 `nextAccount` 时，当前账号加入本次运行的“用尽”集合，按配置顺序找下一个启用且未用尽的账号，调用 `switchAccount`，随后把 `ctx.config` 换成新账号的配置，从恢复起点继续。连续恢复计数清零；都用尽则中止。未开启时这类规则按 `restart` 处理，并提示一次。
 
@@ -164,7 +164,7 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
 ### 文字识别（`core/ocr.ts`）
 
 - **引擎**：tesseract.js（WASM，在 worker 线程里），每种识别方式一个 worker，用到时才创建；同一个 worker 的识别排队进行。
-- **模型**：首次使用某种语言时从 jsDelivr 下载到数据目录 `ocr/`（命令行在 `~/.snoopy-auto/ocr/`），之后从本地读。中文只加载 `chi_sim`（它也认英文数字；与 `eng` 一起加载时 tesseract 会打出无害的错误提示）。
+- **模型**：首次使用某种语言时从 jsDelivr 下载到数据目录 `ocr/`（命令行在 `~/.<包名>/ocr/`），之后从本地读。中文只加载 `chi_sim`（它也认英文数字；与 `eng` 一起加载时 tesseract 会打出无害的错误提示）。
 - **方式**：`digits` 用英文模型、只允许 `0-9.,:-+%/`、按单行识别；`eng` / `chi_sim` 按文字块识别。
 - **预处理**：区域截图转灰度，平均亮度偏暗时反色（tesseract 认浅底深字），高度不足 90 像素时放大（最多 4 倍）。
 - **识别文字步骤**：`digits` 方式去掉千分位逗号后是数字就存数字，方便用运行数据条件比较大小。
@@ -172,7 +172,7 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
 
 ## 7. 用户脚本
 
-- 用户代码包在 async 函数中执行，提供 `snoopy` 对象：`log / warn / error` 写执行日志，`set / get / del` 读写运行数据，均经页面通道回传并校验。
+- 用户代码包在 async 函数中执行，提供 `auto` 对象：`log / warn / error` 写执行日志，`set / get / del` 读写运行数据，均经页面通道回传并校验。
 - **页面加载前注入**：用 `addInitScript`，之后每个新文档都先于页面代码执行，注入时当前文档也执行一次。
   - 按内容版本去重：修改后替换旧版本，重复运行不会叠加拦截。
   - 同一文档内用通道 kit 里的标记防止重复执行（不留全局）。
@@ -183,10 +183,10 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
 ## 7.1 计算脚本
 
 - **宿主**（`electron/compute-host.ts`）：一个隐藏的 BrowserWindow，首次使用时创建。
-  - 配置：sandbox、contextIsolation、无 Node、独立的非持久分区 `snoopy-compute`。
+  - 配置：sandbox、contextIsolation、无 Node、独立的非持久分区 `compute`。
   - 限制：只放行 `about:` 请求，拒绝一切权限、跳转和新窗口。
-  - 预加载（`compute-preload.ts` → `out/preload/compute.cjs`）只暴露 `__snoopyHost(jobId, op, args)`。主进程校验发送方必须是该窗口，任务 id 必须在进行中。
-- **运行时**（`core/compute/runtime.ts`）：`installRuntime` 的源码作为字符串注入，安装 `__snoopyRun(job)`。
+  - 预加载（`compute-preload.ts` → `out/preload/compute.cjs`）只暴露 `__computeHost(jobId, op, args)`。主进程校验发送方必须是该窗口，任务 id 必须在进行中。
+- **运行时**（`core/compute/runtime.ts`）：`installRuntime` 的源码作为字符串注入，安装 `__computeRun(job)`。
   - 库用 `new Function(module, exports, lib, log, warn)` 同步求值，同一次运行内缓存，并检测循环引用。
   - 计算脚本用 AsyncFunction 执行。返回值做 JSON 转换后以 `{ ok, value | error }` 交回，因为 Electron 的 `executeJavaScript` 会丢掉异常详情。
   - 测试在 Node vm 中安装同一段代码（`tests/helpers/compute-vm.ts`）。
@@ -243,7 +243,7 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
 
 ## 10. 配置存储与多方案
 
-- **数据目录**：开发时为 `<项目>/userData/`（已 gitignore）；打包后为 `~/.snoopy-auto/`；环境变量 `SNOOPY_DATA_DIR` 可覆盖。
+- **数据目录**：开发时为 `<项目>/userData/`（已 gitignore）；打包后与命令行为 `~/.<包名>/`；环境变量 `<前缀>_DATA_DIR` 可覆盖（名字见 [开发说明 · 品牌与改名](development.md#品牌与改名)）。
 - **目录结构**：
 
   ```
@@ -263,7 +263,7 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
 - **保存**：界面修改 300ms 防抖后自动保存；运行、单步、打开浏览器前与关闭窗口前会先写完。保存带方案 id，切换前的旧保存不会写进新方案。
 - **切换方案**：要求流程空闲；关闭浏览器，原先开着则按新方案设置重新打开；界面整体重新挂载。
 - **密码加密**（`core/secrets.ts`）：密码类变量的值（含账号覆盖的值）与代理密码写盘前用 AES-256-GCM 加密（`enc:` + base64），`Workspace` 读出时解密，界面、运行与导出拿到的都是明文。密钥是 `secret.key`：防的是方案文件或备份被单独看到、传出去；拿到整个数据目录仍能解密。没用系统钥匙串，因为应用没有 Apple 证书，每次更新后签名都变，macOS 会反复要求输入登录密码授权。
-- **导出 / 导入**：格式为 `{ format: 'snoopy-scheme', version: 1, name, config, packs }`，`packs` 是方案引用的包；可选择不含密码（方案和包里的密码都清空）。导入只接受这个格式：本机没有的包装上，内容相同的不动，同 id 内容不同时询问覆盖（旧文件改名为 `<id>.replaced-<时间>.json`）还是用本机的；方案校验后作为新方案加入。
+- **导出 / 导入**：格式为 `{ format: 'scheme', version: 1, name, config, packs }`，`packs` 是方案引用的包；可选择不含密码（方案和包里的密码都清空）。导入只接受这个格式：本机没有的包装上，内容相同的不动，同 id 内容不同时询问覆盖（旧文件改名为 `<id>.replaced-<时间>.json`）还是用本机的；方案校验后作为新方案加入。
 
 ## 11. 共享包
 

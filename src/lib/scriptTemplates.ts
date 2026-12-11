@@ -21,18 +21,18 @@ const NativeWebSocket = window.WebSocket;
 window.WebSocket = class extends NativeWebSocket {
   constructor(url, protocols) {
     super(url, protocols);
-    snoopy.log('WS 连接', String(url));
+    auto.log('WS 连接', String(url));
     // 先于页面自己的 onmessage 执行
     this.addEventListener('message', (event) => {
       // 收到消息后：在这里做处理（二进制数据可用 event.data.byteLength 等）
-      snoopy.log('WS 收到', String(event.data).slice(0, 500));
+      auto.log('WS 收到', String(event.data).slice(0, 500));
     });
-    this.addEventListener('close', (event) => snoopy.log('WS 关闭', event.code));
+    this.addEventListener('close', (event) => auto.log('WS 关闭', event.code));
   }
 
   send(data) {
     // 发送之前：可在这里记录或修改 data
-    snoopy.log('WS 发送', String(data).slice(0, 500));
+    auto.log('WS 发送', String(data).slice(0, 500));
     return super.send(data);
   }
 };
@@ -59,9 +59,9 @@ window.WebSocket = class extends NativeWebSocket {
       if (msg.type === 'newRound') {
         // 倒计时存“截止时间点”，任何时候都能算出剩余时间；开局数据在截止时失效
         const endsAt = Date.now() + msg.countdown * 1000;
-        snoopy.set('round', { id: msg.roundId, status: 'open', endsAt }, { ttl: msg.countdown * 1000 });
+        auto.set('round', { id: msg.roundId, status: 'open', endsAt }, { ttl: msg.countdown * 1000 });
       } else if (msg.type === 'settle') {
-        snoopy.set('settle', { id: msg.roundId, result: msg.result }, { ttl: 60_000 });
+        auto.set('settle', { id: msg.roundId, result: msg.result }, { ttl: 60_000 });
       }
     });
   }
@@ -81,9 +81,9 @@ window.WebSocket = class extends NativeWebSocket {
 const nativeFetch = window.fetch;
 window.fetch = async (input, init) => {
   const url = typeof input === 'string' ? input : input.url;
-  snoopy.log('fetch 请求', init?.method || 'GET', url);
+  auto.log('fetch 请求', init?.method || 'GET', url);
   const res = await nativeFetch(input, init);
-  snoopy.log('fetch 响应', res.status, url);
+  auto.log('fetch 响应', res.status, url);
   return res;
 };
 `,
@@ -92,7 +92,7 @@ window.fetch = async (input, init) => {
     label: '读取页面状态',
     timing: 'now',
     code: `// 立即执行：return 的值会写入执行日志；步骤中填“返回值存为”可存入运行数据
-// 也可读写运行数据：await snoopy.get('round')、await snoopy.set('key', 值, { ttl: 毫秒 })
+// 也可读写运行数据：await auto.get('round')、await auto.set('key', 值, { ttl: 毫秒 })
 return { url: location.href, title: document.title };
 `,
   },

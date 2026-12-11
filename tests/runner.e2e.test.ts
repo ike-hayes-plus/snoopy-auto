@@ -31,7 +31,7 @@ async function harness(config: AppConfig, extra: Partial<FlowRunnerDeps> = {}) {
   const runner = new FlowRunner({
     getSession: () => session,
     getConfig: () => cfg,
-    screenshotDir: await mkdtemp(join(tmpdir(), 'snoopy-shot-')),
+    screenshotDir: await mkdtemp(join(tmpdir(), 'test-shot-')),
     onLog: (e) => logs.push(e),
     onState: (s) => states.push(s),
     ...extra,
@@ -181,7 +181,7 @@ describe('文字识别', () => {
   it('识别数字存入运行数据（去千分位、存数字）；英文、中文条件；识别不符时断言失败', async () => {
     const base = demoConfig(fx.host);
     const region = (id: string, y: number) => CanvasRegionSchema.parse({ id, name: id, canvasSelector: '#c', rect: { x: 0, y, w: 1, h: 1 / 3 } });
-    const ocr = new OcrEngine(join(tmpdir(), 'snoopy-ocr-cache'));
+    const ocr = new OcrEngine(join(tmpdir(), 'test-ocr-cache'));
     const data = new RuntimeData();
     const step = (id: string, extra: object) => StepSchema.parse({ id, timeoutMs: 20_000, ...extra });
     const flows = [

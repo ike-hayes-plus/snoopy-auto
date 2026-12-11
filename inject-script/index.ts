@@ -31,8 +31,8 @@ import { createRecorder } from './recorder';
 import { selectorFor } from './selector';
 
 /** 主进程注入时在外层定义（见 core/browser/overlay.ts） */
-declare const SNOOPY_BRIDGE_TOKEN: string;
-const bridge = pageBridge(SNOOPY_BRIDGE_TOKEN);
+declare const PAGE_BRIDGE_TOKEN: string;
+const bridge = pageBridge(PAGE_BRIDGE_TOKEN);
 
 const HANDLES: ResizeHandle[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
 const MIN_DRAW = 4;
@@ -85,7 +85,7 @@ function install(): InjectApi {
     if (host?.isConnected && root) return root;
     const parent = document.documentElement;
     if (!parent) return null;
-    host = document.createElement('snoopy-overlay');
+    host = document.createElement('page-overlay');
     host.setAttribute(OVERLAY_ATTR, '');
     host.style.cssText = 'all:initial;position:fixed;inset:0;pointer-events:none;z-index:2147483647;';
     root = host.attachShadow({ mode: 'closed' });

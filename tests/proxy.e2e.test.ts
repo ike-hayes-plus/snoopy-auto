@@ -13,6 +13,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { BrowserState } from '../shared/ipc';
 import { AppConfigSchema, BrowserSettingsSchema } from '../shared/types';
 import { launchChrome } from '../core/browser/sessions';
+import { appEnv } from './helpers/app-env';
 
 interface Report {
   page: Probe;
@@ -136,10 +137,10 @@ describe('内置浏览器', () => {
     app = await _electron.launch({
       executablePath: electronPath as unknown as string,
       args: [join(import.meta.dirname, '..')],
-      env: { ...process.env, SNOOPY_DATA_DIR: await mkdtemp(join(tmpdir(), 'snoopy-data-')) },
+      env: appEnv({ DATA_DIR: await mkdtemp(join(tmpdir(), 'test-data-')) }),
     });
     ui = await app.firstWindow();
-    await ui.waitForFunction(() => 'snoopy' in window);
+    await ui.waitForFunction(() => 'api' in window);
   }, 60_000);
 
   afterAll(async () => {
@@ -159,7 +160,7 @@ describe('内置浏览器', () => {
   const open = (network: Record<string, unknown>, url = 'http://site.test/') =>
     ui.evaluate(
       async (c) => {
-        const s = (window as any).snoopy;
+        const s = (window as any).api;
         await s.closeBrowser();
         await s.saveConfig(c);
         return s.openBrowser().then(
@@ -171,7 +172,7 @@ describe('内置浏览器', () => {
         browser: { kind: 'builtin', pageMode: 'web', url, network },
       }),
     );
-  const state = (): Promise<BrowserState> => ui.evaluate(() => (window as any).snoopy.getBrowserState());
+  const state = (): Promise<BrowserState> => ui.evaluate(() => (window as any).api.getBrowserState());
 
   it('经代理访问：认证、出口检查、时区跟随出口、语言、WebRTC 不走代理外', async () => {
     const before = proxy.reports.length;
@@ -233,7 +234,7 @@ describe('内置浏览器', () => {
     const status = ui.getByRole('status', { name: '加载中' });
     await expect.poll(() => status.count()).toBe(0);
     const host = new URL(direct.url).host;
-    const going = ui.evaluate((u) => (window as any).snoopy.navigate(u), `${direct.url}slow`);
+    const going = ui.evaluate((u) => (window as any).api.navigate(u), `${direct.url}slow`);
     await expect.poll(() => status.textContent(), { timeout: 2000 }).toBe(`正在加载 ${host}…`);
     expect((await state()).loading).toBe(`正在加载 ${host}…`);
     await going;

@@ -6,7 +6,7 @@ describe('codeInScheme', () => {
   it('列出有代码的脚本（含包里的）与条件里的页面表达式', () => {
     const config = AppConfigSchema.parse({
       scripts: [
-        { id: 'a', name: '记录', code: 'snoopy.log(1)' },
+        { id: 'a', name: '记录', code: 'auto.log(1)' },
         { id: 'b', name: '空的', code: '  ' },
       ],
       flows: [
@@ -30,6 +30,6 @@ describe('codeInScheme', () => {
 
 describe('parseSchemeFile', () => {
   it('格式不符时逐项说明', () => {
-    expect(() => parseSchemeFile({ format: 'snoopy-scheme', version: 1 })).toThrow(/方案文件格式不符[\s\S]*name/);
+    expect(() => parseSchemeFile({ format: 'scheme', version: 1 })).toThrow(/方案文件格式不符[\s\S]*name/);
   });
 });
