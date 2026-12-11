@@ -21,6 +21,7 @@ import type { SchemeMeta, WorkspaceState } from '../shared/ipc';
 import { createDefaultConfig, type AppConfig, type Pack } from '../shared/types';
 import { mapSecrets, SecretBox } from './secrets';
 import { EXPORT_FORMAT, parseSchemeFile, type SchemeFileData } from '../shared/scheme-file';
+import { parseLang, type Lang } from '../shared/i18n';
 
 const INDEX_FILE = 'app.json';
 const SCHEMES_DIR = 'schemes';
@@ -29,6 +30,8 @@ const MAX_NAME = 40;
 
 const IndexSchema = z.object({
   version: z.literal(1).default(1),
+  /** 界面语言；没有时跟随系统 */
+  language: z.enum(['zh', 'en']).optional(),
   activeId: z.string(),
   schemes: z.array(z.object({ id: z.string().regex(SCHEME_ID), name: z.string() })).min(1),
 });
@@ -55,6 +58,16 @@ function cleanName(name: string): string {
   const n = name.replace(/\s+/g, ' ').trim().slice(0, MAX_NAME);
   if (!n) throw new Error('方案名称不能为空');
   return n;
+}
+
+/** 设置里的界面语言（启动时在打开数据目录之前要用）；没设或读不了返回 undefined */
+export async function savedLanguage(dataDir: string): Promise<Lang | undefined> {
+  const raw = await readFile(join(dataDir, INDEX_FILE), 'utf8').catch(() => '');
+  try {
+    return parseLang((JSON.parse(raw) as { language?: unknown }).language);
+  } catch {
+    return undefined;
+  }
 }
 
 export class Workspace {
@@ -118,6 +131,12 @@ export class Workspace {
 
   get activeId(): string {
     return this.index.activeId;
+  }
+
+  /** 保存界面语言（下次启动时用；环境变量指定的优先） */
+  async setLanguage(language: Lang): Promise<void> {
+    this.index.language = language;
+    await this.persist();
   }
 
   meta(id: string): SchemeMeta {

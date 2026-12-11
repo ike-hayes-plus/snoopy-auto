@@ -4,6 +4,7 @@
 import { ipcMain, type BrowserWindow, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron';
 import { z } from 'zod';
 import { IPC } from '../shared/ipc';
+import { lang } from '../shared/i18n';
 import type { AppController } from './app-controller';
 import type { Updater } from './updater';
 import { StatsQuerySchema } from '../shared/dataset-stats';
@@ -77,6 +78,8 @@ export function registerIpc(win: BrowserWindow, ctl: AppController, updater: Upd
   handle(IPC.updatePack, (id: unknown) => ctl.updatePack(PackId.parse(id)));
   handle(IPC.copyPack, (from: unknown, id: unknown, name: unknown) => ctl.copyPack(PackId.parse(from), PackId.parse(id), z.string().max(40).optional().parse(name)));
   handle(IPC.showFile, (path: unknown) => ctl.showFile(z.string().min(1).parse(path)));
+  handle(IPC.getLanguage, () => lang());
+  handle(IPC.setLanguage, (l: unknown) => ctl.setLanguage(z.enum(['zh', 'en']).parse(l)));
   handle(IPC.getUpdateState, () => updater.view);
   handle(IPC.checkForUpdates, () => updater.check(true));
   handle(IPC.installUpdate, () => updater.install());

@@ -16,6 +16,7 @@ const SLOW_E2E = [
 export default defineConfig({
   plugins: [injectScriptPlugin(import.meta.dirname)],
   test: {
+    setupFiles: ['tests/setup-lang.ts'],
     projects: [
       { extends: true, test: { name: 'unit', include: ['shared/**/*.test.ts', 'electron/**/*.test.ts', 'core/**/*.test.ts', 'src/**/*.test.ts'] } },
       { extends: true, test: { name: 'e2e', include: ['tests/**/*.e2e.test.ts'], exclude: SLOW_E2E } },

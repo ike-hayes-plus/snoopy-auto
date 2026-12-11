@@ -5,7 +5,8 @@ import { mkdtemp, readdir, readFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { APP_NAME } from '../shared/brand';
+import { APP_NAME, envVar } from '../shared/brand';
+import { langOf, parseLang, setLang } from '../shared/i18n';
 import type { LogEntry } from '../shared/ipc';
 import type { RunReport } from '../shared/report';
 import { parseSchemeFile } from '../shared/scheme-file';
@@ -172,6 +173,8 @@ async function run(args: string[]): Promise<number> {
 }
 
 async function main(argv: string[]): Promise<number> {
+  const env = process.env;
+  setLang(parseLang(env[envVar('LANG')]) ?? langOf(env.LC_ALL || env.LC_MESSAGES || env.LANG || Intl.DateTimeFormat().resolvedOptions().locale));
   const [cmd, ...rest] = argv;
   try {
     if (cmd === 'check') return await check(rest);

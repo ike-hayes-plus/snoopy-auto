@@ -3,6 +3,7 @@
  */
 import type { DatasetStats, StatsQuery } from './dataset-stats';
 import type { ComponentStatuses, OverlayEvent, PickMode } from './overlay';
+import type { Lang } from './i18n';
 import type { AppConfig, BrowserSettings, PackInfo } from './types';
 
 export type RunStatus = 'idle' | 'running' | 'paused' | 'stopping';
@@ -224,6 +225,10 @@ export interface AppApi {
   copyPack(fromId: string, id: string, name?: string): Promise<AppConfig | null>;
   onPacks(cb: (list: PackInfo[]) => void): () => void;
   /** 自动更新：当前状态、手动检查、重启并安装已下载的新版本、打开下载页、状态推送 */
+  /** 当前界面语言（界面启动时先要这个再渲染） */
+  getLanguage(): Promise<Lang>;
+  /** 切换界面语言并存进设置；之后界面要重新载入 */
+  setLanguage(language: Lang): Promise<void>;
   getUpdateState(): Promise<UpdateState>;
   checkForUpdates(): Promise<UpdateState>;
   installUpdate(): Promise<void>;
@@ -290,6 +295,8 @@ export const IPC = {
   updatePack: 'pack:update',
   copyPack: 'pack:copy',
   evPacks: 'event:packs',
+  getLanguage: 'app:get-language',
+  setLanguage: 'app:set-language',
   getUpdateState: 'update:state',
   checkForUpdates: 'update:check',
   installUpdate: 'update:install',

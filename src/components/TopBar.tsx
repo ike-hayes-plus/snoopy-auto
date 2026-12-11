@@ -1,8 +1,9 @@
 /**
  * 顶部栏：浏览器 / H5 / 分辨率 / 网址 / 开关 / 运行控制与状态。
  */
-import { Eraser, Eye, Fingerprint, UserRound, FileCode2, FolderOpen, Globe, Layers, Monitor, Pause, Play, Power, ScanSearch, ShieldCheck, Square, StepForward, X, ZoomIn } from 'lucide-react';
+import { Eraser, Eye, Fingerprint, UserRound, FileCode2, FolderOpen, Globe, Languages, Layers, Monitor, Pause, Play, Power, ScanSearch, ShieldCheck, Square, StepForward, X, ZoomIn } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { lang } from '../../shared/i18n';
 import { DEVICE_PRESETS } from '../../shared/devices';
 import { VIEW_ZOOMS, type ViewZoom } from '../../shared/ipc';
 import type { BrowserSettings } from '../../shared/types';
@@ -393,7 +394,23 @@ export function TopBar() {
                 },
               ],
             },
-            { title: '关于', items: updateMenuItems(updateState, run) },
+            {
+              title: '关于',
+              items: [
+                ...updateMenuItems(updateState, run),
+                {
+                  icon: <Languages size={14} />,
+                  // 两种语言都写上，切错了也找得到
+                  label: '语言 / Language',
+                  note: lang() === 'en' ? 'English' : '中文',
+                  title: lang() === 'en' ? '切换到中文' : 'Switch to English',
+                  onClick: async () => {
+                    await flush();
+                    if (await run(() => api().setLanguage(lang() === 'en' ? 'zh' : 'en').then(() => true))) location.reload();
+                  },
+                },
+              ],
+            },
           ]}
         />
         {saveError && (

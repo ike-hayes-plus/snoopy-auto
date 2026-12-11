@@ -28,6 +28,7 @@ import { FlowRunner } from '../core/runner/flow-runner';
 import { RuntimeData } from '../core/runtime-data';
 import { readSchemeFile, Workspace } from '../core/workspace';
 import { codeInScheme, type CodeSummary } from '../shared/scheme-file';
+import { setLang, type Lang } from '../shared/i18n';
 import { APP_NAME } from '../shared/brand';
 import { dominantColor } from '../core/runner/region-color';
 import { captureTemplate, findRegion, regionShot } from '../core/runner/targets';
@@ -358,6 +359,14 @@ export class AppController {
     this.events.packs(this.packs.list());
     this.configChanged();
     this.pushDatasets();
+  }
+
+  // ───────────── 语言 ─────────────
+
+  /** 切换界面语言：存进设置，主进程之后的输出改用新语言；界面随后重新载入 */
+  async setLanguage(language: Lang): Promise<void> {
+    await this.ws.setLanguage(language);
+    setLang(language);
   }
 
   // ───────────── 包 ─────────────

@@ -18,6 +18,6 @@ export const RELEASES_URL = `https://github.com/${REPO}/releases`;
 export const DATA_DIR_NAME = `.${name}`;
 
 /** 环境变量名：DATA_DIR 指定数据目录；UPDATE_URL / UPDATE_APP 供自动更新测试用 */
-export function envVar(key: 'DATA_DIR' | 'UPDATE_URL' | 'UPDATE_APP'): string {
+export function envVar(key: 'DATA_DIR' | 'UPDATE_URL' | 'UPDATE_APP' | 'LANG'): string {
   return `${brand.envPrefix}_${key}`;
 }

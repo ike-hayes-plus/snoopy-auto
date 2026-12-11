@@ -5,7 +5,9 @@ import { app, BrowserWindow, ipcMain } from 'electron';
 import { IPC } from '../shared/ipc';
 import { AppController } from './app-controller';
 import { resolveDataDir } from '../core/config-store';
-import { DISPLAY_NAME } from '../shared/brand';
+import { DISPLAY_NAME, envVar } from '../shared/brand';
+import { langOf, parseLang, setLang } from '../shared/i18n';
+import { savedLanguage } from '../core/workspace';
 import { isFromUi, registerIpc } from './ipc';
 import { LogSink } from '../core/log-sink';
 import { Updater } from './updater';
@@ -55,6 +57,8 @@ async function createWindow(): Promise<void> {
   });
 
   const dataDir = resolveDataDir({ env: process.env, homeDir: homedir(), devRoot: app.isPackaged ? undefined : app.getAppPath() });
+  // 语言：环境变量 > 设置 > 系统语言
+  setLang(parseLang(process.env[envVar('LANG')]) ?? (await savedLanguage(dataDir)) ?? langOf(app.getLocale()));
   const send = (channel: string, payload: unknown) => {
     if (!win.isDestroyed()) win.webContents.send(channel, payload);
   };

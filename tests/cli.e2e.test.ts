@@ -11,6 +11,7 @@ import { EXPORT_FORMAT } from '../shared/scheme-file';
 import type { AppConfig } from '../shared/types';
 import { demoConfig } from './fixtures/demo-config';
 import { startFixtures, type FixtureServers } from './fixtures/server';
+import { appEnv } from './helpers/app-env';
 
 let fx: FixtureServers;
 let dir: string;
@@ -22,7 +23,7 @@ afterAll(() => fx.close());
 
 function cli(args: string[], env: Record<string, string> = {}): Promise<{ code: number; out: string }> {
   return new Promise((resolve) => {
-    execFile(process.execPath, ['out/main/cli.js', ...args], { env: { ...process.env, ...env }, timeout: 60_000 }, (err, stdout, stderr) => {
+    execFile(process.execPath, ['out/main/cli.js', ...args], { env: { ...appEnv({}), ...env }, timeout: 60_000 }, (err, stdout, stderr) => {
       resolve({ code: err ? ((err as { code?: number }).code ?? -1) : 0, out: stdout + stderr });
     });
   });
