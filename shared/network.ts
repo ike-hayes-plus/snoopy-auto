@@ -4,6 +4,7 @@
  * 时区与语言要和出口 IP 对得上（IP 在马尼拉、时区却是上海，是常见的风控信号），
  * 所以时区可以跟随出口检查的结果；语言按设置，同时决定 navigator.language 与 Accept-Language。
  */
+import { t } from './i18n';
 import type { NetworkSettings, ProxyProfile } from './types';
 
 export type ProxyScheme = 'http' | 'https' | 'socks4' | 'socks5';
@@ -52,11 +53,13 @@ const PROXY = /^(https?|socks[45]):\/\/([^\s/:@[\]]+|\[[0-9a-fA-F:.]+\]):(\d{1,5
 
 /** 解析代理地址；格式不对时抛出说明 */
 export function parseProxy(text: string): Pick<ProxyConfig, 'server' | 'scheme' | 'host' | 'port'> {
-  const t = text.trim();
-  if (/^[a-z0-9]+:\/\/[^/]*@/i.test(t)) throw new Error('代理地址里不要写账号密码，请填在“代理账号”“代理密码”里');
-  const m = PROXY.exec(t);
+  const s = text.trim();
+  if (/^[a-z0-9]+:\/\/[^/]*@/i.test(s))
+    throw new Error(t('代理地址里不要写账号密码，请填在“代理账号”“代理密码”里', `Don't put the username and password in the proxy address; fill in "Username" and "Password" instead`));
+  const m = PROXY.exec(s);
   const port = m ? Number(m[3]) : 0;
-  if (!m || port < 1 || port > 65535) throw new Error(`代理地址格式应为 http://主机:端口 或 socks5://主机:端口：${t}`);
+  if (!m || port < 1 || port > 65535)
+    throw new Error(t(`代理地址格式应为 http://主机:端口 或 socks5://主机:端口：${s}`, `Proxy address should look like http://host:port or socks5://host:port: ${s}`));
   const scheme = m[1]!.toLowerCase() as ProxyScheme;
   const host = m[2]!;
   return { server: `${scheme}://${host}:${port}`, scheme, host, port };
@@ -83,13 +86,13 @@ export function isValidLanguage(tag: string): boolean {
 export const DIRECT: NetworkPlan = { proxy: null, checkUrl: null, expect: [], timezone: '', language: '' };
 
 /** 代理在界面和日志里的名称 */
-export const proxyLabel = (p: ProxyProfile) => p.name.trim() || p.proxy.trim() || '未命名代理';
+export const proxyLabel = (p: ProxyProfile) => p.name.trim() || p.proxy.trim() || t('未命名代理', 'Unnamed proxy');
 
 /** 当前选中的代理；直连为 null。选中的代理已被删除时抛出说明（不会悄悄改成直连） */
 export function activeProxy(settings: NetworkSettings): ProxyProfile | null {
   if (!settings.activeProxyId) return null;
   const p = settings.proxies.find((x) => x.id === settings.activeProxyId);
-  if (!p) throw new Error('选中的代理已被删除，请在“网络”里重新选择代理或直连');
+  if (!p) throw new Error(t('选中的代理已被删除，请在“网络”里重新选择代理或直连', 'The selected proxy was deleted; choose a proxy or direct again in "Network"'));
   return p;
 }
 
@@ -104,7 +107,18 @@ export function resolveProxy(profile: ProxyProfile, ipCheckUrl: string): Network
   try {
     return resolve(profile, ipCheckUrl);
   } catch (e) {
-    throw new Error(`代理「${proxyLabel(profile)}」：${(e as Error).message}`);
+    const name = proxyLabel(profile);
+    throw new Error(t(`代理「${name}」：${(e as Error).message}`, `Proxy "${name}": ${(e as Error).message}`));
+  }
+}
+
+/** 一个代理的设置问题（说明不带代理名称，列出代理时显示）；没有问题返回 null */
+export function proxyProblem(profile: ProxyProfile, ipCheckUrl: string): string | null {
+  try {
+    resolve(profile, ipCheckUrl);
+    return null;
+  } catch (e) {
+    return (e as Error).message;
   }
 }
 
@@ -120,10 +134,11 @@ function resolve(profile: ProxyProfile, ipCheckUrl: string): NetworkPlan {
     language: profile.language.trim(),
   };
 
-  if (!v.proxy) throw new Error('没有填代理地址');
+  if (!v.proxy) throw new Error(t('没有填代理地址', 'No proxy address'));
   const p = parseProxy(v.proxy);
-  if (p.scheme.startsWith('socks') && (v.username || v.password)) throw new Error('SOCKS 代理不支持账号密码（Chromium 的限制），请改用 HTTP 代理');
-  if (v.password && !v.username) throw new Error('填了代理密码但没有代理账号');
+  if (p.scheme.startsWith('socks') && (v.username || v.password))
+    throw new Error(t('SOCKS 代理不支持账号密码（Chromium 的限制），请改用 HTTP 代理', `SOCKS proxies don't support username and password (a Chromium limitation); use an HTTP proxy instead`));
+  if (v.password && !v.username) throw new Error(t('填了代理密码但没有代理账号', 'Proxy password is set but username is empty'));
   const proxy: ProxyConfig = { ...p, username: v.username, password: v.password, bypass: v.bypass };
 
   const expect = v.expect
@@ -131,14 +146,17 @@ function resolve(profile: ProxyProfile, ipCheckUrl: string): NetworkPlan {
     .filter(Boolean)
     .map((c) => c.toUpperCase());
   const bad = expect.find((c) => !/^[A-Z]{2}$/.test(c));
-  if (bad) throw new Error(`期望地区应为两位国家或地区代码（如 PH、SG）：${bad}`);
+  if (bad) throw new Error(t(`期望地区应为两位国家或地区代码（如 PH、SG）：${bad}`, `Expected region should be a two-letter country or region code (e.g. PH, SG): ${bad}`));
 
   const timezone = v.timezone.toLowerCase() === 'auto' ? 'auto' : v.timezone;
-  if (timezone && timezone !== 'auto' && !isValidTimezone(timezone)) throw new Error(`时区无效：${timezone}（应为 IANA 名称，如 Asia/Manila）`);
-  if (v.language && !isValidLanguage(v.language)) throw new Error(`语言无效：${v.language}（如 en-PH、zh-CN）`);
+  if (timezone && timezone !== 'auto' && !isValidTimezone(timezone))
+    throw new Error(t(`时区无效：${timezone}（应为 IANA 名称，如 Asia/Manila）`, `Invalid time zone: ${timezone} (use an IANA name, e.g. Asia/Manila)`));
+  if (v.language && !isValidLanguage(v.language)) throw new Error(t(`语言无效：${v.language}（如 en-PH、zh-CN）`, `Invalid language: ${v.language} (e.g. en-PH, zh-CN)`));
 
-  if (!v.checkUrl && (expect.length > 0 || timezone === 'auto')) throw new Error('设了期望地区或时区跟随出口，需要填写出口检查地址');
-  if (v.checkUrl && !/^https?:\/\//i.test(v.checkUrl)) throw new Error(`出口检查地址应以 http:// 或 https:// 开头：${v.checkUrl}`);
+  if (!v.checkUrl && (expect.length > 0 || timezone === 'auto'))
+    throw new Error(t('设了期望地区或时区跟随出口，需要填写出口检查地址', 'An expected region or a time zone that follows the exit IP needs an exit check URL'));
+  if (v.checkUrl && !/^https?:\/\//i.test(v.checkUrl))
+    throw new Error(t(`出口检查地址应以 http:// 或 https:// 开头：${v.checkUrl}`, `Exit check URL should start with http:// or https://: ${v.checkUrl}`));
 
   return { proxy, checkUrl: v.checkUrl || null, expect, timezone, language: v.language };
 }
@@ -154,10 +172,10 @@ const pick = (o: Record<string, unknown>, keys: string[]) => {
 
 /** 从查 IP 服务的 JSON 里取出 IP、国家、时区（兼容 ipinfo.io、ip-api.com、ipapi.co 等常见字段名） */
 export function parseExitInfo(json: unknown): ExitInfo {
-  if (!json || typeof json !== 'object' || Array.isArray(json)) throw new Error('出口检查地址返回的不是 JSON 对象');
+  if (!json || typeof json !== 'object' || Array.isArray(json)) throw new Error(t('出口检查地址返回的不是 JSON 对象', 'The exit check URL did not return a JSON object'));
   const o = json as Record<string, unknown>;
   const ip = pick(o, ['ip', 'query', 'ip_address', 'origin']);
-  if (!ip) throw new Error('出口检查地址返回的 JSON 里没有 IP');
+  if (!ip) throw new Error(t('出口检查地址返回的 JSON 里没有 IP', 'The JSON from the exit check URL has no IP'));
   const country = [pick(o, ['country_code', 'countryCode']), pick(o, ['country'])].find((c) => /^[A-Za-z]{2}$/.test(c)) ?? '';
   const timezone = pick(o, ['timezone', 'time_zone']);
   return { ip, country: country.toUpperCase(), timezone: isValidTimezone(timezone) ? timezone : '' };
@@ -165,8 +183,12 @@ export function parseExitInfo(json: unknown): ExitInfo {
 
 /** 出口不符合期望时返回说明，符合返回空串 */
 export function exitProblem(plan: NetworkPlan, exit: ExitInfo): string {
-  if (plan.expect.length && !plan.expect.includes(exit.country)) return `出口 IP ${exit.ip} 在 ${exit.country || '未知地区'}，不是期望的 ${plan.expect.join(' / ')}`;
-  if (plan.timezone === 'auto' && !exit.timezone) return `出口检查没有返回时区，无法让时区跟随出口`;
+  if (plan.expect.length && !plan.expect.includes(exit.country)) {
+    const where = exit.country || t('未知地区', 'an unknown region');
+    const expect = plan.expect.join(' / ');
+    return t(`出口 IP ${exit.ip} 在 ${where}，不是期望的 ${expect}`, `Exit IP ${exit.ip} is in ${where}, not the expected ${expect}`);
+  }
+  if (plan.timezone === 'auto' && !exit.timezone) return t('出口检查没有返回时区，无法让时区跟随出口', `The exit check returned no time zone, so the time zone can't follow the exit IP`);
   return '';
 }
 

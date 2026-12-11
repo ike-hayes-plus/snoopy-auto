@@ -10,6 +10,7 @@
  * - 没有引用包时原样返回方案配置（同一个对象）。
  */
 import semver from 'semver';
+import { t } from './i18n';
 import { walk } from './schema-walk';
 import {
   CanvasRegionSchema,
@@ -65,17 +66,17 @@ export function composeConfig(scheme: AppConfig, available: readonly PackInfo[])
   const used: UsedPack[] = [];
   for (const ref of scheme.packs) {
     const info = byId.get(ref.id);
-    if (!info) issues.push({ level: 'error', message: `引用的包「${ref.id}」不存在` });
-    else if (used.some((u) => u.pack.id === ref.id)) issues.push({ level: 'warn', message: `包「${packName(info.pack)}」重复引用，只算一次` });
+    if (!info) issues.push({ level: 'error', message: t(`引用的包「${ref.id}」不存在`, `Referenced pack "${ref.id}" does not exist`) });
+    else if (used.some((u) => u.pack.id === ref.id)) issues.push({ level: 'warn', message: t(`包「${packName(info.pack)}」重复引用，只算一次`, `Pack "${packName(info.pack)}" is referenced more than once; counted once`) });
     else used.push({ ...info, framePath: ref.framePath });
   }
   const referenced = new Set(used.map((u) => u.pack.id));
   for (const { pack } of used) {
     for (const [r, range] of Object.entries(pack.requires)) {
       const dep = byId.get(r)?.pack;
-      if (!referenced.has(r)) issues.push({ level: 'error', message: `包「${packName(pack)}」需要包「${dep ? packName(dep) : r}」，方案没有引用它` });
+      if (!referenced.has(r)) issues.push({ level: 'error', message: t(`包「${packName(pack)}」需要包「${dep ? packName(dep) : r}」，方案没有引用它`, `Pack "${packName(pack)}" requires pack "${dep ? packName(dep) : r}", which the scheme doesn't reference`) });
       else if (dep && !semver.satisfies(dep.version, range)) {
-        issues.push({ level: 'error', message: `包「${packName(pack)}」需要包「${packName(dep)}」${range}，本机的是 ${dep.version}` });
+        issues.push({ level: 'error', message: t(`包「${packName(pack)}」需要包「${packName(dep)}」${range}，本机的是 ${dep.version}`, `Pack "${packName(pack)}" requires pack "${packName(dep)}" ${range}; installed version is ${dep.version}`) });
       }
     }
   }
@@ -98,20 +99,20 @@ export function composeConfig(scheme: AppConfig, available: readonly PackInfo[])
 /** 方案自己的条目不能用「被引用的包id:」开头的 id，否则会和包里的条目混淆 */
 function checkSchemeIds(scheme: AppConfig, referenced: Set<string>, issues: PackIssue[]): void {
   const items: { id: string; label: string }[] = [
-    ...scheme.variables.map((v) => ({ id: v.id, label: `变量「${v.name}」` })),
-    ...scheme.scripts.map((s) => ({ id: s.id, label: `脚本「${s.name}」` })),
-    ...scheme.domComponents.map((c) => ({ id: c.id, label: `组件「${c.name}」` })),
-    ...scheme.canvasRegions.map((r) => ({ id: r.id, label: `区域「${r.name}」` })),
-    ...scheme.popup.rules.map((r) => ({ id: r.id, label: `弹窗规则「${r.name}」` })),
+    ...scheme.variables.map((v) => ({ id: v.id, label: t(`变量「${v.name}」`, `variable "${v.name}"`) })),
+    ...scheme.scripts.map((s) => ({ id: s.id, label: t(`脚本「${s.name}」`, `script "${s.name}"`) })),
+    ...scheme.domComponents.map((c) => ({ id: c.id, label: t(`组件「${c.name}」`, `component "${c.name}"`) })),
+    ...scheme.canvasRegions.map((r) => ({ id: r.id, label: t(`区域「${r.name}」`, `region "${r.name}"`) })),
+    ...scheme.popup.rules.map((r) => ({ id: r.id, label: t(`弹窗规则「${r.name}」`, `popup rule "${r.name}"`) })),
     ...scheme.flows.flatMap((f) => [
-      { id: f.id, label: `流程「${f.name}」` },
-      ...f.steps.map((s) => ({ id: s.id, label: `流程「${f.name}」的步骤` })),
-      ...f.unattended.rules.map((r) => ({ id: r.id, label: `流程「${f.name}」的失效规则` })),
+      { id: f.id, label: t(`流程「${f.name}」`, `flow "${f.name}"`) },
+      ...f.steps.map((s) => ({ id: s.id, label: t(`流程「${f.name}」的步骤`, `step in flow "${f.name}"`) })),
+      ...f.unattended.rules.map((r) => ({ id: r.id, label: t(`流程「${f.name}」的失效规则`, `recovery rule in flow "${f.name}"`) })),
     ]),
   ];
   for (const item of items) {
     const p = packOf(item.id);
-    if (p && referenced.has(p)) issues.push({ level: 'error', message: `方案的${item.label} id「${item.id}」以「${p}:」开头，会和包里的条目混淆` });
+    if (p && referenced.has(p)) issues.push({ level: 'error', message: t(`方案的${item.label} id「${item.id}」以「${p}:」开头，会和包里的条目混淆`, `The id "${item.id}" of scheme ${item.label} starts with "${p}:" and would be confused with items from the pack`) });
   }
 }
 
@@ -128,7 +129,7 @@ function transformPack(used: UsedPack, issues: PackIssue[]): Part {
       if (!p) return own(id);
       if (p !== pack.id && !Object.hasOwn(pack.requires, p) && !reported.has(p)) {
         reported.add(p);
-        issues.push({ level: 'error', message: `包「${packName(pack)}」引用了包「${p}」的条目，但没有在 requires 里声明` });
+        issues.push({ level: 'error', message: t(`包「${packName(pack)}」引用了包「${p}」的条目，但没有在 requires 里声明`, `Pack "${packName(pack)}" references items from pack "${p}" but doesn't declare it in requires`) });
       }
       return id;
     },
@@ -137,7 +138,7 @@ function transformPack(used: UsedPack, issues: PackIssue[]): Part {
   const flows = pack.flows.map((f): Flow => {
     const flow = walk(FlowSchema, f, visitor);
     if (entry.length && flow.steps.some((s) => s.type === 'navigate')) {
-      issues.push({ level: 'error', flowId: own(f.id), message: `包「${packName(pack)}」的流程「${f.name}」用了打开网址步骤；入口框架不为空时，打开网址会离开平台页面` });
+      issues.push({ level: 'error', flowId: own(f.id), message: t(`包「${packName(pack)}」的流程「${f.name}」用了打开网址步骤；入口框架不为空时，打开网址会离开平台页面`, `Flow "${f.name}" in pack "${packName(pack)}" uses an Open page step; with an entry frame set, opening a URL would leave the platform page`) });
     }
     return {
       ...flow,
@@ -169,7 +170,7 @@ function mergeVariables(schemeVars: readonly Variable[], used: readonly UsedPack
       const name = v.name.trim();
       if (!name) continue;
       const other = declared.get(name);
-      if (other && other !== used[i]!.pack.id) issues.push({ level: 'error', message: `包「${other}」和包「${used[i]!.pack.id}」都声明了变量「${name}」` });
+      if (other && other !== used[i]!.pack.id) issues.push({ level: 'error', message: t(`包「${other}」和包「${used[i]!.pack.id}」都声明了变量「${name}」`, `Packs "${other}" and "${used[i]!.pack.id}" both declare variable "${name}"`) });
       else declared.set(name, used[i]!.pack.id);
     }
   });
@@ -178,7 +179,7 @@ function mergeVariables(schemeVars: readonly Variable[], used: readonly UsedPack
   const packVars = parts.flatMap((part, i) =>
     part.variables.map((v) => {
       const own = schemeByName.get(v.name.trim());
-      if (!own && !v.value && v.name.trim()) issues.push({ level: 'warn', message: `包「${packName(used[i]!.pack)}」的变量「${v.name}」还没有设置值` });
+      if (!own && !v.value && v.name.trim()) issues.push({ level: 'warn', message: t(`包「${packName(used[i]!.pack)}」的变量「${v.name}」还没有设置值`, `Variable "${v.name}" of pack "${packName(used[i]!.pack)}" has no value yet`) });
       return own ? { ...v, value: own.value } : v;
     }),
   );
@@ -189,13 +190,13 @@ function mergeVariables(schemeVars: readonly Variable[], used: readonly UsedPack
 function checkNames(scheme: AppConfig, used: readonly UsedPack[], issues: PackIssue[]): void {
   const sources: { label: string; libs: string[]; parts: string[]; datasets: string[] }[] = [
     {
-      label: '方案',
+      label: t('方案', 'the scheme'),
       libs: scheme.scripts.filter((s) => s.timing === 'library').map((s) => s.name.trim()),
       parts: [...scheme.domComponents, ...scheme.canvasRegions].map((c) => c.name.trim()),
       datasets: [],
     },
     ...used.map(({ pack }) => ({
-      label: `包「${packName(pack)}」`,
+      label: t(`包「${packName(pack)}」`, `pack "${packName(pack)}"`),
       libs: pack.scripts.filter((s) => s.timing === 'library').map((s) => s.name.trim()),
       parts: [...pack.domComponents, ...pack.canvasRegions].map((c) => c.name.trim()),
       datasets: pack.datasets,
@@ -206,14 +207,14 @@ function checkNames(scheme: AppConfig, used: readonly UsedPack[], issues: PackIs
     for (const src of sources) {
       for (const name of new Set(pick(src).filter(Boolean))) {
         const prev = owner.get(name);
-        if (prev) issues.push({ level, message: `${prev}和${src.label}都有名为「${name}」的${what}` });
+        if (prev) issues.push({ level, message: t(`${prev}和${src.label}都有名为「${name}」的${what}`, `${prev.charAt(0).toUpperCase()}${prev.slice(1)} and ${src.label} both have a ${what} named "${name}"`) });
         else owner.set(name, src.label);
       }
     }
   };
-  clash('库', (s) => s.libs, 'warn');
-  clash('组件或区域', (s) => s.parts, 'warn');
-  clash('数据集', (s) => s.datasets, 'error');
+  clash(t('库', 'library'), (s) => s.libs, 'warn');
+  clash(t('组件或区域', 'component or region'), (s) => s.parts, 'warn');
+  clash(t('数据集', 'dataset'), (s) => s.datasets, 'error');
 }
 
 /** 某个数据集归哪个被引用的包所有（名称 → 包 id） */
@@ -236,14 +237,14 @@ export function callTree(config: AppConfig, rootId: string): CallTree {
   const seen = new Set<string>();
   const name = (id: string) => byId.get(id)?.name || id;
   const visit = (id: string, chain: string[]): string | undefined => {
-    if (chain.includes(id)) return `流程循环调用：${[...chain, id].map(name).join(' → ')}`;
-    if (chain.length >= MAX_FLOW_DEPTH) return `流程嵌套超过 ${MAX_FLOW_DEPTH} 层：${[...chain, id].map(name).join(' → ')}`;
+    if (chain.includes(id)) return t(`流程循环调用：${[...chain, id].map(name).join(' → ')}`, `Circular flow call: ${[...chain, id].map(name).join(' → ')}`);
+    if (chain.length >= MAX_FLOW_DEPTH) return t(`流程嵌套超过 ${MAX_FLOW_DEPTH} 层：${[...chain, id].map(name).join(' → ')}`, `Flows nested more than ${MAX_FLOW_DEPTH} levels deep: ${[...chain, id].map(name).join(' → ')}`);
     const flow = byId.get(id);
-    if (!flow) return `调用的流程不存在（${id}）`;
+    if (!flow) return t(`调用的流程不存在（${id}）`, `Called flow does not exist (${id})`);
     seen.add(id);
     for (const s of flow.steps) {
       if (s.type !== 'runFlow' || !s.enabled) continue;
-      if (!s.flowId) return `流程「${name(id)}」里的“调用子流程”步骤没有选择流程`;
+      if (!s.flowId) return t(`流程「${name(id)}」里的“调用子流程”步骤没有选择流程`, `A "Call sub-flow" step in flow "${name(id)}" has no flow selected`);
       const err = visit(s.flowId, [...chain, id]);
       if (err) return err;
     }

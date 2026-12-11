@@ -3,7 +3,7 @@
  */
 import { Eraser, Eye, Fingerprint, UserRound, FileCode2, FolderOpen, Globe, Languages, Layers, Monitor, Pause, Play, Power, ScanSearch, ShieldCheck, Square, StepForward, X, ZoomIn } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { lang } from '../../shared/i18n';
+import { lang, t } from '../../shared/i18n';
 import { DEVICE_PRESETS } from '../../shared/devices';
 import { VIEW_ZOOMS, type ViewZoom } from '../../shared/ipc';
 import type { BrowserSettings } from '../../shared/types';
@@ -17,16 +17,22 @@ import { MoreMenu } from './MoreMenu';
 import { UpdateNotice, updateMenuItems, useUpdateState } from './Update';
 import { Button, cx, Input, NumberInput, Segmented, Select, Toggle } from './ui';
 
-const PICK_HINT: Record<Exclude<PickTarget['kind'], 'record'>, string> = {
-  newDom: '取色器：在页面中点击要采集的元素',
-  dom: '取色器：点击元素以重新采集选择器',
-  newRegion: '画框采集：在 canvas 上按住拖拽画出区域',
-  canvasHost: '点选：点击作为宿主的 canvas',
-};
+function pickHint(): Record<Exclude<PickTarget['kind'], 'record'>, string> {
+  return {
+    newDom: t('取色器：在页面中点击要采集的元素', 'Picker: click the element to pick on the page'),
+    dom: t('取色器：点击元素以重新采集选择器', 'Picker: click an element to re-pick its selector'),
+    newRegion: t('画框采集：在 canvas 上按住拖拽画出区域', 'Draw to pick: drag on the canvas to draw a region'),
+    canvasHost: t('点选：点击作为宿主的 canvas', 'Select: click the host canvas'),
+  };
+}
 
 const ZOOM_KEY = 'viewZoom';
 
-const AUTO_CLOSE_HINT = '识别到“弹窗关闭”规则中的弹窗即自动关闭；测试目标本身是弹窗时请关闭，或在步骤中单独设置';
+const autoCloseHint = () =>
+  t(
+    '识别到“弹窗关闭”规则中的弹窗即自动关闭；测试目标本身是弹窗时请关闭，或在步骤中单独设置',
+    'Popups matching the popup rules are closed automatically. Turn this off when the test target itself is a popup, or set it per step',
+  );
 const isResponsive = (s: BrowserSettings) => s.responsive && s.kind === 'builtin';
 
 /** 显示比例是本机界面偏好，存在 localStorage，不写入方案 */
@@ -45,7 +51,7 @@ export function TopBar() {
     api().setViewZoom(zoom);
   }, [zoom]);
   const hasVisibleMarker = Object.values(statuses).includes('ready');
-  const markerNote = config.showMarkers ? (hasVisibleMarker ? '可见' : '等待就绪') : undefined;
+  const markerNote = config.showMarkers ? (hasVisibleMarker ? t('可见', 'visible') : t('等待就绪', 'waiting until ready')) : undefined;
   const embedded = browser.open && browser.kind === 'builtin';
   // 选了固定比例但中央区域放不下，实际被缩小
   const shrunk = embedded && !isResponsive(config.browser) && typeof zoom === 'number' && (browser.scale ?? 1) < zoom - 0.005;
@@ -87,7 +93,7 @@ export function TopBar() {
   };
 
   const runFlow = async () => {
-    if (!activeFlow) return store.log('warn', '请先在右侧新建流程');
+    if (!activeFlow) return store.log('warn', t('请先在右侧新建流程', 'Create a flow on the right first'));
     await flush();
     if (!browser.open) await run(() => api().openBrowser());
     await run(() => api().runFlow(store.runtimeId(activeFlow.id)));
@@ -100,16 +106,27 @@ export function TopBar() {
   };
 
   const statusText = {
-    idle: '就绪',
-    running: '运行中',
+    idle: t('就绪', 'Ready'),
+    running: t('运行中', 'Running'),
     // 失败暂停策略会带上失败原因
-    paused: runner.error ? '等待人工处理' : '已暂停',
-    stopping: '正在停止',
+    paused: runner.error ? t('等待人工处理', 'Waiting for manual action') : t('已暂停', 'Paused'),
+    stopping: t('正在停止', 'Stopping'),
   }[runner.status];
   // 各层流程的轮次（只跑一轮的层不显示）：（第 3 轮 › 子流程第 12 轮）
   const rounds = runner.status === 'idle' ? [] : runner.stack.filter((f) => f.iteration > 0 && f.totalIterations !== 1);
-  const round = rounds.length
-    ? `（${rounds.map((f) => `${runner.stack.indexOf(f) > 0 ? '子流程' : ''}第 ${f.iteration}${f.totalIterations ? `/${f.totalIterations}` : ''} 轮`).join(' › ')}）`
+  const roundOf = (f: (typeof rounds)[number]) => {
+    const n = `${f.iteration}${f.totalIterations ? `/${f.totalIterations}` : ''}`;
+    return runner.stack.indexOf(f) > 0 ? t(`子流程第 ${n} 轮`, `sub-flow round ${n}`) : t(`第 ${n} 轮`, `round ${n}`);
+  };
+  const roundList = rounds.map(roundOf).join(' › ');
+  const round = rounds.length ? t(`（${roundList}）`, ` (${roundList})`) : '';
+  // 网络按钮的提示：浏览器开着时带上当前代理与出口
+  const exitWhere = exit ? `${exit.country || t('未知地区', 'unknown region')}${exit.timezone ? t(`，${exit.timezone}`, `, ${exit.timezone}`) : ''}` : '';
+  const currentNet = browser.network?.proxy
+    ? t(`代理「${browser.network.name ?? ''}」${browser.network.proxy}`, `proxy "${browser.network.name ?? ''}" ${browser.network.proxy}`)
+    : t('直连', 'direct');
+  const networkNow = browser.open
+    ? t(`\n当前浏览器：${currentNet}`, `\nCurrent browser: ${currentNet}`) + (exit ? t(`，出口 ${exit.ip}（${exitWhere}）`, `, exit IP ${exit.ip} (${exitWhere})`) : '')
     : '';
 
   return (
@@ -121,8 +138,8 @@ export function TopBar() {
           disabled={!idle}
           onChange={(kind) => void setBrowser({ kind })}
           options={[
-            { value: 'builtin', label: '内置浏览器' },
-            { value: 'chrome', label: '外部 Chrome' },
+            { value: 'builtin', label: t('内置浏览器', 'Built-in browser') },
+            { value: 'chrome', label: t('外部 Chrome', 'External Chrome') },
           ]}
         />
         <Segmented
@@ -130,15 +147,15 @@ export function TopBar() {
           disabled={!idle}
           onChange={(pageMode) => void setBrowser({ pageMode })}
           options={[
-            { value: 'h5', label: 'H5 模式' },
-            { value: 'web', label: '标准 Web' },
+            { value: 'h5', label: t('H5 模式', 'H5 mode') },
+            { value: 'web', label: t('标准 Web', 'Standard web') },
           ]}
         />
         <div className="flex items-center gap-1.5">
           <div className="relative">
             <Monitor size={14} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-slate-400" />
             <Select
-              aria-label="视口尺寸"
+              aria-label={t('视口尺寸', 'Viewport size')}
               className="w-[224px] pl-8"
               disabled={!idle}
               value={isResponsive(settings) ? 'responsive' : custom ? 'custom' : presetKey}
@@ -155,14 +172,15 @@ export function TopBar() {
               }}
             >
               <option value="responsive" disabled={settings.kind !== 'builtin'}>
-                自适应（填满中央区域）{settings.kind !== 'builtin' ? '·仅内置浏览器' : ''}
+                {t('自适应（填满中央区域）', 'Responsive (fill the center area)')}
+                {settings.kind !== 'builtin' ? t('·仅内置浏览器', ' · built-in browser only') : ''}
               </option>
               {DEVICE_PRESETS.map((p) => (
-                <option key={p.label} value={`${p.w}x${p.h}`}>
-                  {p.label} · {p.w}×{p.h}
+                <option key={`${p.w}x${p.h}`} value={`${p.w}x${p.h}`}>
+                  {p.label()} · {p.w}×{p.h}
                 </option>
               ))}
-              <option value="custom">自定义分辨率…</option>
+              <option value="custom">{t('自定义分辨率…', 'Custom size…')}</option>
             </Select>
           </div>
           {isResponsive(settings) && browser.viewport && embedded && (
@@ -178,16 +196,21 @@ export function TopBar() {
             </>
           )}
           {!isResponsive(settings) && (
-            <div className="relative" title={`显示比例只影响中央区域里页面的显示大小，不影响页面本身（本机偏好，不存入方案）${shrunk ? '\n中央区域放不下所选比例，实际已缩小' : ''}`}>
+            <div className="relative" title={
+                t(
+                  '显示比例只影响中央区域里页面的显示大小，不影响页面本身（本机偏好，不存入方案）',
+                  'Zoom only changes how large the page appears in the center area, not the page itself (a local preference, not saved in the scheme)',
+                ) + (shrunk ? t('\n中央区域放不下所选比例，实际已缩小', '\nThe center area is too small for this zoom, so it is scaled down') : '')
+              }>
               <ZoomIn size={14} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-slate-400" />
               <Select
-                aria-label="显示比例"
+                aria-label={t('显示比例', 'Zoom')}
                 className={cx('w-[128px] pl-8', shrunk && 'text-amber-300')}
                 disabled={settings.kind !== 'builtin'}
                 value={String(zoom)}
                 onChange={(e) => setZoom(e.target.value === 'fit' ? 'fit' : Number(e.target.value))}
               >
-                <option value="fit">适应{zoom === 'fit' && actual ? actual : ''}</option>
+                <option value="fit">{zoom === 'fit' && actual ? t(`适应${actual}`, `Fit ${actual}`) : t('适应', 'Fit')}</option>
                 {VIEW_ZOOMS.map((z) => (
                   <option key={z} value={String(z)}>
                     {Math.round(z * 100)}%{zoom === z && shrunk && actual ? ` → ${actual}` : ''}
@@ -200,40 +223,40 @@ export function TopBar() {
         <Input
           className="min-w-[200px] flex-1 font-mono text-[12px]"
           value={settings.url}
-          placeholder="目标网址，回车打开；支持 {{变量}}"
+          placeholder={t('目标网址，回车打开；支持 {{变量}}', 'Target URL, press Enter to open; supports {{variable}}')}
           onChange={(e) => update((d) => void (d.browser.url = e.target.value))}
           onKeyDown={(e) => e.key === 'Enter' && void openOrNavigate()}
         />
         <Button
-          title={browser.open ? '关闭浏览器' : '打开浏览器'}
+          title={browser.open ? t('关闭浏览器', 'Close browser') : t('打开浏览器', 'Open browser')}
           disabled={!idle}
           onClick={() => void run(() => (browser.open ? api().closeBrowser() : openOrNavigate()))}
         >
           <Power size={14} className={browser.open ? 'text-green-400' : ''} />
-          {browser.open ? '关闭' : '打开'}
+          {browser.open ? t('关闭', 'Close') : t('打开', 'Open')}
         </Button>
         <Button tone="success" disabled={!idle || !activeFlow} onClick={() => void runFlow()}>
           <Play size={14} fill="currentColor" />
-          运行流程
+          {t('运行流程', 'Run flow')}
         </Button>
         {runner.status === 'paused' ? (
           <Button tone="primary" onClick={() => void run(() => api().resume())}>
             <Play size={14} />
-            继续
+            {t('继续', 'Resume')}
           </Button>
         ) : (
           <Button disabled={runner.status !== 'running'} onClick={() => void run(() => api().pause())}>
             <Pause size={14} />
-            暂停
+            {t('暂停', 'Pause')}
           </Button>
         )}
         <Button disabled={!activeFlow || !browser.open || !(idle || runner.status === 'paused')} onClick={() => void step()}>
           <StepForward size={14} />
-          单步
+          {t('单步', 'Step')}
         </Button>
         <Button tone="danger" disabled={idle} onClick={() => void run(() => api().stop())}>
           <Square size={12} fill="currentColor" />
-          停止
+          {t('停止', 'Stop')}
         </Button>
       </div>
 
@@ -241,11 +264,11 @@ export function TopBar() {
         <div className="flex items-center gap-1.5">
           <FolderOpen size={14} className="text-slate-400" />
           <Select
-            aria-label="当前方案"
+            aria-label={t('当前方案', 'Current scheme')}
             className="h-7 w-[168px] py-0"
             value={store.workspace.activeId}
             disabled={!idle || !!store.editingPack}
-            title={idle ? '切换方案' : '流程运行中，不能切换方案'}
+            title={idle ? t('切换方案', 'Switch scheme') : t('流程运行中，不能切换方案', "A flow is running; can't switch schemes")}
             onChange={(e) => {
               const id = e.target.value;
               void store.applyScheme(() => api().switchScheme(id));
@@ -258,52 +281,62 @@ export function TopBar() {
             ))}
           </Select>
           <Button className="h-7 px-2" onClick={() => store.setSchemeDialog(true)}>
-            管理
+            {t('管理', 'Manage')}
           </Button>
           <IssuesButton issues={store.composition.issues} />
           {store.editingPack && (
             <span className="flex items-center gap-1.5 rounded border border-blue-500/50 bg-blue-500/10 px-2 py-0.5 text-[12px] text-blue-200">
               <PackBadge label={store.editingPack.pack.name || store.editingPack.pack.id} />
-              正在编辑包
+              {t('正在编辑包', 'Editing pack')}
               <Button className="h-6 px-2" onClick={() => void store.editPack(null)}>
-                返回方案
+                {t('返回方案', 'Back to scheme')}
               </Button>
             </span>
           )}
           <Button
             className="h-7 px-2"
-            aria-label="网络"
-            title={`管理代理、出口检查、时区与语言${browser.open ? `\n当前浏览器：${browser.network?.proxy ? `代理「${browser.network.name ?? ''}」${browser.network.proxy}` : '直连'}${exit ? `，出口 ${exit.ip}（${exit.country || '未知地区'}${exit.timezone ? `，${exit.timezone}` : ''}）` : ''}` : ''}`}
+            aria-label={t('网络', 'Network')}
+            title={t('管理代理、出口检查、时区与语言', 'Manage proxies, exit check, time zone and language') + networkNow}
             onClick={() => setNetworkOpen(true)}
           >
             <Globe size={14} className={browser.open && browser.network?.proxy ? 'text-green-400' : 'text-slate-400'} />
             {browser.open && exit && <span className="max-w-[140px] truncate">{`${exit.country || '?'} ${exit.ip}`}</span>}
           </Button>
           <Select
-            aria-label="代理或直连"
+            aria-label={t('代理或直连', 'Proxy or direct')}
             className="h-7 w-[130px]"
             value={net.activeProxyId}
-            title={browser.open ? (idle ? '切换后自动重新打开浏览器' : '流程运行中：切换后下次打开浏览器时生效') : '下次打开浏览器时生效'}
+            title={
+              browser.open
+                ? idle
+                  ? t('切换后自动重新打开浏览器', 'Reopens the browser automatically after switching')
+                  : t('流程运行中：切换后下次打开浏览器时生效', 'A flow is running: takes effect the next time the browser opens')
+                : t('下次打开浏览器时生效', 'Takes effect the next time the browser opens')
+            }
             onChange={(e) => void switchNetwork(e.target.value)}
           >
-            <option value="">直连</option>
+            <option value="">{t('直连', 'Direct')}</option>
             {net.proxies.map((p) => (
               <option key={p.id} value={p.id}>
                 {proxyLabel(p)}
               </option>
             ))}
-            {activeMissing && <option value={net.activeProxyId}>（已删除的代理）</option>}
+            {activeMissing && <option value={net.activeProxyId}>{t('（已删除的代理）', '(deleted proxy)')}</option>}
           </Select>
           {networkOpen && <NetworkDialog onClose={() => setNetworkOpen(false)} />}
           {config.accounts.length > 0 && (
             <>
               <UserRound size={14} className="ml-2 text-slate-400" />
               <Select
-                aria-label="当前账号"
+                aria-label={t('当前账号', 'Current account')}
                 className="h-7 w-[120px] py-0"
                 value={currentAccountId}
                 disabled={!idle}
-                title={idle ? '切换账号（浏览器开着时换成该账号的登录状态）' : '流程运行中，不能切换账号'}
+                title={
+                  idle
+                    ? t('切换账号（浏览器开着时换成该账号的登录状态）', "Switch account (if the browser is open, switches to that account's login state)")
+                    : t('流程运行中，不能切换账号', "A flow is running; can't switch accounts")
+                }
                 onChange={async (e) => {
                   const id = e.target.value;
                   update((d) => void (d.activeAccountId = id));
@@ -313,89 +346,111 @@ export function TopBar() {
               >
                 {!currentAccountId && (
                   <option value="" disabled>
-                    （未选择）
+                    {t('（未选择）', '(none selected)')}
                   </option>
                 )}
                 {config.accounts.map((a) => (
                   <option key={a.id} value={a.id} disabled={!a.enabled}>
-                    {a.name || '未命名账号'}
-                    {a.enabled ? '' : '（已停用）'}
+                    {a.name || t('未命名账号', 'Unnamed account')}
+                    {a.enabled ? '' : t('（已停用）', ' (disabled)')}
                   </option>
                 ))}
               </Select>
             </>
           )}
         </div>
-        <label className="flex items-center gap-2 whitespace-nowrap text-slate-300" title="开启后，勾选了“受观察模式控制”的步骤只记日志、不执行（如真实下单、提交）；运行中切换立即生效">
+        <label className="flex items-center gap-2 whitespace-nowrap text-slate-300" title={t(
+            '开启后，勾选了“受观察模式控制”的步骤只记日志、不执行（如真实下单、提交）；运行中切换立即生效',
+            'When on, steps marked "Controlled by observe mode" are only logged, not run (e.g. real orders or submissions). Switching takes effect immediately, even mid-run',
+          )}
+        >
           <Eye size={14} className={config.observeMode ? 'text-amber-300' : 'text-slate-400'} />
-          观察模式
-          <Toggle color="blue" checked={config.observeMode} label="观察模式" onChange={(v) => update((d) => void (d.observeMode = v))} />
+          {t('观察模式', 'Observe mode')}
+          <Toggle color="blue" checked={config.observeMode} label={t('观察模式', 'Observe mode')} onChange={(v) => update((d) => void (d.observeMode = v))} />
         </label>
         <span className="h-4 w-px bg-line" />
         <Button className="h-7 px-2.5" onClick={() => store.openScripts()}>
           <FileCode2 size={14} className="text-blue-400" />
-          脚本{store.view.scripts.length > 0 && <span className="text-slate-500">（{store.view.scripts.length}）</span>}
+          {t('脚本', 'Scripts')}
+          {store.view.scripts.length > 0 && <span className="text-slate-500">{t(`（${store.view.scripts.length}）`, ` (${store.view.scripts.length})`)}</span>}
         </Button>
         {/* 窗口够宽时放外面；窄时收进「更多」（同一时间只出现在一处） */}
-        <label className="hidden items-center gap-1.5 text-slate-300 min-[1360px]:flex" title={`在页面上显示已采集的组件（进入绑定页面、目标加载完成后才显示）${markerNote ? `\n现在：${markerNote}` : ''}`}>
+        <label className="hidden items-center gap-1.5 text-slate-300 min-[1360px]:flex" title={
+            t('在页面上显示已采集的组件（进入绑定页面、目标加载完成后才显示）', 'Show picked components on the page (only after entering the bound page and the target has loaded)') +
+            (markerNote ? t(`\n现在：${markerNote}`, `\nNow: ${markerNote}`) : '')
+          }
+        >
           <Layers size={14} className="text-slate-400" />
-          标记框
-          <Toggle checked={config.showMarkers} label="标记框显示" onChange={(v) => update((d) => void (d.showMarkers = v))} />
+          {t('标记框', 'Markers')}
+          <Toggle checked={config.showMarkers} label={t('标记框显示', 'Show markers')} onChange={(v) => update((d) => void (d.showMarkers = v))} />
         </label>
-        <label className="hidden items-center gap-1.5 text-slate-300 min-[1360px]:flex" title={AUTO_CLOSE_HINT}>
+        <label className="hidden items-center gap-1.5 text-slate-300 min-[1360px]:flex" title={autoCloseHint()}>
           <ShieldCheck size={14} className="text-slate-400" />
-          自动关弹窗
-          <Toggle color="blue" checked={config.popup.autoClose} label="遮挡自动关弹窗" onChange={(v) => update((d) => void (d.popup.autoClose = v))} />
+          {t('自动关弹窗', 'Auto-close popups')}
+          <Toggle color="blue" checked={config.popup.autoClose} label={t('遮挡自动关弹窗', 'Auto-close blocking popups')} onChange={(v) => update((d) => void (d.popup.autoClose = v))} />
         </label>
         <MoreMenu
           sections={[
             {
-              title: '浏览器',
+              title: t('浏览器', 'Browser'),
               items: [
                 {
                   icon: <Fingerprint size={14} />,
-                  label: '反检测',
-                  title:
+                  label: t('反检测', 'Anti-detection'),
+                  title: t(
                     '模拟真实用户环境，用于测试网站的风控与机器人识别：隐藏自动化痕迹（navigator.webdriver、注入留下的全局变量与元素）、核数 / 内存 / 屏幕 / 显卡按机型报、Canvas / Audio 读数加按账号固定的噪声；流程的点击、输入、滚动按真人的方式发出（会慢一些）。\n只对当前方案生效；浏览器开着时切换会重开浏览器',
+                    'Simulates a real user environment for testing site risk control and bot detection: hides automation traces (navigator.webdriver, globals and elements left by injection), reports cores / memory / screen / GPU by device model, and adds per-account fixed noise to Canvas / Audio readings. Flow clicks, typing and scrolling are sent the way a person would (a bit slower).\nApplies to the current scheme only; switching while the browser is open reopens it',
+                  ),
                   toggle: { checked: settings.antiDetect, onChange: (v) => void setBrowser({ antiDetect: v }) },
                 },
                 {
                   icon: <ScanSearch size={14} />,
-                  label: '反检测自检',
-                  title: '在当前浏览器打开本机检测页，按网站常用的手法检查自动化痕迹与身份是否自洽；结果显示在页面上并写入执行日志。会离开当前页面',
+                  label: t('反检测自检', 'Anti-detection self-check'),
+                  title: t(
+                    '在当前浏览器打开本机检测页，按网站常用的手法检查自动化痕迹与身份是否自洽；结果显示在页面上并写入执行日志。会离开当前页面',
+                    'Opens a local detection page in the current browser and checks, the way sites commonly do, for automation traces and whether the identity is consistent. Results show on the page and in the run log. Leaves the current page',
+                  ),
                   disabled: !browser.open || !idle,
                   onClick: () => void run(() => api().selfCheck()),
                 },
                 {
                   icon: <Eraser size={14} />,
-                  label: '清除网站数据…',
-                  title: '清除内置浏览器里当前方案（和账号）的 Cookie、本地存储与缓存。网站页面空白、加载异常时可尝试；登录状态会丢失',
+                  label: t('清除网站数据…', 'Clear site data…'),
+                  title: t(
+                    '清除内置浏览器里当前方案（和账号）的 Cookie、本地存储与缓存。网站页面空白、加载异常时可尝试；登录状态会丢失',
+                    'Clears cookies, local storage and cache of the current scheme (and account) in the built-in browser. Try this if pages are blank or fail to load; login state will be lost',
+                  ),
                   disabled: !idle,
                   onClick: () =>
-                    confirm('清除当前方案（和账号）在内置浏览器里的网站数据？\nCookie、本地存储与缓存都会删除，需要重新登录，不可恢复。') && void run(() => api().clearBrowserData()),
+                    confirm(
+                      t(
+                        '清除当前方案（和账号）在内置浏览器里的网站数据？\nCookie、本地存储与缓存都会删除，需要重新登录，不可恢复。',
+                        "Clear site data of the current scheme (and account) in the built-in browser?\nCookies, local storage and cache will be deleted and you'll need to log in again. This can't be undone.",
+                      ),
+                    ) && void run(() => api().clearBrowserData()),
                 },
               ],
             },
             {
-              title: '显示',
+              title: t('显示', 'Display'),
               className: 'min-[1360px]:hidden',
               items: [
                 {
                   icon: <Layers size={14} />,
-                  label: '标记框显示',
+                  label: t('标记框显示', 'Show markers'),
                   note: markerNote,
                   toggle: { checked: config.showMarkers, onChange: (v) => update((d) => void (d.showMarkers = v)) },
                 },
                 {
                   icon: <ShieldCheck size={14} />,
-                  label: '遮挡自动关弹窗',
-                  title: AUTO_CLOSE_HINT,
+                  label: t('遮挡自动关弹窗', 'Auto-close blocking popups'),
+                  title: autoCloseHint(),
                   toggle: { checked: config.popup.autoClose, onChange: (v) => update((d) => void (d.popup.autoClose = v)) },
                 },
               ],
             },
             {
-              title: '关于',
+              title: t('关于', 'About'),
               items: [
                 ...updateMenuItems(updateState, run),
                 {
@@ -415,32 +470,36 @@ export function TopBar() {
         />
         {saveError && (
           <span className="truncate text-[12px] text-red-400" title={saveError}>
-            配置未保存：{saveError.split('\n')[0]}
+            {t('配置未保存：', 'Config not saved: ')}
+            {saveError.split('\n')[0]}
           </span>
         )}
         <div className="ml-auto flex min-w-0 items-center gap-3 text-[12px] text-slate-400">
           {pick?.kind === 'record' ? (
             <span className="flex min-w-0 items-center gap-2 rounded-md border border-red-500/50 bg-red-500/10 py-0.5 pr-1 pl-2.5 text-red-200">
               <span className="size-2 shrink-0 animate-pulse rounded-full bg-red-500" />
-              <span className="truncate">录制中：页面上的点击、输入、回车会记成流程的步骤</span>
+              <span className="truncate">{t('录制中：页面上的点击、输入、回车会记成流程的步骤', 'Recording: clicks, typing and Enter on the page become flow steps')}</span>
               <Button className="h-6 shrink-0 px-2" tone="ghost" onClick={() => void cancelPick()}>
                 <Square size={12} />
-                停止录制
+                {t('停止录制', 'Stop recording')}
               </Button>
             </span>
           ) : pick ? (
             <span className="flex min-w-0 items-center gap-2 rounded-md border border-amber-500/50 bg-amber-500/10 py-0.5 pr-1 pl-2.5 text-amber-200">
-              <span className="truncate">{PICK_HINT[pick.kind]}，Esc 取消</span>
+              <span className="truncate">
+                {pickHint()[pick.kind]}
+                {t('，Esc 取消', '. Esc to cancel')}
+              </span>
               <Button className="h-6 shrink-0 px-2" tone="ghost" onClick={() => void cancelPick()}>
                 <X size={13} />
-                取消
+                {t('取消', 'Cancel')}
               </Button>
             </span>
           ) : null}
         </div>
         <UpdateNotice state={updateState} />
         <span className="flex shrink-0 items-center gap-2 text-slate-400" title={runner.status === 'paused' ? runner.error : undefined}>
-          状态：
+          {t('状态：', 'Status: ')}
           <span className={cx('font-medium', { idle: 'text-slate-200', running: 'text-green-400', paused: 'text-amber-400', stopping: 'text-red-400' }[runner.status])}>
             {statusText}
             {round}

@@ -8,6 +8,7 @@
  */
 import type { OverlayEvent, RecordedAction } from '../../shared/overlay';
 import { StepSchema, VariableSchema, type AppConfig, type DomComponent, type Flow, type Step } from '../../shared/types';
+import { t } from '../../shared/i18n';
 import { interpolate } from '../../shared/variables';
 import { newDom, newFlow, newRegion, nextName, pathOf, uid } from './factory';
 
@@ -34,7 +35,7 @@ export function startRecording(d: AppConfig, pageUrl: string | undefined): Flow 
   const flow = activeFlow(d);
   if (!flow.steps.length && pageUrl && /^https?:/.test(pageUrl)) {
     const start = d.browser.url && interpolate(d.browser.url, d.variables).text === pageUrl ? d.browser.url : pageUrl;
-    flow.steps.push(StepSchema.parse({ id: uid(), type: 'navigate', name: '打开页面', url: start }));
+    flow.steps.push(StepSchema.parse({ id: uid(), type: 'navigate', name: t('打开页面', 'Open page'), url: start }));
   }
   return flow;
 }
@@ -60,6 +61,7 @@ function domFor(d: AppConfig, e: RecordedEvent & { selector: string; label: stri
   return c;
 }
 
+
 const step = (init: Record<string, unknown>): Step => StepSchema.parse({ id: uid(), ...init });
 const clicksDom = (s: Step | undefined, id: string) => s?.type === 'click' && s.target.kind === 'dom' && s.target.componentId === id;
 
@@ -72,8 +74,8 @@ export function applyRecorded(d: AppConfig, e: RecordedEvent): { level: 'info' |
   switch (a.action) {
     case 'click': {
       const c = domFor(d, { ...e, ...a });
-      steps.push(step({ type: 'click', name: `点击「${c.name}」`, target: { kind: 'dom', componentId: c.id } }));
-      return { level: 'info', message: `录下：点击「${c.name}」` };
+      steps.push(step({ type: 'click', name: t(`点击「${c.name}」`, `Click "${c.name}"`), target: { kind: 'dom', componentId: c.id } }));
+      return { level: 'info', message: t(`录下：点击「${c.name}」`, `Recorded: click "${c.name}"`) };
     }
     case 'input': {
       const c = domFor(d, { ...e, ...a });
@@ -83,21 +85,33 @@ export function applyRecorded(d: AppConfig, e: RecordedEvent): { level: 'info' |
         const v = a.secret && ref ? d.variables.find((x) => x.name === ref && x.kind === 'secret') : undefined;
         if (v) v.value = a.value;
         else last.value = a.value;
-        return { level: 'info', message: `录下：改为在「${c.name}」输入${a.secret ? '（密码）' : `「${a.value}」`}` };
+        return {
+          level: 'info',
+          message: t(
+            `录下：改为在「${c.name}」输入${a.secret ? '（密码）' : `「${a.value}」`}`,
+            `Recorded: changed to type ${a.secret ? '(password)' : `"${a.value}"`} into "${c.name}"`,
+          ),
+        };
       }
       if (clicksDom(last, c.id)) steps.pop();
       let value = a.value;
       if (a.secret) {
-        const v = VariableSchema.parse({ id: uid(), name: uniqueName('密码', d.variables), kind: 'secret', value: a.value });
+        const v = VariableSchema.parse({ id: uid(), name: uniqueName(t('密码', 'password'), d.variables), kind: 'secret', value: a.value });
         d.variables.push(v);
         value = `{{${v.name}}}`;
       }
-      steps.push(step({ type: 'input', name: `输入「${c.name}」`, componentId: c.id, value }));
-      return { level: 'info', message: `录下：在「${c.name}」输入${a.secret ? `（密码，存在变量 ${value} 里）` : `「${a.value}」`}` };
+      steps.push(step({ type: 'input', name: t(`输入「${c.name}」`, `Type into "${c.name}"`), componentId: c.id, value }));
+      return {
+        level: 'info',
+        message: t(
+          `录下：在「${c.name}」输入${a.secret ? `（密码，存在变量 ${value} 里）` : `「${a.value}」`}`,
+          `Recorded: type ${a.secret ? `(password, stored in variable ${value})` : `"${a.value}"`} into "${c.name}"`,
+        ),
+      };
     }
     case 'key':
-      steps.push(step({ type: 'pressKey', name: a.key === 'Enter' ? '回车' : '按 Esc', key: a.key }));
-      return { level: 'info', message: `录下：按 ${a.key}` };
+      steps.push(step({ type: 'pressKey', name: a.key === 'Enter' ? t('回车', 'Press Enter') : t('按 Esc', 'Press Esc'), key: a.key }));
+      return { level: 'info', message: t(`录下：按 ${a.key}`, `Recorded: press ${a.key}`) };
     case 'canvasClick': {
       const { x, y } = a.point;
       let r = d.canvasRegions.find(
@@ -116,10 +130,21 @@ export function applyRecorded(d: AppConfig, e: RecordedEvent): { level: 'info' |
         });
         d.canvasRegions.push(r);
       }
-      steps.push(step({ type: 'click', name: `点击「${r.name}」`, target: { kind: 'canvas', regionId: r.id } }));
-      return { level: 'info', message: `录下：点击画布区域「${r.name}」（区域大小可以在左栏调整）` };
+      steps.push(step({ type: 'click', name: t(`点击「${r.name}」`, `Click "${r.name}"`), target: { kind: 'canvas', regionId: r.id } }));
+      return {
+        level: 'info',
+        message: t(`录下：点击画布区域「${r.name}」（区域大小可以在左栏调整）`, `Recorded: click canvas region "${r.name}" (adjust the region size in the left panel)`),
+      };
     }
     case 'unsupported':
-      return { level: 'warn', message: `「${a.label}」的${a.what}录不了，请录完后手动补上这一步` };
+      return {
+        level: 'warn',
+        message: t(
+          a.kind === 'select' ? `「${a.label}」的下拉框选择录不了，请录完后手动补上这一步` : `「${a.label}」的${a.inputType} 输入录不了，请录完后手动补上这一步`,
+          a.kind === 'select'
+            ? `Can't record the dropdown selection on "${a.label}"; add this step by hand after recording`
+            : `Can't record the ${a.inputType} input on "${a.label}"; add this step by hand after recording`,
+        ),
+      };
   }
 }

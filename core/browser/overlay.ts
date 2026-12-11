@@ -14,6 +14,7 @@ import type { ComponentStatuses, FrameMarkers, InjectApi, OverlayEvent, PickMode
 import { RatioPointSchema, RatioRectSchema, SizeSchema, type AppConfig, type UrlBinding } from '../../shared/types';
 import { matchUrl } from '../../shared/url-matcher';
 import { interpolate } from '../../shared/variables';
+import { t } from '../../shared/i18n';
 import { resolveFrame } from '../runner/targets';
 import { BRIDGE_TOKEN, KIT_STORE_EXPR, type PageBridge } from './page-bridge';
 import { EmbeddedSession, type BrowserSession } from './sessions';
@@ -30,7 +31,7 @@ const RecordedSchema = z.discriminatedUnion('action', [
   z.object({ type: z.literal('recorded'), action: z.literal('canvasClick'), selector, label, point: RatioPointSchema, size: SizeSchema }),
   z.object({ type: z.literal('recorded'), action: z.literal('input'), selector, label, value: z.string().max(2000), secret: z.boolean() }),
   z.object({ type: z.literal('recorded'), action: z.literal('key'), key: z.enum(['Enter', 'Escape']) }),
-  z.object({ type: z.literal('recorded'), action: z.literal('unsupported'), selector, label, what: z.string().max(50) }),
+  z.object({ type: z.literal('recorded'), action: z.literal('unsupported'), selector, label, kind: z.enum(['select', 'input']), inputType: z.string().max(30).optional() }),
 ]);
 
 const InjectEventSchema = z.union([
@@ -48,11 +49,11 @@ const InjectEventSchema = z.union([
 async function callInject<K extends 'setMode' | 'setMarkers'>(
   frame: Frame,
   name: K,
-  arg: Parameters<InjectApi[K]>[0],
+  ...args: Parameters<InjectApi[K]>
 ): Promise<ReturnType<InjectApi[K]> | undefined> {
   const call = () =>
     frame.evaluate<{ ok: true; value: unknown } | { ok: false }>(
-      `(() => { const api = ${API_EXPR}; return api ? { ok: true, value: api[${JSON.stringify(name)}](${JSON.stringify(arg)}) } : { ok: false }; })()`,
+      `(() => { const api = ${API_EXPR}; return api ? { ok: true, value: api[${JSON.stringify(name)}](${args.map((a) => JSON.stringify(a)).join(', ')}) } : { ok: false }; })()`,
     );
   try {
     let r = await call();
@@ -137,7 +138,8 @@ export class OverlayController {
     if (this.locked && mode !== 'idle') return;
     this.mode = mode;
     await this.updatePointerMode();
-    await Promise.all(this.page.frames().map((f) => callInject(f, 'setMode', mode)));
+    const hint = t('在画布上拖拽画框', 'Drag on the canvas to draw a box');
+    await Promise.all(this.page.frames().map((f) => callInject(f, 'setMode', mode, hint)));
   }
 
   async setEditingRegion(id: string | null): Promise<void> {
@@ -247,7 +249,7 @@ export class OverlayController {
       if (!frame || !r.canvasSelector.trim()) continue;
       slot(frame).regions.push({
         id: r.id,
-        label: r.name || '未命名区域',
+        label: r.name || t('未命名区域', 'Unnamed region'),
         color: r.color,
         canvasSelector: r.canvasSelector,
         rect: r.rect,

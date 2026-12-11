@@ -4,6 +4,7 @@
 import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes, TextareaHTMLAttributes } from 'react';
 import { twMerge } from 'tailwind-merge';
 import type { ComponentStatus } from '../../shared/overlay';
+import { t } from '../../shared/i18n';
 
 /** 合并类名，后者覆盖冲突的前者（如 w-full 与 w-24） */
 export const cx = (...c: (string | false | null | undefined)[]) => twMerge(c.filter(Boolean).join(' '));
@@ -102,7 +103,7 @@ export function Toggle({ checked, onChange, label, color = 'green', disabled }: 
         checked ? (color === 'green' ? 'border-green-500 bg-green-600' : 'border-blue-500 bg-blue-600') : 'border-line bg-[#1d2636]',
       )}
     >
-      <span className={cx('absolute text-[10px] font-medium text-white', checked ? 'left-1.5' : 'right-1.5 text-slate-400')}>{checked ? '开' : '关'}</span>
+      <span className={cx('absolute text-[10px] font-medium text-white', checked ? 'left-1.5' : 'right-1.5 text-slate-400')}>{checked ? t('开', 'On') : t('关', 'Off')}</span>
       <span className={cx('absolute size-3.5 rounded-full bg-white shadow transition-all', checked ? 'left-[22px]' : 'left-0.5')} />
     </button>
   );
@@ -141,15 +142,17 @@ export function Badge({ tone = 'gray', children }: { tone?: keyof typeof BADGE; 
   return <span className={cx('inline-flex h-5 shrink-0 items-center gap-1 rounded border px-1.5 text-[11px] whitespace-nowrap', BADGE[tone])}>{children}</span>;
 }
 
-const STATUS: Record<ComponentStatus, { tone: keyof typeof BADGE; text: string }> = {
-  ready: { tone: 'green', text: '已就绪' },
-  notFound: { tone: 'amber', text: '未就绪' },
-  otherPage: { tone: 'gray', text: '不在绑定页' },
-};
+function statusInfo(): Record<ComponentStatus, { tone: keyof typeof BADGE; text: string }> {
+  return {
+    ready: { tone: 'green', text: t('已就绪', 'Ready') },
+    notFound: { tone: 'amber', text: t('未就绪', 'Not ready') },
+    otherPage: { tone: 'gray', text: t('不在绑定页', 'Not on bound page') },
+  };
+}
 
 export function StatusBadge({ status }: { status?: ComponentStatus }) {
-  if (!status) return <Badge>未连接</Badge>;
-  const s = STATUS[status];
+  if (!status) return <Badge>{t('未连接', 'Not connected')}</Badge>;
+  const s = statusInfo()[status];
   return <Badge tone={s.tone}>{s.text}</Badge>;
 }
 

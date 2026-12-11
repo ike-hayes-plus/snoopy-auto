@@ -27,6 +27,7 @@ import {
   type UserScript,
   type Variable,
 } from '../../shared/types';
+import { t } from '../../shared/i18n';
 
 export const uid = () => crypto.randomUUID().slice(0, 8);
 
@@ -49,12 +50,12 @@ export function pathOf(url: string | undefined): string {
 
 /** 新代理：期望地区留空、时区跟随出口 IP（与出口不一致是常见的风控信号） */
 export const newProxy = (cfg: AppConfig, init: Partial<ProxyProfile> = {}): ProxyProfile =>
-  ProxyProfileSchema.parse({ timezone: 'auto', ...init, id: uid(), name: init.name ?? nextName('代理', cfg.browser.network.proxies) });
+  ProxyProfileSchema.parse({ timezone: 'auto', ...init, id: uid(), name: init.name ?? nextName(t('代理', 'Proxy '), cfg.browser.network.proxies) });
 
-export const newAccount = (cfg: AppConfig): Account => AccountSchema.parse({ id: uid(), name: nextName('账号', cfg.accounts) });
+export const newAccount = (cfg: AppConfig): Account => AccountSchema.parse({ id: uid(), name: nextName(t('账号', 'Account '), cfg.accounts) });
 
 export const newVariable = (cfg: AppConfig): Variable =>
-  VariableSchema.parse({ id: uid(), name: nextName('变量', cfg.variables) });
+  VariableSchema.parse({ id: uid(), name: nextName(t('变量', 'var'), cfg.variables) });
 
 export const newDom = (cfg: AppConfig, init: Partial<DomComponent> = {}): DomComponent =>
   DomComponentSchema.parse({ id: uid(), name: nextName('DOM ', cfg.domComponents), ...init });
@@ -62,7 +63,7 @@ export const newDom = (cfg: AppConfig, init: Partial<DomComponent> = {}): DomCom
 export const newRegion = (cfg: AppConfig, init: Partial<CanvasRegion> = {}): CanvasRegion =>
   CanvasRegionSchema.parse({
     id: uid(),
-    name: nextName('区域 ', cfg.canvasRegions),
+    name: nextName(t('区域 ', 'Region '), cfg.canvasRegions),
     color: REGION_COLORS[cfg.canvasRegions.length % REGION_COLORS.length],
     rect: { x: 0.25, y: 0.4, w: 0.5, h: 0.15 },
     ...init,
@@ -74,7 +75,7 @@ export const newCondition = (kind: Condition['kind'] = 'domVisible'): Condition 
 export const newPopupRule = (cfg: AppConfig): PopupRule =>
   PopupRuleSchema.parse({
     id: uid(),
-    name: nextName('弹窗 ', cfg.popup.rules),
+    name: nextName(t('弹窗 ', 'Popup '), cfg.popup.rules),
     detect: newCondition('domVisible'),
     close: { kind: 'click', target: { kind: 'dom' } },
   });
@@ -107,8 +108,8 @@ export function newStep(type: StepType, cfg: AppConfig): Step {
 }
 
 export const newScript = (cfg: AppConfig, init: Partial<UserScript> = {}): UserScript =>
-  UserScriptSchema.parse({ id: uid(), name: nextName('脚本 ', cfg.scripts), ...init });
+  UserScriptSchema.parse({ id: uid(), name: nextName(t('脚本 ', 'Script '), cfg.scripts), ...init });
 
 export const newRecoveryRule = (): RecoveryRule => RecoveryRuleSchema.parse({ id: uid(), condition: newCondition('domVisible') });
 
-export const newFlow = (cfg: AppConfig): Flow => FlowSchema.parse({ id: uid(), name: nextName('流程 ', cfg.flows) });
+export const newFlow = (cfg: AppConfig): Flow => FlowSchema.parse({ id: uid(), name: nextName(t('流程 ', 'Flow '), cfg.flows) });

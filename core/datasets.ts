@@ -11,6 +11,7 @@
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DatasetInfo, DatasetRow } from '../shared/ipc';
+import { t } from '../shared/i18n';
 
 /** 数据集的读写（DatasetStore 与 DatasetRouter 都实现） */
 export interface Datasets {
@@ -39,7 +40,7 @@ interface Table {
 }
 
 export function datasetName(name: string): string {
-  if (!NAME.test(name)) throw new DatasetError(`数据集名「${name.slice(0, 64)}」不合法：1–64 个字符，不能含空白、点、花括号和 / \\ : * ? " < > |`);
+  if (!NAME.test(name)) throw new DatasetError(t(`数据集名「${name.slice(0, 64)}」不合法：1–64 个字符，不能含空白、点、花括号和 / \\ : * ? " < > |`, `Invalid dataset name "${name.slice(0, 64)}": 1–64 characters, no whitespace, dots, braces or / \\ : * ? " < > |`));
   return name;
 }
 
@@ -68,21 +69,21 @@ export class DatasetStore {
 
   /** 新增一条；row.id（字符串或数字）可省略，自动生成。id 已存在时报错。src 为写入的方案 id */
   add(name: string, row: unknown, src?: string): DatasetRow {
-    const t = this.table(datasetName(name), true);
+    const table = this.table(datasetName(name), true);
     const fields = plainObject(row, name);
     const id = fields.id === undefined ? this.nextId() : idOf(fields.id);
-    if (t.rows.has(id)) throw new DatasetError(`数据集「${name}」中已有 id 为「${id}」的记录，修改请用 update`);
+    if (table.rows.has(id)) throw new DatasetError(t(`数据集「${name}」中已有 id 为「${id}」的记录，修改请用 update`, `Dataset "${name}" already has a record with id "${id}"; use update to modify it`));
     const now = this.now();
-    return this.write(name, t, { id, at: now, up: now, ...(src ? { src } : {}), row: { ...fields, id } });
+    return this.write(name, table, { id, at: now, up: now, ...(src ? { src } : {}), row: { ...fields, id } });
   }
 
   /** 按 id 浅合并修改 */
   update(name: string, id: unknown, patch: unknown): DatasetRow {
-    const t = this.table(datasetName(name));
+    const table = this.table(datasetName(name));
     const key = idOf(id);
-    const prev = t.rows.get(key);
-    if (!prev) throw new DatasetError(`数据集「${name}」中没有 id 为「${key}」的记录`);
-    return this.write(name, t, { ...prev, up: this.now(), row: { ...prev.row, ...plainObject(patch, name), id: prev.row.id } });
+    const prev = table.rows.get(key);
+    if (!prev) throw new DatasetError(t(`数据集「${name}」中没有 id 为「${key}」的记录`, `Dataset "${name}" has no record with id "${key}"`));
+    return this.write(name, table, { ...prev, up: this.now(), row: { ...prev.row, ...plainObject(patch, name), id: prev.row.id } });
   }
 
   get(name: string, id: unknown): DatasetRow | undefined {
@@ -101,52 +102,52 @@ export class DatasetStore {
     this.onChange(name);
   }
 
-  private write(name: string, t: Table, rec: DatasetRow): DatasetRow {
+  private write(name: string, table: Table, rec: DatasetRow): DatasetRow {
     const line = JSON.stringify(rec);
-    if (line.length > MAX_ROW_BYTES) throw new DatasetError(`数据集「${name}」的记录过大（${line.length} 字节，上限 ${MAX_ROW_BYTES}）`);
+    if (line.length > MAX_ROW_BYTES) throw new DatasetError(t(`数据集「${name}」的记录过大（${line.length} 字节，上限 ${MAX_ROW_BYTES}）`, `Record in dataset "${name}" is too large (${line.length} bytes, limit ${MAX_ROW_BYTES})`));
     mkdirSync(this.dir, { recursive: true });
     appendFileSync(this.file(name), `${line}\n`);
-    t.rows.set(rec.id, rec);
-    t.lines++;
-    if (t.rows.size > MAX_DATASET_ROWS || t.lines > t.rows.size * 2 + 100) this.compact(name, t);
+    table.rows.set(rec.id, rec);
+    table.lines++;
+    if (table.rows.size > MAX_DATASET_ROWS || table.lines > table.rows.size * 2 + 100) this.compact(name, table);
     this.onChange(name);
     return rec;
   }
 
   /** 丢弃超出上限的最早记录与被覆盖的旧行，整体重写 */
-  private compact(name: string, t: Table): void {
-    for (const id of t.rows.keys()) {
-      if (t.rows.size <= MAX_DATASET_ROWS) break;
-      t.rows.delete(id);
+  private compact(name: string, table: Table): void {
+    for (const id of table.rows.keys()) {
+      if (table.rows.size <= MAX_DATASET_ROWS) break;
+      table.rows.delete(id);
     }
     const file = this.file(name);
     const tmp = `${file}.tmp`;
-    writeFileSync(tmp, [...t.rows.values()].map((r) => `${JSON.stringify(r)}\n`).join(''));
+    writeFileSync(tmp, [...table.rows.values()].map((r) => `${JSON.stringify(r)}\n`).join(''));
     renameSync(tmp, file);
-    t.lines = t.rows.size;
+    table.lines = table.rows.size;
   }
 
   private table(name: string, creating = false): Table {
-    let t = this.tables.get(name);
-    if (t) return t;
-    t = { rows: new Map(), lines: 0 };
+    let table = this.tables.get(name);
+    if (table) return table;
+    table = { rows: new Map(), lines: 0 };
     const file = this.file(name);
     if (existsSync(file)) {
       for (const line of readFileSync(file, 'utf8').split('\n')) {
         if (!line) continue;
-        t.lines++;
+        table.lines++;
         try {
           const rec = JSON.parse(line) as DatasetRow;
-          if (typeof rec?.id === 'string' && rec.row && typeof rec.row === 'object') t.rows.set(rec.id, rec);
+          if (typeof rec?.id === 'string' && rec.row && typeof rec.row === 'object') table.rows.set(rec.id, rec);
         } catch {
           // 断电等造成的半行：忽略，下次重写时清掉
         }
       }
     } else if (creating && this.list().length >= MAX_DATASETS) {
-      throw new DatasetError(`数据集已达 ${MAX_DATASETS} 个上限，无法新建「${name}」`);
+      throw new DatasetError(t(`数据集已达 ${MAX_DATASETS} 个上限，无法新建「${name}」`, `Reached the limit of ${MAX_DATASETS} datasets; can't create "${name}"`));
     }
-    this.tables.set(name, t);
-    return t;
+    this.tables.set(name, table);
+    return table;
   }
 
   private file(name: string): string {
@@ -160,15 +161,15 @@ export class DatasetStore {
 
 function idOf(id: unknown): string {
   if ((typeof id === 'string' && id.length > 0 && id.length <= 200) || (typeof id === 'number' && Number.isFinite(id))) return String(id);
-  throw new DatasetError('记录 id 应为非空字符串（200 字符以内）或数字');
+  throw new DatasetError(t('记录 id 应为非空字符串（200 字符以内）或数字', 'Record id must be a non-empty string (up to 200 characters) or a number'));
 }
 
 function plainObject(v: unknown, name: string): Record<string, unknown> {
-  if (!v || typeof v !== 'object' || Array.isArray(v)) throw new DatasetError(`数据集「${name}」的记录应为对象`);
+  if (!v || typeof v !== 'object' || Array.isArray(v)) throw new DatasetError(t(`数据集「${name}」的记录应为对象`, `Records in dataset "${name}" must be objects`));
   try {
     return JSON.parse(JSON.stringify(v)) as Record<string, unknown>;
   } catch (e) {
-    throw new DatasetError(`数据集「${name}」的记录无法转成 JSON：${(e as Error).message}`);
+    throw new DatasetError(t(`数据集「${name}」的记录无法转成 JSON：${(e as Error).message}`, `Record in dataset "${name}" can't be converted to JSON: ${(e as Error).message}`));
   }
 }
 
@@ -181,7 +182,7 @@ export function toCsv(rows: readonly DatasetRow[]): string {
     return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
   const stamp = (t: number) => new Date(t).toLocaleString('zh-CN', { hour12: false });
-  const lines = [['id', '创建时间', '更新时间', ...keys].map(cell).join(',')];
+  const lines = [['id', t('创建时间', 'Created'), t('更新时间', 'Updated'), ...keys].map(cell).join(',')];
   for (const r of rows) lines.push([r.id, stamp(r.at), stamp(r.up), ...keys.map((k) => r.row[k])].map(cell).join(','));
   return `﻿${lines.join('\r\n')}\r\n`;
 }

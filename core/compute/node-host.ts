@@ -6,6 +6,7 @@
  * 应用里的宿主是隔离的渲染进程。命令行只应运行信任的方案。
  */
 import { Worker } from 'node:worker_threads';
+import { lang, t } from '../../shared/i18n';
 import { handleHostCall, type HostCallDeps } from './host-calls';
 import { RUNTIME_JS, type ComputeJob, type ComputeOutcome } from './runtime';
 
@@ -59,8 +60,8 @@ export class NodeComputeHost {
         reject(new Error(reason));
         this.kill();
       };
-      const timer = timeoutMs > 0 ? setTimeout(() => fail(`计算超时（${timeoutMs}ms），已结束计算线程`), timeoutMs) : null;
-      const onAbort = () => fail('已停止');
+      const timer = timeoutMs > 0 ? setTimeout(() => fail(t(`计算超时（${timeoutMs}ms），已结束计算线程`, `Compute timed out (${timeoutMs}ms); the compute thread was ended`)), timeoutMs) : null;
+      const onAbort = () => fail(t('已停止', 'Stopped'));
       signal?.addEventListener('abort', onAbort, { once: true });
       this.jobs.set(id, {
         script: job.script,
@@ -71,9 +72,9 @@ export class NodeComputeHost {
           resolve(o);
         },
       });
-      worker.postMessage({ type: 'run', job: { ...job, id } });
+      worker.postMessage({ type: 'run', job: { ...job, id, lang: lang() } });
     });
-    if (!outcome.ok) throw new Error(`计算脚本「${job.script}」出错：${outcome.error}`);
+    if (!outcome.ok) throw new Error(t(`计算脚本「${job.script}」出错：${outcome.error}`, `Compute script "${job.script}" failed: ${outcome.error}`));
     return outcome.value;
   }
 
@@ -88,7 +89,7 @@ export class NodeComputeHost {
       if (m.type === 'done') return this.jobs.get(m.jobId)?.settle(m.outcome);
       const job = this.jobs.get(m.jobId);
       try {
-        if (!job) throw new Error('计算任务已结束');
+        if (!job) throw new Error(t('计算任务已结束', 'The compute job has ended'));
         const value = handleHostCall(this.deps, job.script, m.op, m.args);
         worker.postMessage({ type: 'reply', seq: m.seq, ok: true, value });
       } catch (e) {
@@ -98,7 +99,7 @@ export class NodeComputeHost {
     const lost = () => {
       if (this.worker !== worker) return;
       this.worker = null;
-      for (const j of [...this.jobs.values()]) j.settle({ ok: false, error: '计算线程意外结束' });
+      for (const j of [...this.jobs.values()]) j.settle({ ok: false, error: t('计算线程意外结束', 'The compute thread ended unexpectedly') });
     };
     worker.on('error', lost);
     worker.on('exit', lost);
@@ -110,7 +111,7 @@ export class NodeComputeHost {
   private kill(): void {
     const worker = this.worker;
     this.worker = null;
-    for (const j of [...this.jobs.values()]) j.settle({ ok: false, error: '计算线程已结束' });
+    for (const j of [...this.jobs.values()]) j.settle({ ok: false, error: t('计算线程已结束', 'The compute thread was ended') });
     void worker?.terminate();
   }
 }

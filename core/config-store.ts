@@ -11,6 +11,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import { DATA_DIR_NAME, envVar } from '../shared/brand';
+import { t } from '../shared/i18n';
 import { AppConfigSchema, createDefaultConfig, type AppConfig } from '../shared/types';
 
 /**
@@ -43,15 +44,15 @@ export async function loadConfigFile(file: string): Promise<LoadResult> {
   try {
     const parsed = AppConfigSchema.safeParse(JSON.parse(raw));
     if (parsed.success) return { config: parsed.data };
-    issue = `配置文件格式不符：\n${z.prettifyError(parsed.error)}`;
+    issue = t(`配置文件格式不符：\n${z.prettifyError(parsed.error)}`, `Invalid config file format:\n${z.prettifyError(parsed.error)}`);
   } catch (e) {
-    issue = `配置文件不是合法 JSON：${(e as Error).message}`;
+    issue = t(`配置文件不是合法 JSON：${(e as Error).message}`, `Config file is not valid JSON: ${(e as Error).message}`);
   }
 
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const backupPath = `${file.replace(/\.json$/, '')}.invalid-${stamp}.json`;
   await rename(file, backupPath);
-  return { config: createDefaultConfig(), issue: `${issue}\n原文件已备份到 ${backupPath}`, backupPath };
+  return { config: createDefaultConfig(), issue: t(`${issue}\n原文件已备份到 ${backupPath}`, `${issue}\nOriginal file backed up to ${backupPath}`), backupPath };
 }
 
 /** 原子写入 JSON 文件（先写临时文件再 rename） */
@@ -65,7 +66,7 @@ export async function writeJsonAtomic(file: string, data: unknown): Promise<void
 /** 校验并保存；返回补齐缺省值后的配置（toDisk 只改写盘内容，如加密密码）。数据不合法时抛出可读的错误，原文件不受影响。 */
 export async function saveConfigFile(file: string, input: unknown, toDisk: (config: AppConfig) => AppConfig = (c) => c): Promise<AppConfig> {
   const parsed = AppConfigSchema.safeParse(input);
-  if (!parsed.success) throw new Error(`配置格式不符：\n${z.prettifyError(parsed.error)}`);
+  if (!parsed.success) throw new Error(t(`配置格式不符：\n${z.prettifyError(parsed.error)}`, `Invalid config format:\n${z.prettifyError(parsed.error)}`));
   const config = parsed.data;
   await writeJsonAtomic(file, toDisk(config));
   return config;

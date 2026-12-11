@@ -66,6 +66,14 @@
 - 测试页在 `tests/fixtures/`：主页面在 `127.0.0.1`，游戏页在 `localhost`（形成跨域 iframe），带倒计时 canvas、广告弹窗、登录表单与 WebSocket 回声服务。
 - 界面测试的截图保存在系统临时目录（`ui-*.png`、`electron-*.png`）。
 
+## 中英双语
+
+- 面向用户的文字就地写成 `t('中文', 'English')`（`shared/i18n.ts`），不用集中的词条表。
+- `t()` 只能在运行时调用：模块顶层的文字表写成函数，zod 的报错文字写成 `{ error: () => t(…) }`。语言没定就调用会抛错，英文界面的端到端测试会在启动时暴露。
+- 在页面、Worker、计算脚本隔离窗口里运行的代码用不了 `t()`：由主进程翻译好传进去，或传结构化的结果（如命中测试的 `outside`、录制的 `kind`），不要传中文再按文字匹配。
+- 测试固定用中文：进程内由 `tests/setup-lang.ts` 设定，启动的应用和命令行经 `tests/helpers/app-env.ts` 的环境变量。英文另有端到端用例检查界面、命令行输出和报告里没有中文。
+- 数据集记录上的来源字段 `_来源方案` 是存进数据的字段名，不随语言变。
+
 ## 品牌与改名
 
 对外的名字都从 `package.json` 取（`shared/brand.ts` 汇总，打包配置 `electron-builder.cjs` 也读它）：
@@ -76,7 +84,7 @@
 | `repository` | 自动更新与“查看更新内容”的 GitHub 发布页 |
 | `brand.displayName` | 窗口标题 |
 | `brand.appId` | 系统识别应用用的 ID |
-| `brand.envPrefix` | 环境变量前缀：`<前缀>_DATA_DIR` 等 |
+| `brand.envPrefix` | 环境变量前缀：`<前缀>_DATA_DIR`、`<前缀>_LANG` 等 |
 
 改名时改这几个字段，再把 `README.md`、`NOTICE` 里的名字和下载链接替换掉。数据目录与应用 ID 都会变，系统会把它当成另一个应用：旧数据要手动搬到新目录。
 

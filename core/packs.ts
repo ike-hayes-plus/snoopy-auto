@@ -19,6 +19,7 @@ import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promise
 import { join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual, promisify } from 'node:util';
 import { z } from 'zod';
+import { t } from '../shared/i18n';
 import { PACK_ID, PackSchema, type Pack, type PackInfo } from '../shared/types';
 import { writeJsonAtomic } from './config-store';
 
@@ -41,8 +42,8 @@ async function git(args: string[], cwd?: string): Promise<string> {
     return stdout.trim();
   } catch (e) {
     const err = e as NodeJS.ErrnoException & { stderr?: string };
-    if (err.code === 'ENOENT') throw new Error('没有找到 git：从 git 安装、更新包需要先安装 git');
-    throw new Error(`git ${args[0]} 失败：${(err.stderr || err.message).trim()}`);
+    if (err.code === 'ENOENT') throw new Error(t('没有找到 git：从 git 安装、更新包需要先安装 git', 'git not found: installing or updating packs from git requires git'));
+    throw new Error(t(`git ${args[0]} 失败：${(err.stderr || err.message).trim()}`, `git ${args[0]} failed: ${(err.stderr || err.message).trim()}`));
   }
 }
 
@@ -52,7 +53,7 @@ export function parseGitSpec(spec: string): { url: string; ref?: string } {
   const i = s.lastIndexOf('#');
   const url = (i < 0 ? s : s.slice(0, i)).trim();
   const ref = i < 0 ? undefined : s.slice(i + 1).trim() || undefined;
-  if (!url || url.startsWith('-') || ref?.startsWith('-')) throw new Error('仓库地址写法不对，如 https://github.com/someone/pack.git 或 …pack.git#v1.0.0');
+  if (!url || url.startsWith('-') || ref?.startsWith('-')) throw new Error(t('仓库地址写法不对，如 https://github.com/someone/pack.git 或 …pack.git#v1.0.0', 'Invalid repository URL; use e.g. https://github.com/someone/pack.git or …pack.git#v1.0.0'));
   return { url, ref };
 }
 
@@ -71,7 +72,7 @@ export async function readPackFolder(folder: string): Promise<Read> {
     raw = JSON.parse(await readFile(join(folder, PACK_FILE), 'utf8'));
   } catch (e) {
     const err = e as NodeJS.ErrnoException;
-    return { problem: err.code === 'ENOENT' ? `没有 ${PACK_FILE}` : `${PACK_FILE} 不是合法 JSON：${err.message}` };
+    return { problem: err.code === 'ENOENT' ? t(`没有 ${PACK_FILE}`, `No ${PACK_FILE}`) : t(`${PACK_FILE} 不是合法 JSON：${err.message}`, `${PACK_FILE} is not valid JSON: ${err.message}`) };
   }
   // 脚本的 file 换成代码；记下 id → 文件名，保存时沿用
   const files = new Map<string, string>();
@@ -80,11 +81,11 @@ export async function readPackFolder(folder: string): Promise<Read> {
       if (!s || typeof s !== 'object' || typeof s.file !== 'string') continue;
       const path = resolve(folder, s.file);
       // 包可能来自别人：脚本文件必须在包文件夹里
-      if (!path.startsWith(resolve(folder) + sep)) return { problem: `脚本文件 ${s.file} 不在包文件夹里` };
+      if (!path.startsWith(resolve(folder) + sep)) return { problem: t(`脚本文件 ${s.file} 不在包文件夹里`, `Script file ${s.file} is outside the pack folder`) };
       try {
         s.code = await readFile(path, 'utf8');
       } catch (e) {
-        return { problem: `读不了脚本文件 ${s.file}：${(e as Error).message}` };
+        return { problem: t(`读不了脚本文件 ${s.file}：${(e as Error).message}`, `Can't read script file ${s.file}: ${(e as Error).message}`) };
       }
       if (typeof s.id === 'string') files.set(s.id, relative(folder, path).split(sep).join('/'));
     }
@@ -134,7 +135,7 @@ export class PackStore {
 
   /** 包文件夹路径 */
   folder(id: string): string {
-    if (!PACK_ID.test(id)) throw new Error('包 id 不合法');
+    if (!PACK_ID.test(id)) throw new Error(t('包 id 不合法', 'Invalid pack id'));
     return join(this.dir, id);
   }
 
@@ -155,10 +156,10 @@ export class PackStore {
   /** 保存已有的包 */
   async save(input: unknown): Promise<PackInfo> {
     const parsed = PackSchema.safeParse(input);
-    if (!parsed.success) throw new Error(`包的格式不符：\n${z.prettifyError(parsed.error)}`);
+    if (!parsed.success) throw new Error(t(`包的格式不符：\n${z.prettifyError(parsed.error)}`, `Invalid pack format:\n${z.prettifyError(parsed.error)}`));
     const pack = parsed.data;
     const prev = this.local.get(pack.id);
-    if (!prev) throw new Error(`包「${pack.id}」不存在`);
+    if (!prev) throw new Error(t(`包「${pack.id}」不存在`, `Pack "${pack.id}" does not exist`));
     return this.write(pack, prev.revision + 1);
   }
 
@@ -171,9 +172,9 @@ export class PackStore {
   /** 复制一个包，换成新的 id */
   async copy(fromId: string, id: string, name?: string): Promise<PackInfo> {
     const from = this.get(fromId);
-    if (!from) throw new Error(`包「${fromId}」不存在`);
+    if (!from) throw new Error(t(`包「${fromId}」不存在`, `Pack "${fromId}" does not exist`));
     await this.checkNewId(id);
-    return this.write({ ...structuredClone(from.pack), id, name: name?.trim() || `${from.pack.name || from.pack.id}（副本）` }, 1);
+    return this.write({ ...structuredClone(from.pack), id, name: name?.trim() || t(`${from.pack.name || from.pack.id}（副本）`, `${from.pack.name || from.pack.id} (copy)`) }, 1);
   }
 
   /** 本机已有同 id、内容不同的包（导入方案前询问用户是否覆盖） */
@@ -205,10 +206,12 @@ export class PackStore {
     try {
       await git(['clone', '--depth', '1', ...(ref ? ['--branch', ref] : []), '--', url, tmp]);
       const r = await readPackFolder(tmp);
-      if ('problem' in r) throw new Error(`仓库里的包读不了（${r.problem}）`);
+      if ('problem' in r) throw new Error(t(`仓库里的包读不了（${r.problem}）`, `Can't read the pack in the repository (${r.problem})`));
       const { id } = r.pack;
       const taken = () => {
-        if (this.get(id)) throw new Error(`本机已有包「${id}」${this.get(id)!.source ? '，要换新版本请点“更新”' : '：先删除本机的再安装'}`);
+        if (this.get(id)) throw new Error(this.get(id)!.source
+          ? t(`本机已有包「${id}」，要换新版本请点“更新”`, `Pack "${id}" is already installed; click "Update" to get a newer version`)
+          : t(`本机已有包「${id}」：先删除本机的再安装`, `Pack "${id}" already exists locally: delete it first, then install`));
         return this.checkNewId(id);
       };
       await taken();
@@ -232,30 +235,30 @@ export class PackStore {
 
   /** 更新从 git 安装的包：拉取当前分支（只快进）后重新读入 */
   async updateFromGit(id: string): Promise<PackInfo> {
-    if (!this.get(id)?.source) throw new Error(`包「${id}」不是从 git 安装的`);
+    if (!this.get(id)?.source) throw new Error(t(`包「${id}」不是从 git 安装的`, `Pack "${id}" was not installed from git`));
     const folder = this.folder(id);
     if ((await git(['rev-parse', '--abbrev-ref', 'HEAD'], folder)) === 'HEAD') {
-      throw new Error(`包「${id}」装的是固定的标签或提交，不能更新；要换版本，删除后按新的标签重新安装`);
+      throw new Error(t(`包「${id}」装的是固定的标签或提交，不能更新；要换版本，删除后按新的标签重新安装`, `Pack "${id}" is pinned to a tag or commit and can't be updated; to change versions, delete it and reinstall with the new tag`));
     }
     await git(['pull', '--ff-only'], folder);
     await this.reload();
     const problem = this.problems.get(id);
-    if (problem) throw new Error(`更新后的包读不了（${problem}），继续用更新前读到的版本`);
+    if (problem) throw new Error(t(`更新后的包读不了（${problem}），继续用更新前读到的版本`, `Can't read the updated pack (${problem}); keeping the version loaded before the update`));
     return this.get(id)!;
   }
 
   async remove(id: string): Promise<void> {
-    if (!this.local.has(id)) throw new Error(`包「${id}」不存在`);
+    if (!this.local.has(id)) throw new Error(t(`包「${id}」不存在`, `Pack "${id}" does not exist`));
     await this.moveAway(id, 'deleted');
     this.local.delete(id);
     this.changed();
   }
 
   private async checkNewId(id: string): Promise<void> {
-    if (!PACK_ID.test(id)) throw new Error('包 id 只能含小写字母、数字和横线，以字母或数字开头，最长 40 个字符');
-    if (this.get(id)) throw new Error(`已有 id 为「${id}」的包`);
+    if (!PACK_ID.test(id)) throw new Error(t('包 id 只能含小写字母、数字和横线，以字母或数字开头，最长 40 个字符', 'Pack id may contain only lowercase letters, digits and hyphens, must start with a letter or digit, and be at most 40 characters'));
+    if (this.get(id)) throw new Error(t(`已有 id 为「${id}」的包`, `A pack with id "${id}" already exists`));
     // 文件夹在但读不了（正在手改）时也不能占用
-    if ((await readdir(this.dir)).includes(id)) throw new Error(`packs 目录里已有文件夹「${id}」`);
+    if ((await readdir(this.dir)).includes(id)) throw new Error(t(`packs 目录里已有文件夹「${id}」`, `The packs folder already contains a folder named "${id}"`));
   }
 
   private async moveAway(id: string, why: 'deleted' | 'replaced'): Promise<void> {
@@ -324,9 +327,11 @@ export class PackStore {
     const seen = new Set(read.keys());
     for (const [id, r] of read) {
       const prev = this.local.get(id);
-      const problem = 'problem' in r ? r.problem : r.pack.id !== id ? `文件夹名与包 id「${r.pack.id}」不一致` : '';
+      const problem = 'problem' in r ? r.problem : r.pack.id !== id ? t(`文件夹名与包 id「${r.pack.id}」不一致`, `Folder name doesn't match pack id "${r.pack.id}"`) : '';
       if (problem) {
-        if (this.problems.get(id) !== problem) issues.push(`包「${id}」读不了（${problem}）${prev ? '，继续用上次读到的版本' : ''}；改好后自动重新读入`);
+        if (this.problems.get(id) !== problem) issues.push(prev
+          ? t(`包「${id}」读不了（${problem}），继续用上次读到的版本；改好后自动重新读入`, `Can't read pack "${id}" (${problem}); keeping the last loaded version. It will reload automatically once fixed`)
+          : t(`包「${id}」读不了（${problem}）；改好后自动重新读入`, `Can't read pack "${id}" (${problem}). It will reload automatically once fixed`));
         this.problems.set(id, problem);
         continue;
       }

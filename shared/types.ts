@@ -8,9 +8,12 @@
 import semver from 'semver';
 import { z } from 'zod';
 import { DATA_OPS } from './data-match';
+import { lang, t } from './i18n';
 
-// 校验错误信息用中文（主进程与界面都会加载本模块）
-z.config(z.locales.zhCN());
+// 校验错误信息跟随界面语言（主进程与界面都会加载本模块）；到出错时才取语言
+const zodZh = z.locales.zhCN();
+const zodEn = z.locales.en();
+z.config({ localeError: (issue) => (lang() === 'en' ? zodEn : zodZh).localeError(issue) });
 
 export const CONFIG_VERSION = 1;
 
@@ -60,7 +63,7 @@ export type UrlBinding = z.infer<typeof UrlBindingSchema>;
 export const RatioRectSchema = z
   .object({ x: ratio, y: ratio, w: ratio.gt(0), h: ratio.gt(0) })
   .refine((r) => r.x + r.w <= 1 + 1e-6 && r.y + r.h <= 1 + 1e-6, {
-    message: '区域超出画布范围',
+    error: () => t('区域超出画布范围', 'Region extends beyond the canvas'),
   });
 export type RatioRect = z.infer<typeof RatioRectSchema>;
 
@@ -620,14 +623,17 @@ export type Panel = z.infer<typeof PanelSchema>;
  * 条目 id 在包内唯一；合成到方案时加前缀「包id:」。包内不带前缀的引用指本包条目，带前缀的指其他包（须列在 requires 里）
  */
 export const PackSchema = z.object({
-  id: z.string().regex(PACK_ID, '包 id 只能含小写字母、数字和横线'),
+  id: z.string().regex(PACK_ID, { error: () => t('包 id 只能含小写字母、数字和横线', 'Pack id may contain only lowercase letters, digits and hyphens') }),
   name: z.string().default(''),
   description: z.string().default(''),
   /** 版本号（语义化版本，如 1.2.0）：别的包在 requires 里按它限定范围 */
-  version: z.string().refine((v) => semver.valid(v) === v, '版本号要写成 1.2.0 这样').default('0.0.0'),
+  version: z.string().refine((v) => semver.valid(v) === v, { error: () => t('版本号要写成 1.2.0 这样', 'Version must look like 1.2.0') }).default('0.0.0'),
   /** 需要的包：包 id → 版本范围（如 "^1.2.0"，"*" 为不限） */
   requires: z
-    .record(z.string().regex(PACK_ID, '包 id 只能含小写字母、数字和横线'), z.string().refine((r) => semver.validRange(r) !== null, '版本范围写法不对，如 ^1.2.0、>=1.0.0、*'))
+    .record(
+      z.string().regex(PACK_ID, { error: () => t('包 id 只能含小写字母、数字和横线', 'Pack id may contain only lowercase letters, digits and hyphens') }),
+      z.string().refine((r) => semver.validRange(r) !== null, { error: () => t('版本范围写法不对，如 ^1.2.0、>=1.0.0、*', 'Invalid version range; use e.g. ^1.2.0, >=1.0.0 or *') }),
+    )
     .default({}),
   variables: z.array(VariableSchema).default([]),
   scripts: z.array(UserScriptSchema).default([]),

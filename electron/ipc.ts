@@ -4,7 +4,7 @@
 import { ipcMain, type BrowserWindow, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron';
 import { z } from 'zod';
 import { IPC } from '../shared/ipc';
-import { lang } from '../shared/i18n';
+import { lang, t } from '../shared/i18n';
 import type { AppController } from './app-controller';
 import type { Updater } from './updater';
 import { StatsQuerySchema } from '../shared/dataset-stats';
@@ -21,7 +21,7 @@ const Area = z.object({
   height: z.number().finite().positive(),
 });
 
-const SchemeId = z.string().regex(/^[a-z0-9]{6,32}$/, '方案 id 不合法');
+const SchemeId = z.string().regex(/^[a-z0-9]{6,32}$/, { error: () => t('方案 id 不合法', 'Invalid scheme ID') });
 const SchemeName = z.string().max(100);
 
 /** 只接受主界面（主窗口顶层、且是应用自己的页面）的调用 */
@@ -34,7 +34,7 @@ export function registerIpc(win: BrowserWindow, ctl: AppController, updater: Upd
   const fromUi = (e: IpcMainEvent | IpcMainInvokeEvent) => isFromUi(win, isAppUrl, e);
   const handle = <A extends unknown[], R>(channel: string, fn: (...args: A) => R | Promise<R>) =>
     ipcMain.handle(channel, (e: IpcMainInvokeEvent, ...args: unknown[]) => {
-      if (!fromUi(e)) throw new Error('拒绝来自非主界面的调用');
+      if (!fromUi(e)) throw new Error(t('拒绝来自非主界面的调用', 'Rejected a call not from the main window'));
       return fn(...(args as A));
     });
 

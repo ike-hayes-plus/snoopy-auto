@@ -9,6 +9,7 @@
  * - pattern 中的 {{变量}} 需由调用方先替换（见 variables.ts）。
  */
 import type { UrlBinding } from './types';
+import { t } from './i18n';
 
 interface NormalizedUrl {
   /** 完整网址（无 hash） */
@@ -72,7 +73,7 @@ function wildcardToRegExp(pattern: string): RegExp {
   return new RegExp(`^${body}$`);
 }
 
-/** 校验绑定规则；返回中文错误信息，合法时返回 null */
+/** 校验绑定规则；返回错误信息，合法时返回 null */
 export function validateBinding(binding: UrlBinding): string | null {
   const pattern = binding.pattern.trim();
   if (!pattern) return null;
@@ -80,16 +81,16 @@ export function validateBinding(binding: UrlBinding): string | null {
     case 'exact':
     case 'prefix':
       return normalizePattern(pattern, binding.ignoreQuery) === null
-        ? '网址需以 http(s):// 或 / 开头'
+        ? t('网址需以 http(s):// 或 / 开头', 'URL must start with http(s):// or /')
         : null;
     case 'wildcard':
-      return isAbsolute(pattern) || pattern.startsWith('/') ? null : '网址需以 http(s):// 或 / 开头';
+      return isAbsolute(pattern) || pattern.startsWith('/') ? null : t('网址需以 http(s):// 或 / 开头', 'URL must start with http(s):// or /');
     case 'regex':
       try {
         new RegExp(pattern);
         return null;
       } catch (e) {
-        return `正则表达式无效：${(e as Error).message}`;
+        return t(`正则表达式无效：${(e as Error).message}`, `Invalid regular expression: ${(e as Error).message}`);
       }
     case 'contains':
       return null;

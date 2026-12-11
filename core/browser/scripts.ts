@@ -18,6 +18,7 @@ import { createHash } from 'node:crypto';
 import type { Disposable, Frame, Page } from 'playwright-core';
 import { z } from 'zod';
 import type { LogLevel } from '../../shared/ipc';
+import { t } from '../../shared/i18n';
 import type { UserScript } from '../../shared/types';
 import { MAX_LIST, type Datasets } from '../datasets';
 import { resolveFrame } from '../runner/targets';
@@ -86,7 +87,7 @@ if (store[${key}] === ${JSON.stringify(versionOf(s))}) return;
 store[${key}] = ${JSON.stringify(versionOf(s))};
 try {
 ${s.code}
-} catch (e) { auto.error('脚本出错：' + (e && e.stack || e)); }
+} catch (e) { auto.error(${JSON.stringify(t('脚本出错：', 'Script error: '))} + (e && e.stack || e)); }
 })();`;
 }
 
@@ -105,7 +106,7 @@ async function framesFor(page: Page, s: UserScript): Promise<Frame[]> {
   if (s.scope === 'all') return page.frames();
   if (!s.framePath.length) return [page.mainFrame()];
   const frame = await resolveFrame(page, s.framePath);
-  if (!frame) throw new Error(`脚本「${s.name}」所在的框架（${s.framePath.join(' → ')}）还没有出现`);
+  if (!frame) throw new Error(t(`脚本「${s.name}」所在的框架（${s.framePath.join(' → ')}）还没有出现`, `The frame for script "${s.name}" (${s.framePath.join(' → ')}) hasn't appeared yet`));
   return [frame];
 }
 
@@ -113,10 +114,10 @@ async function framesFor(page: Page, s: UserScript): Promise<Frame[]> {
 function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
   if (ms <= 0) return p;
   return new Promise((resolve, reject) => {
-    const t = setTimeout(() => reject(new Error(`${what}超时（${ms}ms）`)), ms);
+    const timer = setTimeout(() => reject(new Error(t(`${what}超时（${ms}ms）`, `${what} timed out (${ms}ms)`))), ms);
     p.then(
-      (v) => (clearTimeout(t), resolve(v)),
-      (e) => (clearTimeout(t), reject(e)),
+      (v) => (clearTimeout(timer), resolve(v)),
+      (e) => (clearTimeout(timer), reject(e)),
     );
   });
 }
@@ -144,7 +145,7 @@ export class ScriptHost {
     const host = new ScriptHost(page, onLog, account);
     bridge.on('log', (_frame, payload) => {
       const p = LogSchema.safeParse(payload);
-      if (p.success) onLog(p.data.level, `[脚本「${p.data.script || '未命名'}」] ${p.data.text.slice(0, MAX_LOG)}`);
+      if (p.success) onLog(p.data.level, t(`[脚本「${p.data.script || '未命名'}」] ${p.data.text.slice(0, MAX_LOG)}`, `[Script "${p.data.script || 'Unnamed'}"] ${p.data.text.slice(0, MAX_LOG)}`));
     });
     bridge.on('data', (_frame, payload) => host.dataCall(data, payload));
     bridge.on('dataset', (_frame, payload) => host.datasetCall(getDatasets(), payload));
@@ -153,9 +154,9 @@ export class ScriptHost {
 
   private datasetCall(store: Datasets | null, payload: unknown): unknown {
     const p = DatasetCallSchema.safeParse(payload);
-    if (!p.success) throw new Error('数据集调用参数不正确');
+    if (!p.success) throw new Error(t('数据集调用参数不正确', 'Invalid dataset call arguments'));
     const call = p.data;
-    if (!store) throw new Error('数据集不可用');
+    if (!store) throw new Error(t('数据集不可用', 'Datasets are not available'));
     try {
       switch (call.op) {
         case 'add':
@@ -168,7 +169,7 @@ export class ScriptHost {
           return store.rows(call.name, call.limit ?? 100).map((r) => r.row);
       }
     } catch (e) {
-      this.warnOnce(`[脚本「${call.script || '未命名'}」] ${(e as Error).message}`);
+      this.warnOnce(t(`[脚本「${call.script || '未命名'}」] ${(e as Error).message}`, `[Script "${call.script || 'Unnamed'}"] ${(e as Error).message}`));
       throw e;
     }
   }
@@ -184,9 +185,9 @@ export class ScriptHost {
 
   private dataCall(data: RuntimeData | null, payload: unknown): unknown {
     const p = DataCallSchema.safeParse(payload);
-    if (!p.success) throw new Error('运行数据调用参数不正确');
+    if (!p.success) throw new Error(t('运行数据调用参数不正确', 'Invalid runtime data call arguments'));
     const call = p.data;
-    if (!data) throw new Error('运行数据不可用');
+    if (!data) throw new Error(t('运行数据不可用', 'Runtime data is not available'));
     try {
       switch (call.op) {
         case 'set':
@@ -199,7 +200,7 @@ export class ScriptHost {
           return undefined;
       }
     } catch (e) {
-      this.warnOnce(`[脚本「${call.script || '未命名'}」] ${(e as Error).message}`);
+      this.warnOnce(t(`[脚本「${call.script || '未命名'}」] ${(e as Error).message}`, `[Script "${call.script || 'Unnamed'}"] ${(e as Error).message}`));
       throw e;
     }
   }
@@ -209,8 +210,8 @@ export class ScriptHost {
    * @param auto 由“打开浏览器时自动注入”安装（取消勾选后可被 syncAuto 移除）
    */
   async apply(s: UserScript, timeoutMs: number, auto = false): Promise<unknown> {
-    if (!s.code.trim()) throw new Error(`脚本「${s.name}」没有内容`);
-    const label = `执行脚本「${s.name}」`;
+    if (!s.code.trim()) throw new Error(t(`脚本「${s.name}」没有内容`, `Script "${s.name}" is empty`));
+    const label = t(`执行脚本「${s.name}」`, `Running script "${s.name}"`);
 
     if (s.timing === 'now') {
       const frames = await framesFor(this.page, s);
@@ -250,7 +251,7 @@ export class ScriptHost {
     for (const s of wanted) {
       const prev = this.installed.get(s.id);
       if (prev?.version === versionOf(s)) continue;
-      await this.apply(s, 5000, prev ? prev.auto : true).catch((e) => this.onLog('warn', `自动注入脚本「${s.name}」失败：${(e as Error).message}`));
+      await this.apply(s, 5000, prev ? prev.auto : true).catch((e) => this.onLog('warn', t(`自动注入脚本「${s.name}」失败：${(e as Error).message}`, `Failed to auto-inject script "${s.name}": ${(e as Error).message}`)));
     }
   }
 }

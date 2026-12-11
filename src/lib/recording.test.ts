@@ -78,7 +78,7 @@ describe('录制生成流程', () => {
     expect(d.canvasRegions[1]!.clickPoint.y).toBeCloseTo(0.125);
     expect(d.flows[0]!.steps).toHaveLength(3);
 
-    const r = applyRecorded(d, { ...at('https://game.example.com/'), action: 'unsupported', selector: 'select', label: '地区', what: '下拉框选择' });
+    const r = applyRecorded(d, { ...at('https://game.example.com/'), action: 'unsupported', selector: 'select', label: '地区', kind: 'select' });
     expect(r.level).toBe('warn');
     expect(d.flows[0]!.steps).toHaveLength(3);
   });

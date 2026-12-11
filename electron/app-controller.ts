@@ -28,7 +28,7 @@ import { FlowRunner } from '../core/runner/flow-runner';
 import { RuntimeData } from '../core/runtime-data';
 import { readSchemeFile, Workspace } from '../core/workspace';
 import { codeInScheme, type CodeSummary } from '../shared/scheme-file';
-import { setLang, type Lang } from '../shared/i18n';
+import { setLang, t, type Lang } from '../shared/i18n';
 import { APP_NAME } from '../shared/brand';
 import { dominantColor } from '../core/runner/region-color';
 import { captureTemplate, findRegion, regionShot } from '../core/runner/targets';
@@ -131,7 +131,7 @@ export class AppController {
   }
 
   private get ws(): Workspace {
-    if (!this.workspace) throw new Error('配置尚未加载');
+    if (!this.workspace) throw new Error(t('配置尚未加载', 'Config not loaded yet'));
     return this.workspace;
   }
 
@@ -184,7 +184,7 @@ export class AppController {
   /** 配置了账号时，日志加上当前账号前缀 */
   private tagged(e: LogEntry): LogEntry {
     const account = this.config.accounts.length ? this.account : null;
-    return account ? { ...e, message: `[${account.name || '未命名账号'}] ${e.message}` } : e;
+    return account ? { ...e, message: `[${account.name || t('未命名账号', 'Unnamed account')}] ${e.message}` } : e;
   }
 
   /**
@@ -230,7 +230,7 @@ export class AppController {
     const tree = callTree(this.effectiveConfig(), flowId);
     if (tree.error) return tree.error;
     const blocking = blockingIssues(this.composition(), tree.flowIds);
-    return blocking.length ? `包的配置有问题：${blocking.map((i) => i.message).join('；')}` : undefined;
+    return blocking.length ? t(`包的配置有问题：${blocking.map((i) => i.message).join('；')}`, `Pack configuration problems: ${blocking.map((i) => i.message).join('; ')}`) : undefined;
   }
 
   /**
@@ -238,35 +238,44 @@ export class AppController {
    * 网站把错误状态存在本地（如缓存了失效的资源地址）导致页面打不开时使用；浏览器开着则清除后重新加载。
    */
   async clearBrowserData(): Promise<void> {
-    if (this.runner.getState().status !== 'idle') throw new Error('流程运行中，不能清除浏览器数据');
+    if (this.runner.getState().status !== 'idle') throw new Error(t('流程运行中，不能清除浏览器数据', "Can't clear browser data while a flow is running"));
     const account = this.account;
     const s = session.fromPartition(partitionFor(this.ws.activeId, account?.id ?? null));
     await s.clearStorageData();
     await s.clearCache();
     const scheme = this.ws.state().schemes.find((x) => x.id === this.ws.activeId)?.name ?? '';
-    this.log('info', `已清除内置浏览器数据（方案「${scheme}」${account ? `、账号「${account.name || '未命名账号'}」` : ''}）：Cookie、本地存储与缓存`);
+    this.log(
+      'info',
+      t(
+        `已清除内置浏览器数据（方案「${scheme}」${account ? `、账号「${account.name || '未命名账号'}」` : ''}）：Cookie、本地存储与缓存`,
+        `Cleared built-in browser data (scheme "${scheme}"${account ? `, account "${account.name || 'Unnamed account'}"` : ''}): cookies, local storage and cache`,
+      ),
+    );
     if (this.view) this.view.webContents.reload();
   }
 
   /** 反检测自检：当前页面换成本机检测页（会离开当前页面） */
   async selfCheck(): Promise<void> {
     const session = this.session;
-    if (!session) throw new Error('浏览器未打开');
-    if (this.runner.getState().status !== 'idle') throw new Error('流程运行中，不能自检');
-    this.log('info', `反检测自检（反检测${this.config.browser.antiDetect ? '已开' : '未开'}）：正在打开检测页…`);
+    if (!session) throw new Error(t('浏览器未打开', 'Browser is not open'));
+    if (this.runner.getState().status !== 'idle') throw new Error(t('流程运行中，不能自检', "Can't run the self-check while a flow is running"));
+    this.log('info', t(
+        `反检测自检（反检测${this.config.browser.antiDetect ? '已开' : '未开'}）：正在打开检测页…`,
+        `Anti-detection self-check (anti-detection ${this.config.browser.antiDetect ? 'on' : 'off'}): opening the check page…`,
+      ));
     const rows = await runSelfCheck(session.page);
     this.log(rows.some((r) => r.ok === false) ? 'warn' : 'info', summarize(rows));
   }
 
   /** 界面切换账号：浏览器开着则换成该账号的会话（运行中不可切换） */
   async switchAccount(id: string): Promise<void> {
-    if (this.runner.getState().status !== 'idle') throw new Error('流程运行中，不能切换账号');
+    if (this.runner.getState().status !== 'idle') throw new Error(t('流程运行中，不能切换账号', "Can't switch accounts while a flow is running"));
     const account = this.config.accounts.find((a) => a.id === id);
-    if (!account) throw new Error('账号不存在');
+    if (!account) throw new Error(t('账号不存在', 'Account not found'));
     this.chosenAccount = { scheme: this.ws.activeId, id };
     if (this.session) await this.replaceSession(id);
     else this.emitBrowserState();
-    this.log('info', `已切换到账号「${account.name || '未命名账号'}」`);
+    this.log('info', t(`已切换到账号「${account.name || '未命名账号'}」`, `Switched to account "${account.name || 'Unnamed account'}"`));
   }
 
   /** 合并推送运行数据变化到界面 */
@@ -303,13 +312,13 @@ export class AppController {
   async exportDataset(name: string): Promise<string | null> {
     const rows = this.datasets.rows(name, Number.MAX_SAFE_INTEGER);
     const r = await dialog.showSaveDialog(this.win, {
-      title: '导出数据集',
+      title: t('导出数据集', 'Export dataset'),
       defaultPath: `${name}.csv`,
       filters: [{ name: 'CSV', extensions: ['csv'] }],
     });
     if (r.canceled || !r.filePath) return null;
     await writeFile(r.filePath, toCsv(rows));
-    this.log('info', `已导出数据集「${name}」（${rows.length} 条）到 ${r.filePath}`);
+    this.log('info', t(`已导出数据集「${name}」（${rows.length} 条）到 ${r.filePath}`, `Exported dataset "${name}" (${rows.length} row${rows.length === 1 ? '' : 's'}) to ${r.filePath}`));
     return r.filePath;
   }
 
@@ -343,7 +352,7 @@ export class AppController {
   }
 
   private get packs(): PackStore {
-    if (!this.packStore) throw new Error('配置尚未加载');
+    if (!this.packStore) throw new Error(t('配置尚未加载', 'Config not loaded yet'));
     return this.packStore;
   }
 
@@ -381,8 +390,8 @@ export class AppController {
 
   /** 从 git 仓库安装包；包里有代码时先确认来源可信，取消返回 null */
   async installPackFromGit(spec: string): Promise<PackInfo | null> {
-    const info = await this.packs.installFromGit(spec, (pack) => this.confirmCode(codeInScheme(createDefaultConfig(), [pack]), '仓库里的包'));
-    if (info) this.log('info', `已从 ${info.source} 安装包「${info.pack.name || info.pack.id}」${info.pack.version}`);
+    const info = await this.packs.installFromGit(spec, (pack) => this.confirmCode(codeInScheme(createDefaultConfig(), [pack]), 'pack'));
+    if (info) this.log('info', t(`已从 ${info.source} 安装包「${info.pack.name || info.pack.id}」${info.pack.version}`, `Installed pack "${info.pack.name || info.pack.id}" ${info.pack.version} from ${info.source}`));
     return info;
   }
 
@@ -390,13 +399,15 @@ export class AppController {
     const before = this.packs.get(id)?.pack.version;
     const info = await this.packs.updateFromGit(id);
     const name = info.pack.name || id;
-    this.log('info', before === info.pack.version ? `包「${name}」已是最新（${before}）` : `包「${name}」已从 ${before} 更新到 ${info.pack.version}`);
+    this.log('info', before === info.pack.version
+        ? t(`包「${name}」已是最新（${before}）`, `Pack "${name}" is already up to date (${before})`)
+        : t(`包「${name}」已从 ${before} 更新到 ${info.pack.version}`, `Updated pack "${name}" from ${before} to ${info.pack.version}`));
     return info;
   }
 
   async deletePack(id: string): Promise<void> {
     await this.packs.remove(id);
-    this.log('info', `已删除包「${id}」（文件改名保留在 packs 目录）`);
+    this.log('info', t(`已删除包「${id}」（文件改名保留在 packs 目录）`, `Deleted pack "${id}" (the file was renamed and kept in the packs folder)`));
   }
 
   /**
@@ -404,12 +415,12 @@ export class AppController {
    * 返回改过的方案配置（没改为 null），界面据此更新
    */
   async copyPack(fromId: string, id: string, name?: string): Promise<AppConfig | null> {
-    if (this.runner.getState().status !== 'idle') throw new Error('流程运行中，不能改包的引用');
+    if (this.runner.getState().status !== 'idle') throw new Error(t('流程运行中，不能改包的引用', "Can't change pack references while a flow is running"));
     const info = await this.packs.copy(fromId, id, name);
-    this.log('info', `已复制为本地包「${info.pack.name}」（${id}）`);
+    this.log('info', t(`已复制为本地包「${info.pack.name}」（${id}）`, `Copied as local pack "${info.pack.name}" (${id})`));
     if (!this.config.packs.some((p) => p.id === fromId)) return null;
     await this.saveConfig(retargetPack(this.config, fromId, id));
-    this.log('info', `当前方案改为引用本地包「${info.pack.name}」`);
+    this.log('info', t(`当前方案改为引用本地包「${info.pack.name}」`, `The current scheme now references local pack "${info.pack.name}"`));
     return this.config;
   }
 
@@ -418,7 +429,7 @@ export class AppController {
    * 避免切换前防抖中的旧保存写进新方案。
    */
   async saveConfig(input: unknown, schemeId?: string): Promise<AppConfig> {
-    if (schemeId !== undefined && schemeId !== this.ws.activeId) throw new Error('方案已切换，已忽略对原方案的保存');
+    if (schemeId !== undefined && schemeId !== this.ws.activeId) throw new Error(t('方案已切换，已忽略对原方案的保存', 'The scheme was switched; the save to the previous scheme was ignored'));
     const prev = this.config.browser;
     this.config = await this.ws.save(this.ws.activeId, input);
     const next = this.config.browser;
@@ -433,7 +444,7 @@ export class AppController {
 
   /** 切换方案：关闭浏览器（运行数据随之清空），原先开着则按新方案设置重新打开 */
   async switchScheme(id: string): Promise<LoadConfigResult> {
-    if (this.runner.getState().status !== 'idle') throw new Error('流程运行中，不能切换方案');
+    if (this.runner.getState().status !== 'idle') throw new Error(t('流程运行中，不能切换方案', "Can't switch schemes while a flow is running"));
     const ws = this.ws;
     const { config, issue } = await ws.load(id);
     const wasOpen = !!this.session;
@@ -441,15 +452,15 @@ export class AppController {
     await ws.setActive(id);
     this.config = config;
     this.loadIssue = issue;
-    this.log('info', `已切换到方案「${ws.meta(id).name}」`);
+    this.log('info', t(`已切换到方案「${ws.meta(id).name}」`, `Switched to scheme "${ws.meta(id).name}"`));
     if (issue) this.log('warn', issue);
-    if (wasOpen) await this.openBrowser().catch((e) => this.log('error', `重新打开浏览器失败：${(e as Error).message}`));
+    if (wasOpen) await this.openBrowser().catch((e) => this.log('error', t(`重新打开浏览器失败：${(e as Error).message}`, `Failed to reopen the browser: ${(e as Error).message}`)));
     return { config, dataDir: this.dataDir, issue, workspace: ws.state() };
   }
 
   /** 新建方案并切换过去；copyFrom 为要复制的方案 id */
   async createScheme(name: string, copyFrom?: string): Promise<LoadConfigResult> {
-    if (this.runner.getState().status !== 'idle') throw new Error('流程运行中，不能切换方案');
+    if (this.runner.getState().status !== 'idle') throw new Error(t('流程运行中，不能切换方案', "Can't switch schemes while a flow is running"));
     const ws = this.ws;
     const base = copyFrom ? (await ws.load(copyFrom)).config : undefined;
     const meta = await ws.create(name, base);
@@ -469,22 +480,25 @@ export class AppController {
   /** 选择文件导入为新方案（不切换）；取消返回 null */
   async importScheme(): Promise<WorkspaceState | null> {
     const r = await dialog.showOpenDialog(this.win, {
-      title: '导入方案',
-      filters: [{ name: '方案文件', extensions: ['json'] }],
+      title: t('导入方案', 'Import scheme'),
+      filters: [{ name: t('方案文件', 'Scheme file'), extensions: ['json'] }],
       properties: ['openFile'],
     });
     const path = r.filePaths[0];
     if (r.canceled || !path) return null;
     const file = await readSchemeFile(path);
-    if (!(await this.confirmCode(codeInScheme(file.config, file.packs), '方案文件'))) return null;
+    if (!(await this.confirmCode(codeInScheme(file.config, file.packs), 'scheme'))) return null;
     const conflicts = this.packs.conflicts(file.packs);
     let replace = false;
     if (conflicts.length) {
       const answer = await dialog.showMessageBox(this.win, {
         type: 'question',
-        message: '本机已有同 id 的包，内容与方案文件里的不同',
-        detail: `${conflicts.map((c) => `「${c.pack.name || c.pack.id}」（${c.pack.id}）`).join('\n')}\n\n覆盖：换成方案文件里的，本机的旧版本改名保留在 packs 目录。\n保留本机的：导入的方案用本机的包，运行结果可能与导出时不同。`,
-        buttons: ['覆盖', '保留本机的', '取消'],
+        message: t('本机已有同 id 的包，内容与方案文件里的不同', 'Packs with the same ID already exist on this computer, with different content from the scheme file'),
+        detail: t(
+          `${conflicts.map((c) => `「${c.pack.name || c.pack.id}」（${c.pack.id}）`).join('\n')}\n\n覆盖：换成方案文件里的，本机的旧版本改名保留在 packs 目录。\n保留本机的：导入的方案用本机的包，运行结果可能与导出时不同。`,
+          `${conflicts.map((c) => `"${c.pack.name || c.pack.id}" (${c.pack.id})`).join('\n')}\n\nOverwrite: use the ones from the scheme file; the local old versions are renamed and kept in the packs folder.\nKeep local: the imported scheme uses the local packs, so results may differ from when it was exported.`,
+        ),
+        buttons: [t('覆盖', 'Overwrite'), t('保留本机的', 'Keep local'), t('取消', 'Cancel')],
         defaultId: 0,
         cancelId: 2,
       });
@@ -496,23 +510,30 @@ export class AppController {
     const kept = replace ? [] : conflicts.map((c) => c.pack.id);
     this.log(
       'info',
-      `已导入方案「${meta.name}」${file.packs.length ? `，带 ${file.packs.length} 个包` : ''}${kept.length ? `（${kept.join('、')} 用的是本机的）` : ''}`,
+      t(
+        `已导入方案「${meta.name}」${file.packs.length ? `，带 ${file.packs.length} 个包` : ''}${kept.length ? `（${kept.join('、')} 用的是本机的）` : ''}`,
+        `Imported scheme "${meta.name}"${file.packs.length ? ` with ${file.packs.length} pack${file.packs.length === 1 ? '' : 's'}` : ''}${kept.length ? ` (${kept.join(', ')} kept local)` : ''}`,
+      ),
     );
     return this.ws.state();
   }
 
   /** 导入的方案文件、安装的包里有会执行的代码时请用户确认来源可信；没有代码直接通过 */
-  private async confirmCode(code: CodeSummary, what: '方案文件' | '仓库里的包'): Promise<boolean> {
+  private async confirmCode(code: CodeSummary, what: 'scheme' | 'pack'): Promise<boolean> {
     if (!code.scripts.length && !code.expressions) return true;
     const MAX = 10;
+    const scheme = what === 'scheme';
     const lines = code.scripts.slice(0, MAX).map((s) => `· ${s}`);
-    if (code.scripts.length > MAX) lines.push(`……共 ${code.scripts.length} 个脚本`);
-    if (code.expressions) lines.push(`· 条件里的页面表达式 ${code.expressions} 处`);
+    if (code.scripts.length > MAX) lines.push(t(`……共 ${code.scripts.length} 个脚本`, `… ${code.scripts.length} scripts in total`));
+    if (code.expressions) lines.push(t(`· 条件里的页面表达式 ${code.expressions} 处`, `· ${code.expressions} page expression${code.expressions === 1 ? '' : 's'} in conditions`));
     const answer = await dialog.showMessageBox(this.win, {
       type: 'warning',
-      message: `${what}里有会执行的代码`,
-      detail: `${lines.join('\n')}\n\n页面脚本和表达式在被测页面里运行，能读写页面、以你的登录身份发请求；计算脚本在后台运行。只${what === '方案文件' ? '导入你信任来源的文件' : '安装你信任来源的包'}。`,
-      buttons: [what === '方案文件' ? '信任并导入' : '信任并安装', '取消'],
+      message: scheme ? t('方案文件里有会执行的代码', 'The scheme file contains code that will run') : t('仓库里的包里有会执行的代码', 'The pack from the repository contains code that will run'),
+      detail: t(
+        `${lines.join('\n')}\n\n页面脚本和表达式在被测页面里运行，能读写页面、以你的登录身份发请求；计算脚本在后台运行。只${scheme ? '导入你信任来源的文件' : '安装你信任来源的包'}。`,
+        `${lines.join('\n')}\n\nPage scripts and expressions run in the page under test: they can read and change the page and send requests as you, logged in. Compute scripts run in the background. Only ${scheme ? 'import files from sources you trust' : 'install packs from sources you trust'}.`,
+      ),
+      buttons: [scheme ? t('信任并导入', 'Trust and import') : t('信任并安装', 'Trust and install'), t('取消', 'Cancel')],
       defaultId: 1,
       cancelId: 1,
     });
@@ -533,9 +554,9 @@ export class AppController {
     ) {
       const answer = await dialog.showMessageBox(this.win, {
         type: 'question',
-        message: '导出时是否包含密码类变量的值和代理密码？',
-        detail: '不包含时，导入后需重新填写这些密码。方案文件是明文 JSON。',
-        buttons: ['不包含', '包含', '取消'],
+        message: t('导出时是否包含密码类变量的值和代理密码？', 'Include secret variable values and proxy passwords in the export?'),
+        detail: t('不包含时，导入后需重新填写这些密码。方案文件是明文 JSON。', "If not included, these passwords must be filled in again after import. The scheme file is plain-text JSON."),
+        buttons: [t('不包含', "Don't include"), t('包含', 'Include'), t('取消', 'Cancel')],
         defaultId: 0,
         cancelId: 2,
       });
@@ -543,9 +564,9 @@ export class AppController {
       includeSecrets = answer.response === 1;
     }
     const r = await dialog.showSaveDialog(this.win, {
-      title: '导出方案',
+      title: t('导出方案', 'Export scheme'),
       defaultPath: `${name.replace(/[\\/:*?"<>|]/g, '_')}.scheme.json`,
-      filters: [{ name: '方案文件', extensions: ['json'] }],
+      filters: [{ name: t('方案文件', 'Scheme file'), extensions: ['json'] }],
     });
     if (r.canceled || !r.filePath) return null;
     const packs = config.packs.flatMap((ref) => {
@@ -553,7 +574,13 @@ export class AppController {
       return info ? [info.pack] : [];
     });
     await ws.exportTo(id, r.filePath, includeSecrets, packs);
-    this.log('info', `已导出方案「${name}」到 ${r.filePath}${packs.length ? `，带上包 ${packs.map((p) => p.id).join('、')}` : ''}${includeSecrets ? '（含密码）' : ''}`);
+    this.log(
+      'info',
+      t(
+        `已导出方案「${name}」到 ${r.filePath}${packs.length ? `，带上包 ${packs.map((p) => p.id).join('、')}` : ''}${includeSecrets ? '（含密码）' : ''}`,
+        `Exported scheme "${name}" to ${r.filePath}${packs.length ? `, with pack${packs.length === 1 ? '' : 's'} ${packs.map((p) => p.id).join(', ')}` : ''}${includeSecrets ? ' (passwords included)' : ''}`,
+      ),
+    );
     return r.filePath;
   }
 
@@ -570,7 +597,7 @@ export class AppController {
       scale: this.session instanceof EmbeddedSession ? this.session.pointerScale : undefined,
       viewport: this.session instanceof EmbeddedSession ? (this.viewSize ?? undefined) : undefined,
       network: { proxy: this.proxy?.server ?? null, name: this.proxyName || undefined, exit: this.exit ?? undefined },
-      loading: this.busy || (this.pageLoading ? `正在加载 ${hostOf(this.pageLoading)}…` : undefined),
+      loading: this.busy || (this.pageLoading ? t(`正在加载 ${hostOf(this.pageLoading)}…`, `Loading ${hostOf(this.pageLoading)}…`) : undefined),
     };
   }
 
@@ -579,7 +606,7 @@ export class AppController {
   }
 
   async openBrowser(): Promise<void> {
-    if (this.runner.getState().status !== 'idle') throw new Error('流程运行中，不能切换浏览器');
+    if (this.runner.getState().status !== 'idle') throw new Error(t('流程运行中，不能切换浏览器', "Can't switch browsers while a flow is running"));
     await this.closeBrowser();
     await this.startSession(this.account?.id ?? null);
   }
@@ -609,14 +636,20 @@ export class AppController {
     this.proxyAuthTries = 0;
     this.exit = null;
     this.runtimeData ??= new RuntimeData(() => this.pushRuntimeData());
-    this.busy = '正在启动浏览器…';
+    this.busy = t('正在启动浏览器…', 'Starting the browser…');
     this.emitBrowserState();
     // 指纹噪声按方案与账号固定：同一账号每次打开结果一致，不同账号各不相同
     const seed = partitionFor(this.ws.activeId, accountId);
     this.session = settings.kind === 'chrome' ? await launchChrome(settings, { seed, proxy: plan.proxy, region }) : await this.openEmbedded(accountId, plan.proxy, region);
     await this.attachPage(this.session);
-    const size = settings.responsive && settings.kind === 'builtin' ? '自适应' : `${settings.viewport.width}×${settings.viewport.height}`;
-    this.log('info', `浏览器已启动（${settings.kind === 'chrome' ? '外部 Chrome' : '内置浏览器'}，${settings.pageMode === 'h5' ? 'H5' : 'Web'} 模式，${size}${profile && plan.proxy ? `，代理「${this.proxyName}」${plan.proxy.server}` : '，直连'}）`);
+    const size = settings.responsive && settings.kind === 'builtin' ? t('自适应', 'responsive') : `${settings.viewport.width}×${settings.viewport.height}`;
+    this.log(
+      'info',
+      t(
+        `浏览器已启动（${settings.kind === 'chrome' ? '外部 Chrome' : '内置浏览器'}，${settings.pageMode === 'h5' ? 'H5' : 'Web'} 模式，${size}${profile && plan.proxy ? `，代理「${this.proxyName}」${plan.proxy.server}` : '，直连'}）`,
+        `Browser started (${settings.kind === 'chrome' ? 'external Chrome' : 'built-in browser'}, ${settings.pageMode === 'h5' ? 'H5' : 'Web'} mode, ${size}${profile && plan.proxy ? `, proxy "${this.proxyName}" ${plan.proxy.server}` : ', direct'})`,
+      ),
+    );
     this.emitBrowserState();
     if (plan.checkUrl) {
       try {
@@ -633,12 +666,18 @@ export class AppController {
 
   /** 在页面里（经同一代理）访问查 IP 的地址，记下出口；地区不符或时区跟随出口却查不到时报错 */
   private async checkExit(plan: NetworkPlan & { checkUrl: string }): Promise<void> {
-    this.busy = `正在检查出口 IP（经代理「${this.proxyName}」）…`;
+    this.busy = t(`正在检查出口 IP（经代理「${this.proxyName}」）…`, `Checking exit IP (via proxy "${this.proxyName}")…`);
     this.emitBrowserState();
     const exit = await checkExit(this.session!, plan);
     this.exit = exit;
     this.runtimeData?.set(NETWORK_DATA_KEY, { ok: true, proxy: plan.proxy?.server ?? null, ...exit, at: Date.now() });
-    this.log('info', `出口 IP ${exit.ip}（${exit.country || '未知地区'}${exit.timezone ? `，${exit.timezone}` : ''}）`);
+    this.log(
+      'info',
+      t(
+        `出口 IP ${exit.ip}（${exit.country || '未知地区'}${exit.timezone ? `，${exit.timezone}` : ''}）`,
+        `Exit IP ${exit.ip} (${exit.country || 'unknown region'}${exit.timezone ? `, ${exit.timezone}` : ''})`,
+      ),
+    );
     this.emitBrowserState();
   }
 
@@ -649,7 +688,7 @@ export class AppController {
   private replaceSession(accountId: string): Promise<void> {
     const task = (async () => {
       const old = this.session;
-      if (!old) throw new Error('浏览器未打开');
+      if (!old) throw new Error(t('浏览器未打开', 'Browser is not open'));
       this.keepAlive.stop();
       this.overlay?.dispose();
       this.overlay = null;
@@ -701,7 +740,7 @@ export class AppController {
     });
     page.on('crash', () => {
       // 运行中由执行器发起恢复并重跑本轮；空闲时直接恢复
-      if (this.session?.page === page && this.runner.getState().status === 'idle') void this.recoverPage('页面崩溃').catch(() => undefined);
+      if (this.session?.page === page && this.runner.getState().status === 'idle') void this.recoverPage(t('页面崩溃', 'Page crashed')).catch(() => undefined);
     });
     page.on('close', () => {
       // 外部 Chrome 窗口被用户关闭
@@ -713,14 +752,14 @@ export class AppController {
   recoverPage(reason: string): Promise<void> {
     this.recovering ??= (async () => {
       const session = this.session;
-      if (!session) throw new Error('浏览器未打开');
+      if (!session) throw new Error(t('浏览器未打开', 'Browser is not open'));
       const url = session.page.url();
-      this.log('warn', `${reason}，正在恢复页面…`);
+      this.log('warn', t(`${reason}，正在恢复页面…`, `${reason}, recovering the page…`));
       if (!session.crashed) await session.kill();
       await session.recover(url);
       if (this.session !== session) return;
       await this.attachPage(session);
-      this.log('info', `页面已恢复：${session.page.url()}`);
+      this.log('info', t(`页面已恢复：${session.page.url()}`, `Page recovered: ${session.page.url()}`));
       this.emitBrowserState();
     })().finally(() => {
       this.recovering = null;
@@ -854,7 +893,7 @@ export class AppController {
     this.pushRuntimeData();
     await session.close().catch(() => undefined);
     this.destroyView();
-    this.log('info', '浏览器已关闭');
+    this.log('info', t('浏览器已关闭', 'Browser closed'));
     this.emitBrowserState();
   }
 
@@ -868,15 +907,15 @@ export class AppController {
 
   async navigate(rawUrl: string): Promise<void> {
     const page = this.session?.page;
-    if (!page) throw new Error('浏览器未打开');
+    if (!page) throw new Error(t('浏览器未打开', 'Browser is not open'));
     const r = interpolate(rawUrl, this.effectiveConfig().variables);
-    if (r.missing.length) throw new Error(`变量未定义：${r.missing.join('、')}`);
+    if (r.missing.length) throw new Error(t(`变量未定义：${r.missing.join('、')}`, `Undefined variable${r.missing.length === 1 ? '' : 's'}: ${r.missing.join(', ')}`));
     await page.goto(r.text, { waitUntil: 'domcontentloaded' });
   }
 
   async setPickMode(mode: PickMode): Promise<void> {
-    if (!this.overlay) throw new Error('请先打开浏览器');
-    if (mode !== 'idle' && this.runner.getState().status !== 'idle') throw new Error('流程运行中，不能采集');
+    if (!this.overlay) throw new Error(t('请先打开浏览器', 'Open the browser first'));
+    if (mode !== 'idle' && this.runner.getState().status !== 'idle') throw new Error(t('流程运行中，不能采集', "Can't pick while a flow is running"));
     await this.overlay.setMode(mode);
   }
 
@@ -888,7 +927,7 @@ export class AppController {
   /** 手动执行脚本，返回脚本的返回值；计算脚本按 timeoutMs 限时，可用 stopScript() 中止 */
   async runScript(id: string, timeoutMs = 10_000): Promise<unknown> {
     const script = this.effectiveConfig().scripts.find((s) => s.id === id);
-    if (!script) throw new Error('脚本不存在，请先保存');
+    if (!script) throw new Error(t('脚本不存在，请先保存', 'Script not found; save it first'));
     if (script.timing === 'compute' || script.timing === 'library') {
       this.tryAbort?.abort();
       const abort = (this.tryAbort = new AbortController());
@@ -898,9 +937,14 @@ export class AppController {
         if (this.tryAbort === abort) this.tryAbort = null;
       }
     }
-    if (!this.scripts) throw new Error('请先打开浏览器');
+    if (!this.scripts) throw new Error(t('请先打开浏览器', 'Open the browser first'));
     const result = await this.scripts.apply(script, 10_000);
-    this.log('info', script.timing === 'beforeLoad' ? `已注入脚本「${script.name}」（当前页已执行，刷新或打开新页面也会生效）` : `脚本「${script.name}」执行完成${result === undefined ? '' : `，返回：${JSON.stringify(result)?.slice(0, 500)}`}`);
+    this.log('info', script.timing === 'beforeLoad'
+        ? t(`已注入脚本「${script.name}」（当前页已执行，刷新或打开新页面也会生效）`, `Injected script "${script.name}" (ran on the current page; also applies after reloads and on new pages)`)
+        : t(
+            `脚本「${script.name}」执行完成${result === undefined ? '' : `，返回：${JSON.stringify(result)?.slice(0, 500)}`}`,
+            `Script "${script.name}" finished${result === undefined ? '' : `, returned: ${JSON.stringify(result)?.slice(0, 500)}`}`,
+          ));
     return result;
   }
 
@@ -921,11 +965,14 @@ export class AppController {
   private async tryCompute(script: UserScript, timeoutMs: number, signal: AbortSignal): Promise<unknown> {
     const cfg = this.effectiveConfig();
     const name = script.name.trim();
-    if (script.timing === 'library' && !name) throw new Error('库脚本需要名称，其他脚本用 lib(名称) 引用');
+    if (script.timing === 'library' && !name) throw new Error(t('库脚本需要名称，其他脚本用 lib(名称) 引用', 'A library needs a name; other scripts reference it with lib(name)'));
     const code = script.timing === 'library' ? `const m = lib(${JSON.stringify(name)}); return m && typeof m === 'object' ? Object.keys(m) : typeof m;` : script.code;
     const value = await this.tryHost.run({ ...computeJob({ config: cfg, data: this.runtimeData }, { name: script.name, code }), account: this.account?.name ?? '' }, timeoutMs, signal);
-    if (script.timing === 'library') this.log('info', `库「${name}」可用，导出：${Array.isArray(value) ? value.join('、') || '（无）' : String(value)}`);
-    else this.log('info', `计算脚本「${script.name}」${describeResult(value)}`);
+    if (script.timing === 'library') this.log('info', t(
+        `库「${name}」可用，导出：${Array.isArray(value) ? value.join('、') || '（无）' : String(value)}`,
+        `Library "${name}" is ready, exports: ${Array.isArray(value) ? value.join(', ') || '(none)' : String(value)}`,
+      ));
+    else this.log('info', t(`计算脚本「${script.name}」${describeResult(value)}`, `Compute script "${script.name}" ${describeResult(value)}`));
     return value;
   }
 
@@ -939,7 +986,7 @@ export class AppController {
 
   async sampleRegionColor(regionId: string): Promise<string> {
     const page = this.session?.page;
-    if (!page) throw new Error('请先打开浏览器');
+    if (!page) throw new Error(t('请先打开浏览器', 'Open the browser first'));
     const env = { page, config: this.effectiveConfig() };
     const shot = await regionShot(env, findRegion(env, regionId));
     if (!shot.ok) throw new Error(shot.reason);
@@ -948,7 +995,7 @@ export class AppController {
 
   async captureRegionTemplate(regionId: string): Promise<{ png: string; canvasWidth: number }> {
     const page = this.session?.page;
-    if (!page) throw new Error('请先打开浏览器');
+    if (!page) throw new Error(t('请先打开浏览器', 'Open the browser first'));
     const env = { page, config: this.effectiveConfig() };
     return captureTemplate(env, findRegion(env, regionId));
   }
@@ -967,7 +1014,7 @@ export class AppController {
 
   async showFile(path: string): Promise<void> {
     const rel = relative(this.screenshotRoot, path);
-    if (!rel || rel.startsWith('..') || isAbsolute(rel)) throw new Error('只能打开截图目录内的文件');
+    if (!rel || rel.startsWith('..') || isAbsolute(rel)) throw new Error(t('只能打开截图目录内的文件', 'Only files inside the screenshots folder can be opened'));
     shell.showItemInFolder(path);
   }
 
@@ -1035,7 +1082,7 @@ export class AppController {
       width: Math.round(vw * scale),
       height: Math.round(vh * scale),
     });
-    await this.session.emulate({ ...settings, viewport: { width: vw, height: vh } }, scale).catch((e) => this.log('warn', `视口模拟失败：${(e as Error).message}`));
+    await this.session.emulate({ ...settings, viewport: { width: vw, height: vh } }, scale).catch((e) => this.log('warn', t(`视口模拟失败：${(e as Error).message}`, `Viewport emulation failed: ${(e as Error).message}`)));
     this.emitBrowserState();
   }
 }
@@ -1055,5 +1102,5 @@ async function devToolsEndpoint(): Promise<string> {
     }
     await new Promise((r) => setTimeout(r, 100));
   }
-  throw new Error('未能获取内置浏览器调试端口');
+  throw new Error(t('未能获取内置浏览器调试端口', "Couldn't get the built-in browser's debugging port"));
 }

@@ -62,6 +62,8 @@ const CSS_TEXT = `
 
 function install(): InjectApi {
   let mode: PickMode = 'idle';
+  /** 画框模式的提示文字：这里用不了 t()，由主进程按当前语言随 setMode 传入 */
+  let drawHint = '在画布上拖拽画框';
   let markers: FrameMarkers = { regions: [], doms: [] };
   let host: HTMLElement | null = null;
   let root: ShadowRoot | null = null;
@@ -201,7 +203,7 @@ function install(): InjectApi {
         const box = r && boxFor(`hint:${i}`, 'hint');
         if (r && box) {
           used.add(`hint:${i}`);
-          place(box, r.left, r.top, r.width, r.height, '在画布上拖拽画框', '#f59e0b');
+          place(box, r.left, r.top, r.width, r.height, drawHint, '#f59e0b');
           box.style.background = 'transparent';
           box.style.borderStyle = 'dashed';
         }
@@ -361,7 +363,8 @@ function install(): InjectApi {
     window.addEventListener(t, onBlocked, opts);
 
   return {
-    setMode(next) {
+    setMode(next, hint) {
+      if (hint) drawHint = hint;
       // 每次同步都会调；模式没变时不碰页面（改 cursor 会给 <html> 留下 style 属性）
       if (next === mode) return;
       mode = next;

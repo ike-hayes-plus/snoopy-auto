@@ -9,6 +9,7 @@
 import { appendFileSync, mkdirSync, readdirSync, statSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import type { LogEntry } from '../shared/ipc';
+import { t } from '../shared/i18n';
 
 export const LOG_FLUSH_MS = 100;
 export const LOG_RETAIN_DAYS = 14;
@@ -91,7 +92,7 @@ export class LogSink {
         text = formatLine({
           time: this.now(),
           level: 'warn',
-          message: `今日日志已超过 ${Math.round(this.maxFileBytes / 1024 / 1024)}MB，当天后续日志不再写入文件（界面仍显示）`,
+          message: t(`今日日志已超过 ${Math.round(this.maxFileBytes / 1024 / 1024)}MB，当天后续日志不再写入文件（界面仍显示）`, `Today's log exceeds ${Math.round(this.maxFileBytes / 1024 / 1024)} MB; further logs today won't be written to file (still shown in the app)`),
         });
       }
       appendFileSync(this.file(today), text);
@@ -99,7 +100,7 @@ export class LogSink {
     } catch (e) {
       // 写不了文件不影响运行；只提示一次
       this.failed = true;
-      this.buffer.push({ time: this.now(), level: 'warn', message: `日志文件写入失败，之后只在界面显示：${(e as Error).message}` });
+      this.buffer.push({ time: this.now(), level: 'warn', message: t(`日志文件写入失败，之后只在界面显示：${(e as Error).message}`, `Failed to write log file; logs will only be shown in the app from now on: ${(e as Error).message}`) });
       this.timer ??= setTimeout(() => this.flush(), this.flushMs);
     }
   }

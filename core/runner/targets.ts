@@ -7,10 +7,10 @@
  * - 遮挡检测从顶层文档逐层向内：每层检查点击点处最上层元素是否为下一层 iframe / 目标本身。
  */
 import type { Frame, FrameLocator, Locator, Page } from 'playwright-core';
-import { clientRect, contentOrigin, hitTestElement, type HitPoint } from '../../inject-script/hit-test';
+import { clientRect, contentOrigin, hitTestElement, type HitPoint, type HitResult } from '../../inject-script/hit-test';
 import { aspectDrift, regionClickPoint, toPixelRect } from '../../shared/canvas-coords';
 import { getPath, InvalidPatternError, matchValue, preview, toText, type DataOp } from '../../shared/data-match';
-import { describeCondition, DOM_STATE_LABEL } from '../../shared/describe';
+import { describeCondition, domStateLabel } from '../../shared/describe';
 import { OVERLAY_ATTR } from '../../shared/overlay';
 import { matchUrl } from '../../shared/url-matcher';
 import { interpolate } from '../../shared/variables';
@@ -19,6 +19,7 @@ import { fail, ok, type Probe, type RunContext } from './context';
 import { matchRatio } from './region-color';
 import { contrast, decodePng, encodePng, findTemplate, resize, type Image } from './template-match';
 import { cdpFor, humanClick, humanized, humanTap, jitter } from './humanize';
+import { t } from '../../shared/i18n';
 
 /** 只用到页面与配置的场合（执行器之外也可调用，如界面取色） */
 type Env = Pick<RunContext, 'page' | 'config'>;
@@ -69,12 +70,18 @@ async function findOccluder(page: Page, framePath: readonly string[], target: Lo
   for (const sel of framePath) {
     const iframe = scope.locator(sel).first();
     const r = await iframe.evaluate(hitTestElement, p, QUICK);
-    if (!r.hit) return r.occluder ?? '未知元素';
+    if (!r.hit) return occluderText(r);
     p = r.inner;
     scope = iframe.contentFrame();
   }
   const r = await target.evaluate(hitTestElement, p, QUICK);
-  return r.hit ? null : (r.occluder ?? '未知元素');
+  return r.hit ? null : occluderText(r);
+}
+
+/** 遮挡物描述（hitTestElement 在页面里运行、用不了 t()，说明文字在这里给出） */
+function occluderText(r: HitResult): string {
+  if (r.outside) return t('（不在可视区域内）', '(outside the viewport)');
+  return r.occluder ?? t('未知元素', 'unknown element');
 }
 
 /** 替换 {{变量}} 与 {{data.数据名.字段}}（运行数据，取不到视为缺失） */
@@ -88,7 +95,14 @@ export function resolveText(ctx: Pick<RunContext, 'config'> & Partial<Pick<RunCo
   if (!r.missing.length) return ok(r.text);
   const data = r.missing.filter((n) => n.startsWith('data.'));
   const vars = r.missing.filter((n) => !n.startsWith('data.'));
-  return fail([vars.length ? `变量未定义：${vars.join('、')}` : '', data.length ? `运行数据不存在或已失效：${data.join('、')}` : ''].filter(Boolean).join('；'));
+  return fail(
+    [
+      vars.length ? t(`变量未定义：${vars.join('、')}`, `Undefined variables: ${vars.join(', ')}`) : '',
+      data.length ? t(`运行数据不存在或已失效：${data.join('、')}`, `Runtime data missing or expired: ${data.join(', ')}`) : '',
+    ]
+      .filter(Boolean)
+      .join(t('；', '; ')),
+  );
 }
 
 export interface DataMatch {
@@ -100,12 +114,12 @@ export interface DataMatch {
 
 /** 判断一条运行数据的值是否满足比较（不检查是否存在） */
 export function checkDataValue(ctx: RunContext, m: DataMatch, value: unknown): { value: boolean; detail: string } {
-  if (!m.key.trim()) throw new ConfigError('未填写数据名');
+  if (!m.key.trim()) throw new ConfigError(t('未填写数据名', 'Data name not filled in'));
   const expected = resolveText(ctx, m.value);
   if (!expected.ok) return { value: false, detail: expected.reason };
   const v = getPath(value, m.path);
   try {
-    return { value: matchValue(v, m.op, expected.value), detail: `当前值 ${preview(v)}` };
+    return { value: matchValue(v, m.op, expected.value), detail: t(`当前值 ${preview(v)}`, `current value ${preview(v)}`) };
   } catch (e) {
     if (e instanceof InvalidPatternError) throw new ConfigError(e.message);
     throw e;
@@ -118,28 +132,28 @@ async function checkBinding(ctx: Env, binding: UrlBinding): Promise<Probe> {
   if (!pattern.ok) return pattern;
   if (!pattern.value) return ok(undefined);
   const frame = binding.framePath.length ? await resolveFrame(ctx.page, binding.framePath) : ctx.page.mainFrame();
-  if (!frame) return fail(`绑定网址所在的框架（${binding.framePath.join(' → ')}）还没有出现`);
+  if (!frame) return fail(t(`绑定网址所在的框架（${binding.framePath.join(' → ')}）还没有出现`, `The frame of the bound URL (${binding.framePath.join(' → ')}) hasn't appeared yet`));
   const url = frame.url();
   return matchUrl(url, { ...binding, pattern: pattern.value })
     ? ok(undefined)
-    : fail(`当前${binding.framePath.length ? '框架' : '页面'} ${url} 不匹配绑定网址 ${pattern.value}`);
+    : fail(t(`当前${binding.framePath.length ? '框架' : '页面'} ${url} 不匹配绑定网址 ${pattern.value}`, `Current ${binding.framePath.length ? 'frame' : 'page'} ${url} doesn't match the bound URL ${pattern.value}`));
 }
 
 export class ConfigError extends Error {}
 
 export function findDom(ctx: RunContext, id: string): DomComponent {
-  if (!id) throw new ConfigError('未选择 DOM 组件');
+  if (!id) throw new ConfigError(t('未选择 DOM 组件', 'No DOM component selected'));
   const c = ctx.config.domComponents.find((x) => x.id === id);
-  if (!c) throw new ConfigError(`DOM 组件不存在（${id}）`);
-  if (!c.selector.trim()) throw new ConfigError(`DOM 组件「${c.name}」未设置选择器`);
+  if (!c) throw new ConfigError(t(`DOM 组件不存在（${id}）`, `DOM component not found (${id})`));
+  if (!c.selector.trim()) throw new ConfigError(t(`DOM 组件「${c.name}」未设置选择器`, `DOM component "${c.name}" has no selector`));
   return c;
 }
 
 export function findRegion(ctx: Pick<RunContext, 'config'>, id: string): CanvasRegion {
-  if (!id) throw new ConfigError('未选择 Canvas 区域');
+  if (!id) throw new ConfigError(t('未选择 Canvas 区域', 'No Canvas region selected'));
   const r = ctx.config.canvasRegions.find((x) => x.id === id);
-  if (!r) throw new ConfigError(`Canvas 区域不存在（${id}）`);
-  if (!r.canvasSelector.trim()) throw new ConfigError(`Canvas 区域「${r.name}」未设置宿主 canvas 选择器`);
+  if (!r) throw new ConfigError(t(`Canvas 区域不存在（${id}）`, `Canvas region not found (${id})`));
+  if (!r.canvasSelector.trim()) throw new ConfigError(t(`Canvas 区域「${r.name}」未设置宿主 canvas 选择器`, `Canvas region "${r.name}" has no host canvas selector`));
   return r;
 }
 
@@ -159,42 +173,48 @@ export async function locateTarget(ctx: RunContext, target: Target): Promise<Pro
       const bound = await checkBinding(ctx, c.binding);
       if (!bound.ok) return bound;
       const loc = domLocator(ctx, c);
-      if ((await loc.count()) === 0) return fail('未找到元素');
-      if (!(await loc.isVisible())) return fail('元素不可见');
+      if ((await loc.count()) === 0) return fail(t('未找到元素', 'Element not found'));
+      if (!(await loc.isVisible())) return fail(t('元素不可见', 'Element not visible'));
       await loc.scrollIntoViewIfNeeded(QUICK).catch(() => undefined);
       const box = await pageBox(ctx.page, c.framePath, loc);
-      if (box.w === 0 || box.h === 0) return fail('元素尺寸为 0');
+      if (box.w === 0 || box.h === 0) return fail(t('元素尺寸为 0', 'Element has zero size'));
       const center = { x: box.x + box.w / 2, y: box.y + box.h / 2 };
       // 拟人：落点在元素中间一带随机偏一点（遮挡按实际落点判断）
       const point = humanized(ctx.config) ? jitter(center, box) : center;
       const occluder = await findOccluder(ctx.page, c.framePath, loc, point);
-      return occluder ? fail(`被遮挡：${occluder}`) : ok(point);
+      return occluder ? fail(t(`被遮挡：${occluder}`, `Blocked by: ${occluder}`)) : ok(point);
     }
 
     const r = findRegion(ctx, target.regionId);
     const bound = await checkBinding(ctx, r.binding);
     if (!bound.ok) return bound;
     const loc = canvasLocator(ctx, r);
-    if ((await loc.count()) === 0) return fail('未找到宿主 canvas');
+    if ((await loc.count()) === 0) return fail(t('未找到宿主 canvas', 'Host canvas not found'));
     await loc.scrollIntoViewIfNeeded(QUICK).catch(() => undefined);
     const box = await pageBox(ctx.page, r.framePath, loc);
-    if (box.w === 0 || box.h === 0) return fail('画布尚未就绪');
+    if (box.w === 0 || box.h === 0) return fail(t('画布尚未就绪', 'Canvas not ready yet'));
     if (r.template) {
       const found = await findRegionImage(ctx, r, box);
       if (!found.ok) return found;
       const { at, score } = found.value;
-      if (score < r.template.threshold) return fail(`画面里没找到「${r.name}」的图像（最高相似度 ${score.toFixed(2)}，需 ≥${r.template.threshold}）`);
+      if (score < r.template.threshold) return fail(t(`画面里没找到「${r.name}」的图像（最高相似度 ${score.toFixed(2)}，需 ≥${r.template.threshold}）`, `Image of "${r.name}" not found on screen (best similarity ${score.toFixed(2)}, needs ≥${r.template.threshold})`));
       const exact = { x: at.x + at.w * r.clickPoint.x, y: at.y + at.h * r.clickPoint.y };
       const point = humanized(ctx.config) ? jitter(exact, at) : exact;
       const occluder = await findOccluder(ctx.page, r.framePath, loc, point);
-      return occluder ? fail(`被遮挡：${occluder}`) : ok(point);
+      return occluder ? fail(t(`被遮挡：${occluder}`, `Blocked by: ${occluder}`)) : ok(point);
     }
     if (r.captureSize && aspectDrift(r.captureSize, { width: box.w, height: box.h }) > 0.02) {
       const warned = aspectWarned.get(ctx) ?? new Set<string>();
       aspectWarned.set(ctx, warned);
       if (!warned.has(r.id)) {
         warned.add(r.id);
-        ctx.log('warn', `Canvas「${r.name}」宽高比与采集时不同（采集 ${r.captureSize.width}×${r.captureSize.height}，当前 ${Math.round(box.w)}×${Math.round(box.h)}），点击位置可能偏移`);
+        ctx.log(
+          'warn',
+          t(
+            `Canvas「${r.name}」宽高比与采集时不同（采集 ${r.captureSize.width}×${r.captureSize.height}，当前 ${Math.round(box.w)}×${Math.round(box.h)}），点击位置可能偏移`,
+            `Canvas "${r.name}" aspect ratio differs from when it was picked (picked ${r.captureSize.width}×${r.captureSize.height}, now ${Math.round(box.w)}×${Math.round(box.h)}); clicks may be off`,
+          ),
+        );
       }
     }
     const exact = regionClickPoint(r.rect, r.clickPoint, box);
@@ -204,10 +224,10 @@ export async function locateTarget(ctx: RunContext, target: Target): Promise<Pro
       point = jitter(exact, { x: box.x + px.x, y: box.y + px.y, w: px.w, h: px.h });
     }
     const occluder = await findOccluder(ctx.page, r.framePath, loc, point);
-    return occluder ? fail(`被遮挡：${occluder}`) : ok(point);
+    return occluder ? fail(t(`被遮挡：${occluder}`, `Blocked by: ${occluder}`)) : ok(point);
   } catch (e) {
     if (e instanceof ConfigError) throw e;
-    return fail((e as Error).message.split('\n')[0] ?? '定位失败');
+    return fail((e as Error).message.split('\n')[0] ?? t('定位失败', 'Failed to locate'));
   }
 }
 
@@ -235,10 +255,10 @@ async function regionCanvas(env: Env, r: CanvasRegion): Promise<Probe<{ loc: Loc
   const bound = await checkBinding(env, r.binding);
   if (!bound.ok) return bound;
   const loc = canvasLocator(env, r);
-  if ((await loc.count()) === 0) return fail('未找到宿主 canvas');
+  if ((await loc.count()) === 0) return fail(t('未找到宿主 canvas', 'Host canvas not found'));
   await loc.scrollIntoViewIfNeeded(QUICK).catch(() => undefined);
   const box = await pageBox(env.page, r.framePath, loc);
-  if (box.w === 0 || box.h === 0) return fail('画布尚未就绪');
+  if (box.w === 0 || box.h === 0) return fail(t('画布尚未就绪', 'Canvas not ready yet'));
   return ok({ loc, box });
 }
 
@@ -247,7 +267,7 @@ export async function regionShot(env: Env, r: CanvasRegion): Promise<Probe<Buffe
   const c = await regionCanvas(env, r);
   if (!c.ok) return c;
   const shot = await canvasShot(env, r.rect, c.value.box, 3);
-  return shot ? ok(shot.png) : fail('区域太小或不在可视范围内');
+  return shot ? ok(shot.png) : fail(t('区域太小或不在可视范围内', 'Region is too small or outside the viewport'));
 }
 
 /** 截图缩到 CSS 像素大小（与设备像素比无关） */
@@ -257,11 +277,11 @@ function cssImage(png: Buffer, clip: { width: number; height: number }): Image {
 
 /** 识别区域里的文字（OCR） */
 export async function readRegionText(ctx: RunContext, r: CanvasRegion, mode: OcrMode): Promise<Probe<string>> {
-  if (!ctx.ocr) throw new ConfigError('文字识别不可用');
+  if (!ctx.ocr) throw new ConfigError(t('文字识别不可用', 'OCR is unavailable'));
   const c = await regionCanvas(ctx, r);
   if (!c.ok) return c;
   const shot = await canvasShot(ctx, r.rect, c.value.box, 1);
-  if (!shot) return fail('区域太小或不在可视范围内');
+  if (!shot) return fail(t('区域太小或不在可视范围内', 'Region is too small or outside the viewport'));
   return ok(await ctx.ocr(shot.png, mode));
 }
 
@@ -274,7 +294,7 @@ function textMatches(ctx: RunContext, text: string, raw: string, mode: 'equals' 
   try {
     return new RegExp(pattern.value).test(text);
   } catch {
-    throw new ConfigError(`正则表达式不正确：${pattern.value}`);
+    throw new ConfigError(t(`正则表达式不正确：${pattern.value}`, `Invalid regular expression: ${pattern.value}`));
   }
 }
 
@@ -287,13 +307,19 @@ export async function captureTemplate(env: Env, r: CanvasRegion): Promise<{ png:
   const c = await regionCanvas(env, r);
   if (!c.ok) throw new Error(c.reason);
   const shot = await canvasShot(env, r.rect, c.value.box, 0);
-  if (!shot || shot.clip.width < 4 || shot.clip.height < 4) throw new Error('区域太小（至少 4×4）或不在可视范围内');
-  if (shot.partial) throw new Error('区域有一部分在可视范围外，截不全：把画面滚动到区域完整可见再截取');
+  if (!shot || shot.clip.width < 4 || shot.clip.height < 4) throw new Error(t('区域太小（至少 4×4）或不在可视范围内', 'Region is too small (at least 4×4) or outside the viewport'));
+  if (shot.partial) throw new Error(t('区域有一部分在可视范围外，截不全：把画面滚动到区域完整可见再截取', 'Part of the region is outside the viewport: scroll until the whole region is visible, then capture again'));
   if (shot.clip.width > MAX_TEMPLATE_SIDE || shot.clip.height > MAX_TEMPLATE_SIDE) {
-    throw new Error(`区域太大（${Math.round(shot.clip.width)}×${Math.round(shot.clip.height)}，最大 ${MAX_TEMPLATE_SIDE}×${MAX_TEMPLATE_SIDE}）：把区域框小一点，只包住要找的图案`);
+    const size = `${Math.round(shot.clip.width)}×${Math.round(shot.clip.height)}`;
+    throw new Error(
+      t(
+        `区域太大（${size}，最大 ${MAX_TEMPLATE_SIDE}×${MAX_TEMPLATE_SIDE}）：把区域框小一点，只包住要找的图案`,
+        `Region is too large (${size}, max ${MAX_TEMPLATE_SIDE}×${MAX_TEMPLATE_SIDE}): draw a smaller region that just covers the pattern`,
+      ),
+    );
   }
   const img = cssImage(shot.png, shot.clip);
-  if (contrast(img) < MIN_TEMPLATE_CONTRAST) throw new Error('区域里几乎是纯色，没有可找的图案；判断颜色用「Canvas 区域颜色」条件');
+  if (contrast(img) < MIN_TEMPLATE_CONTRAST) throw new Error(t('区域里几乎是纯色，没有可找的图案；判断颜色用「Canvas 区域颜色」条件', 'The region is nearly a solid color with no pattern to find; to check a color, use the "Canvas region color" condition'));
   return { png: encodePng(img).toString('base64'), canvasWidth: c.value.box.w };
 }
 
@@ -311,9 +337,9 @@ function templateImage(png: string): Image {
 
 /** 在搜索范围里找区域的模板图像：返回最相似的位置（页面 CSS 坐标）与相似度 */
 async function findRegionImage(env: Env, r: CanvasRegion, box: Box): Promise<Probe<{ at: Box; score: number }>> {
-  const t = r.template!;
+  const tpl = r.template!;
   const area =
-    t.search === 'canvas'
+    tpl.search === 'canvas'
       ? { x: 0, y: 0, w: 1, h: 1 }
       : (() => {
           const x = Math.max(0, r.rect.x - r.rect.w);
@@ -321,14 +347,14 @@ async function findRegionImage(env: Env, r: CanvasRegion, box: Box): Promise<Pro
           return { x, y, w: Math.min(1, r.rect.x + 2 * r.rect.w) - x, h: Math.min(1, r.rect.y + 2 * r.rect.h) - y };
         })();
   const shot = await canvasShot(env, area, box, 0);
-  if (!shot) return fail('搜索范围太小或不在可视范围内');
-  const scale = box.w / t.canvasWidth;
-  const raw = templateImage(t.png);
+  if (!shot) return fail(t('搜索范围太小或不在可视范围内', 'Search area is too small or outside the viewport'));
+  const scale = box.w / tpl.canvasWidth;
+  const raw = templateImage(tpl.png);
   const tw = Math.round(raw.w * scale);
   const th = Math.round(raw.h * scale);
-  if (tw < 4 || th < 4) return fail('画布缩得太小，模板不到 4 像素');
+  if (tw < 4 || th < 4) return fail(t('画布缩得太小，模板不到 4 像素', 'Canvas is scaled down too far; the template is under 4 pixels'));
   const m = findTemplate(cssImage(shot.png, shot.clip), resize(raw, tw, th));
-  if (!m) return fail('搜索范围比模板还小');
+  if (!m) return fail(t('搜索范围比模板还小', 'Search area is smaller than the template'));
   return ok({ at: { x: shot.clip.x + m.x, y: shot.clip.y + m.y, w: tw, h: th }, score: m.score });
 }
 
@@ -348,7 +374,7 @@ export async function scrollPoint(ctx: RunContext, container: DomComponent | nul
     const vp = await ctx.page.evaluate(() => ({ w: innerWidth, h: innerHeight }));
     box = { x: 0, y: 0, ...vp };
   }
-  if (box.w === 0 || box.h === 0) throw new Error('要滚动的区域尺寸为 0');
+  if (box.w === 0 || box.h === 0) throw new Error(t('要滚动的区域尺寸为 0', 'The area to scroll has zero size'));
   return jitter({ x: box.x + box.w / 2, y: box.y + box.h / 2 }, box);
 }
 
@@ -378,26 +404,33 @@ async function evaluateRaw(ctx: RunContext, c: Condition): Promise<{ value: bool
       const bound = await checkBinding(ctx, comp.binding);
       if (!bound.ok) return { value: false, detail: bound.reason };
       const visible = await domLocator(ctx, comp).isVisible();
-      return { value: visible, detail: visible ? '元素可见' : '元素不可见' };
+      return { value: visible, detail: visible ? t('元素可见', 'element visible') : t('元素不可见', 'element not visible') };
     }
     case 'domText': {
       const comp = findDom(ctx, c.componentId);
       const bound = await checkBinding(ctx, comp.binding);
       if (!bound.ok) return { value: false, detail: bound.reason };
       const loc = domLocator(ctx, comp);
-      if (c.read === 'attr' && !c.attr.trim()) throw new ConfigError(`未填写「${comp.name}」要比较的属性名`);
-      if ((await loc.count()) === 0) return { value: false, detail: '未找到元素' };
+      if (c.read === 'attr' && !c.attr.trim()) throw new ConfigError(t(`未填写「${comp.name}」要比较的属性名`, `Attribute name to compare for "${comp.name}" not filled in`));
+      if ((await loc.count()) === 0) return { value: false, detail: t('未找到元素', 'element not found') };
       let text: string;
       if (c.read === 'value') text = await loc.inputValue(QUICK).catch(() => {
-        throw new ConfigError(`「${comp.name}」不是输入框、文本框或下拉框，读不了值`);
+        throw new ConfigError(t(`「${comp.name}」不是输入框、文本框或下拉框，读不了值`, `"${comp.name}" is not an input, textarea or select, so its value can't be read`));
       });
       else if (c.read === 'attr') {
         const v = await loc.getAttribute(c.attr.trim(), QUICK);
-        if (v === null) return { value: false, detail: `没有属性 ${c.attr.trim()}` };
+        if (v === null) return { value: false, detail: t(`没有属性 ${c.attr.trim()}`, `no attribute ${c.attr.trim()}`) };
         text = v;
       } else text = ((await loc.textContent(QUICK)) ?? '').trim();
       const value = textMatches(ctx, text, c.pattern, c.matchMode);
-      return { value, detail: `当前${c.read === 'value' ? '值' : c.read === 'attr' ? `属性 ${c.attr.trim()}` : '文本'}「${text.slice(0, 40)}」` };
+      const shown = text.slice(0, 40);
+      return {
+        value,
+        detail: t(
+          `当前${c.read === 'value' ? '值' : c.read === 'attr' ? `属性 ${c.attr.trim()}` : '文本'}「${shown}」`,
+          `current ${c.read === 'value' ? 'value' : c.read === 'attr' ? `attribute ${c.attr.trim()}` : 'text'} "${shown}"`,
+        ),
+      };
     }
     case 'domCount': {
       const comp = findDom(ctx, c.componentId);
@@ -405,14 +438,14 @@ async function evaluateRaw(ctx: RunContext, c: Condition): Promise<{ value: bool
       if (!bound.ok) return { value: false, detail: bound.reason };
       const n = await scopeFor(ctx.page, comp.framePath).locator(comp.selector).count();
       const value = c.op === 'eq' ? n === c.count : c.op === 'gte' ? n >= c.count : n <= c.count;
-      return { value, detail: `当前 ${n} 个` };
+      return { value, detail: t(`当前 ${n} 个`, `currently ${n}`) };
     }
     case 'domState': {
       const comp = findDom(ctx, c.componentId);
       const bound = await checkBinding(ctx, comp.binding);
       if (!bound.ok) return { value: false, detail: bound.reason };
       const loc = domLocator(ctx, comp);
-      if ((await loc.count()) === 0) return { value: false, detail: '未找到元素' };
+      if ((await loc.count()) === 0) return { value: false, detail: t('未找到元素', 'element not found') };
       const value =
         c.state === 'enabled'
           ? await loc.isEnabled(QUICK)
@@ -421,61 +454,61 @@ async function evaluateRaw(ctx: RunContext, c: Condition): Promise<{ value: bool
             : c.state === 'editable'
               ? await loc.isEditable(QUICK)
               : await loc.evaluate((el) => el === (el.getRootNode() as Document | ShadowRoot).activeElement, undefined, QUICK);
-      return { value, detail: `${value ? '' : '不'}${DOM_STATE_LABEL[c.state]}` };
+      return { value, detail: t(`${value ? '' : '不'}${domStateLabel()[c.state]}`, `${value ? '' : 'not '}${domStateLabel()[c.state]}`) };
     }
     case 'urlMatch': {
       const bound = await checkBinding(ctx, c.binding);
-      return { value: bound.ok, detail: bound.ok ? '网址匹配' : bound.reason };
+      return { value: bound.ok, detail: bound.ok ? t('网址匹配', 'URL matches') : bound.reason };
     }
     case 'canvasReady': {
       const r = findRegion(ctx, c.regionId);
       const bound = await checkBinding(ctx, r.binding);
       if (!bound.ok) return { value: false, detail: bound.reason };
       const loc = canvasLocator(ctx, r);
-      if ((await loc.count()) === 0) return { value: false, detail: '未找到宿主 canvas' };
+      if ((await loc.count()) === 0) return { value: false, detail: t('未找到宿主 canvas', 'host canvas not found') };
       const box = await loc.boundingBox(QUICK);
       const ready = !!box && box.width > 0 && box.height > 0;
-      return { value: ready, detail: ready ? '画布已就绪' : '画布尺寸为 0' };
+      return { value: ready, detail: ready ? t('画布已就绪', 'canvas ready') : t('画布尺寸为 0', 'canvas has zero size') };
     }
     case 'regionImage': {
       const r = findRegion(ctx, c.regionId);
-      if (!r.template) throw new ConfigError(`Canvas 区域「${r.name}」还没有图像模板（在区域里点“截取模板”）`);
+      if (!r.template) throw new ConfigError(t(`Canvas 区域「${r.name}」还没有图像模板（在区域里点“截取模板”）`, `Canvas region "${r.name}" has no image template yet (click "Capture template" in the region)`));
       const canvas = await regionCanvas(ctx, r);
       if (!canvas.ok) return { value: false, detail: canvas.reason };
       const found = await findRegionImage(ctx, r, canvas.value.box);
       if (!found.ok) return { value: false, detail: found.reason };
       const { score } = found.value;
-      return { value: score >= r.template.threshold, detail: `最高相似度 ${score.toFixed(2)}，需 ≥${r.template.threshold}` };
+      return { value: score >= r.template.threshold, detail: t(`最高相似度 ${score.toFixed(2)}，需 ≥${r.template.threshold}`, `best similarity ${score.toFixed(2)}, needs ≥${r.template.threshold}`) };
     }
     case 'regionText': {
       const r = findRegion(ctx, c.regionId);
       const read = await readRegionText(ctx, r, c.mode);
       if (!read.ok) return { value: false, detail: read.reason };
-      return { value: textMatches(ctx, read.value, c.pattern, c.matchMode), detail: `识别出「${read.value.slice(0, 40)}」` };
+      return { value: textMatches(ctx, read.value, c.pattern, c.matchMode), detail: t(`识别出「${read.value.slice(0, 40)}」`, `recognized "${read.value.slice(0, 40)}"`) };
     }
     case 'regionColor': {
       const r = findRegion(ctx, c.regionId);
-      if (!c.color) throw new ConfigError(`未设置「${r.name}」的目标颜色`);
+      if (!c.color) throw new ConfigError(t(`未设置「${r.name}」的目标颜色`, `No target color set for "${r.name}"`));
       const shot = await regionShot(ctx, r);
       if (!shot.ok) return { value: false, detail: shot.reason };
       const ratio = matchRatio(shot.value, c.color, c.tolerance);
-      return { value: ratio >= c.minRatio, detail: `接近 ${c.color} 的像素占 ${Math.round(ratio * 100)}%，需 ≥${Math.round(c.minRatio * 100)}%` };
+      return { value: ratio >= c.minRatio, detail: t(`接近 ${c.color} 的像素占 ${Math.round(ratio * 100)}%，需 ≥${Math.round(c.minRatio * 100)}%`, `${Math.round(ratio * 100)}% of pixels close to ${c.color}, needs ≥${Math.round(c.minRatio * 100)}%`) };
     }
     case 'data': {
-      if (!c.key.trim()) throw new ConfigError('未填写数据名');
-      if (!ctx.data) return { value: false, detail: '运行数据不可用' };
+      if (!c.key.trim()) throw new ConfigError(t('未填写数据名', 'Data name not filled in'));
+      if (!ctx.data) return { value: false, detail: t('运行数据不可用', 'runtime data unavailable') };
       const entry = ctx.data.get(c.key);
-      if (!entry) return { value: false, detail: `数据「${c.key}」不存在或已失效` };
+      if (!entry) return { value: false, detail: t(`数据「${c.key}」不存在或已失效`, `data "${c.key}" doesn't exist or has expired`) };
       return checkDataValue(ctx, c, entry.value);
     }
     case 'script': {
-      if (!c.expression.trim()) throw new ConfigError('脚本表达式为空');
+      if (!c.expression.trim()) throw new ConfigError(t('脚本表达式为空', 'Script expression is empty'));
       const frame = await resolveFrame(ctx.page, c.framePath);
-      if (!frame) return { value: false, detail: '未找到 iframe' };
+      if (!frame) return { value: false, detail: t('未找到 iframe', 'iframe not found') };
       // 表达式中用到 data 时，把运行数据作为参数传入（经 CDP 求值，不受页面 CSP 限制）
       const expr = /\bdata\b/.test(c.expression) && ctx.data ? `((data) => (${c.expression}))(${JSON.stringify(ctx.data.values())})` : c.expression;
       const value = Boolean(await frame.evaluate(expr));
-      return { value, detail: value ? '表达式为真' : '表达式为假' };
+      return { value, detail: value ? t('表达式为真', 'expression is true') : t('表达式为假', 'expression is false') };
     }
   }
 }
@@ -487,8 +520,8 @@ export async function checkCondition(ctx: RunContext, c: Condition): Promise<Pro
     r = await evaluateRaw(ctx, c);
   } catch (e) {
     if (e instanceof ConfigError) throw e;
-    return fail(`${describeCondition(ctx.config, c)}：${(e as Error).message.split('\n')[0]}`);
+    return fail(t(`${describeCondition(ctx.config, c)}：${(e as Error).message.split('\n')[0]}`, `${describeCondition(ctx.config, c)}: ${(e as Error).message.split('\n')[0]}`));
   }
   const value = c.negate ? !r.value : r.value;
-  return value ? ok(undefined) : fail(`${describeCondition(ctx.config, c)} 不成立（${r.detail}）`);
+  return value ? ok(undefined) : fail(t(`${describeCondition(ctx.config, c)} 不成立（${r.detail}）`, `${describeCondition(ctx.config, c)} not met (${r.detail})`));
 }

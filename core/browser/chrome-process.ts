@@ -13,6 +13,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { APP_NAME } from '../../shared/brand';
+import { t } from '../../shared/i18n';
 
 export interface ChromeProcess {
   /** 浏览器级调试地址（ws://127.0.0.1:端口/devtools/browser/…） */
@@ -93,7 +94,7 @@ function chromePath(): string {
             .map((d) => join(d, 'Google', 'Chrome', 'Application', 'chrome.exe'))
         : ['/opt/google/chrome/chrome'];
   const found = candidates.find((p) => existsSync(p));
-  if (!found) throw new Error(`没有找到 Chrome，请先安装 Google Chrome（查找位置：${candidates.join('、')}）`);
+  if (!found) throw new Error(t(`没有找到 Chrome，请先安装 Google Chrome（查找位置：${candidates.join('、')}）`, `Chrome not found; install Google Chrome first (looked in: ${candidates.join(', ')})`));
   return found;
 }
 
@@ -130,7 +131,7 @@ export async function startChrome(opts: { headless: boolean; args: string[] }): 
   try {
     const wsEndpoint = await new Promise<string>((resolve, reject) => {
       let output = '';
-      const timer = setTimeout(() => reject(new Error(`Chrome 启动超时：${output.slice(-500)}`)), START_TIMEOUT_MS);
+      const timer = setTimeout(() => reject(new Error(t(`Chrome 启动超时：${output.slice(-500)}`, `Chrome timed out starting: ${output.slice(-500)}`))), START_TIMEOUT_MS);
       proc.stderr.setEncoding('utf8');
       proc.stderr.on('data', (chunk: string) => {
         output += chunk;
@@ -142,11 +143,11 @@ export async function startChrome(opts: { headless: boolean; args: string[] }): 
       });
       proc.once('error', (e) => {
         clearTimeout(timer);
-        reject(new Error(`无法启动 Chrome：${e.message}`));
+        reject(new Error(t(`无法启动 Chrome：${e.message}`, `Couldn't start Chrome: ${e.message}`)));
       });
       proc.once('exit', (code) => {
         clearTimeout(timer);
-        reject(new Error(`Chrome 启动后退出（${code}）：${output.slice(-500)}`));
+        reject(new Error(t(`Chrome 启动后退出（${code}）：${output.slice(-500)}`, `Chrome exited after starting (${code}): ${output.slice(-500)}`)));
       });
     });
     // 之后的输出照常读走丢弃，避免管道写满卡住 Chrome

@@ -8,6 +8,7 @@ import { api } from '../lib/api';
 import { useStore } from '../store';
 import type { MoreMenuItem } from './MoreMenu';
 import { Button } from './ui';
+import { t } from '../../shared/i18n';
 
 export function useUpdateState(): UpdateState | null {
   const [state, setState] = useState<UpdateState | null>(null);
@@ -24,9 +25,9 @@ export function UpdateNotice({ state }: { state: UpdateState | null }) {
   if (!state?.version) return null;
   if (state.status === 'downloading')
     return (
-      <span className="flex shrink-0 items-center gap-1.5 text-[12px] text-slate-400" title="下载完成后可重启更新">
+      <span className="flex shrink-0 items-center gap-1.5 text-[12px] text-slate-400" title={t('下载完成后可重启更新', 'Restart to update once the download finishes')}>
         <Download size={13} className="text-blue-400" />
-        正在下载新版本 {state.version} · {state.percent ?? 0}%
+        {t(`正在下载新版本 ${state.version} · ${state.percent ?? 0}%`, `Downloading version ${state.version} · ${state.percent ?? 0}%`)}
       </span>
     );
   if (state.status === 'ready')
@@ -34,21 +35,21 @@ export function UpdateNotice({ state }: { state: UpdateState | null }) {
       <Button
         tone="success"
         className="h-7 shrink-0 px-2.5"
-        title={`新版本 ${state.version} 已下载：点击重启并更新；不点的话下次退出时自动安装`}
+        title={t(`新版本 ${state.version} 已下载：点击重启并更新；不点的话下次退出时自动安装`, `Version ${state.version} downloaded: click to restart and update, or it installs automatically next time you quit`)}
         onClick={() => {
-          if (runner.status !== 'idle' && !confirm('流程正在运行，重启会中断它。确定现在重启更新？')) return;
+          if (runner.status !== 'idle' && !confirm(t('流程正在运行，重启会中断它。确定现在重启更新？', 'A flow is running and restarting will interrupt it. Restart and update now?'))) return;
           void run(() => api().installUpdate());
         }}
       >
         <RotateCw size={13} />
-        重启更新到 {state.version}
+        {t(`重启更新到 ${state.version}`, `Restart to update to ${state.version}`)}
       </Button>
     );
   if (state.status === 'available')
     return (
-      <Button className="h-7 shrink-0 px-2.5" title="这个版本不能自动更新，点击打开下载页" onClick={() => void api().openDownloadPage()}>
+      <Button className="h-7 shrink-0 px-2.5" title={t('这个版本不能自动更新，点击打开下载页', 'This version cannot update automatically. Click to open the download page')} onClick={() => void api().openDownloadPage()}>
         <Download size={13} />
-        有新版本 {state.version}，去下载
+        {t(`有新版本 ${state.version}，去下载`, `Version ${state.version} available, download`)}
       </Button>
     );
   return null;
@@ -58,20 +59,20 @@ export function UpdateNotice({ state }: { state: UpdateState | null }) {
 export function updateMenuItems(state: UpdateState | null, run: (fn: () => Promise<unknown>) => unknown): MoreMenuItem[] {
   if (!state) return [];
   const note = {
-    off: '开发版不检查更新',
-    idle: state.checkedAt ? '已是最新' : '',
-    checking: '正在检查…',
-    available: `有新版本 ${state.version}`,
-    downloading: `正在下载 ${state.version} · ${state.percent ?? 0}%`,
-    ready: `${state.version} 已下载`,
-    error: '检查失败',
+    off: t('开发版不检查更新', 'Dev builds do not check for updates'),
+    idle: state.checkedAt ? t('已是最新', 'Up to date') : '',
+    checking: t('正在检查…', 'Checking…'),
+    available: t(`有新版本 ${state.version}`, `Version ${state.version} available`),
+    downloading: t(`正在下载 ${state.version} · ${state.percent ?? 0}%`, `Downloading ${state.version} · ${state.percent ?? 0}%`),
+    ready: t(`${state.version} 已下载`, `${state.version} downloaded`),
+    error: t('检查失败', 'Check failed'),
   }[state.mode === 'off' ? 'off' : state.status];
   return [
-    { label: `当前版本 ${state.current}`, note, title: state.status === 'error' ? state.error : undefined },
+    { label: t(`当前版本 ${state.current}`, `Current version ${state.current}`), note, title: state.status === 'error' ? state.error : undefined },
     {
       icon: <RefreshCw size={14} />,
-      label: '检查更新',
-      title: state.mode === 'off' ? '开发版不检查更新' : '有新版本时自动下载，下载好后可重启更新',
+      label: t('检查更新', 'Check for updates'),
+      title: state.mode === 'off' ? t('开发版不检查更新', 'Dev builds do not check for updates') : t('有新版本时自动下载，下载好后可重启更新', 'New versions download automatically; restart to update once downloaded'),
       disabled: state.mode === 'off' || state.status === 'checking' || state.status === 'downloading',
       onClick: () => void run(() => api().checkForUpdates()),
     },

@@ -14,6 +14,7 @@ import { chromium, type Browser, type BrowserContext, type CDPSession, type Disp
 import { desktopIdentity, mobileProfile, type BrowserIdentity, type DesktopOs } from '../../shared/devices';
 import { acceptLanguage, type ProxyConfig, type Region } from '../../shared/network';
 import type { BrowserSettings } from '../../shared/types';
+import { t } from '../../shared/i18n';
 import { fingerprintSeed, maskFingerprint, type FingerprintMask } from './fingerprint-mask';
 import { BRIDGE_MASK } from './page-bridge';
 import { startChrome, type ChromeProcess } from './chrome-process';
@@ -512,5 +513,5 @@ async function findPage(browser: Browser, targetId: string): Promise<Page> {
     }
     await new Promise((r) => setTimeout(r, 100));
   }
-  throw new Error('未能连接到内嵌浏览器页面');
+  throw new Error(t('未能连接到内嵌浏览器页面', "Couldn't connect to the embedded browser page"));
 }

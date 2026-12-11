@@ -9,6 +9,7 @@ import { join, relative, sep } from 'node:path';
 import { APP_NAME } from '../shared/brand';
 import type { LogEntry } from '../shared/ipc';
 import type { ReportStatus, RunReport, StepResult } from '../shared/report';
+import { lang, t } from '../shared/i18n';
 
 /** 一次运行最多保留的步骤结果与日志条数（长时间循环的流程只留最近的） */
 export const MAX_REPORT_STEPS = 5000;
@@ -57,8 +58,9 @@ export class ReportRecorder {
   }
 }
 
-const STATUS_TEXT: Record<ReportStatus, string> = { passed: '通过', failed: '失败', stopped: '已停止' };
-const OUTCOME_TEXT: Record<StepResult['outcome'], string> = { done: '完成', failed: '失败', skipped: '跳过', interrupted: '中断' };
+const statusText = (s: ReportStatus): string => ({ passed: t('通过', 'Passed'), failed: t('失败', 'Failed'), stopped: t('已停止', 'Stopped') })[s];
+const outcomeText = (o: StepResult['outcome']): string =>
+  ({ done: t('完成', 'Done'), failed: t('失败', 'Failed'), skipped: t('跳过', 'Skipped'), interrupted: t('中断', 'Interrupted') })[o];
 
 export function summarize(steps: readonly StepResult[]): Record<StepResult['outcome'], number> {
   const n = { done: 0, failed: 0, skipped: 0, interrupted: 0 };
@@ -67,7 +69,8 @@ export function summarize(steps: readonly StepResult[]): Record<StepResult['outc
 }
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
-const time = (t: number) => new Date(t).toLocaleString('zh-CN', { hour12: false });
+const locale = () => (lang() === 'en' ? 'en-US' : 'zh-CN');
+const time = (ms: number) => new Date(ms).toLocaleString(locale(), { hour12: false });
 const secs = (ms: number) => `${(ms / 1000).toFixed(ms < 10_000 ? 2 : 1)}s`;
 
 /** 截图相对报告目录的路径（在报告目录外时用 file:// 绝对地址） */
@@ -85,25 +88,28 @@ function runSection(report: RunReport, dir: string, i: number, many: boolean): s
   const n = summarize(report.steps);
   const rows = report.steps
     .map((s) => {
-      const where = `${'　'.repeat(s.depth)}${s.depth ? `${esc(s.flow)} · ` : ''}第 ${s.index + 1} 步`;
-      const shot = s.screenshot ? `<a href="${esc(shotHref(dir, s.screenshot))}" target="_blank"><img src="${esc(shotHref(dir, s.screenshot))}" alt="失败截图"></a>` : '';
-      const reason = s.reason ? `<div class="reason">${esc(s.reason)}${s.continued ? '（已继续）' : ''}</div>` : '';
-      return `<tr class="${s.outcome}"><td>${s.round}</td><td class="where">${where}</td><td>${esc(s.label)}${reason}${shot}</td><td><span class="tag">${OUTCOME_TEXT[s.outcome]}</span></td><td class="num">${secs(s.durationMs)}${s.attempts > 1 ? `<br><small>${s.attempts} 次</small>` : ''}</td></tr>`;
+      const where = `${'　'.repeat(s.depth)}${s.depth ? `${esc(s.flow)} · ` : ''}${t(`第 ${s.index + 1} 步`, `Step ${s.index + 1}`)}`;
+      const shot = s.screenshot ? `<a href="${esc(shotHref(dir, s.screenshot))}" target="_blank"><img src="${esc(shotHref(dir, s.screenshot))}" alt="${t('失败截图', 'Failure screenshot')}"></a>` : '';
+      const reason = s.reason ? `<div class="reason">${esc(s.reason)}${s.continued ? t('（已继续）', ' (continued)') : ''}</div>` : '';
+      return `<tr class="${s.outcome}"><td>${s.round}</td><td class="where">${where}</td><td>${esc(s.label)}${reason}${shot}</td><td><span class="tag">${outcomeText(s.outcome)}</span></td><td class="num">${secs(s.durationMs)}${s.attempts > 1 ? `<br><small>${t(`${s.attempts} 次`, `${s.attempts} attempts`)}</small>` : ''}</td></tr>`;
     })
     .join('\n');
   const logs = report.logs.length
-    ? `<h3>警告与错误</h3><ul class="logs">${report.logs.map((l) => `<li class="${l.level}"><time>${time(l.time)}</time> ${esc(l.message)}</li>`).join('')}</ul>`
+    ? `<h3>${t('警告与错误', 'Warnings and errors')}</h3><ul class="logs">${report.logs.map((l) => `<li class="${l.level}"><time>${time(l.time)}</time> ${esc(l.message)}</li>`).join('')}</ul>`
     : '';
-  const row = report.row ? `<p class="row">数据：${rowText(report.row)}</p>` : '';
-  const omitted = report.omitted ? `<p class="meta">步骤太多，只列出最近 ${report.steps.length} 步（前面 ${report.omitted} 步未列出）</p>` : '';
+  const row = report.row ? `<p class="row">${t('数据：', 'Data: ')}${rowText(report.row)}</p>` : '';
+  const omitted = report.omitted ? `<p class="meta">${t(`步骤太多，只列出最近 ${report.steps.length} 步（前面 ${report.omitted} 步未列出）`, `Too many steps: showing only the last ${report.steps.length} (${report.omitted} earlier steps omitted)`)}</p>` : '';
   return `<section id="run-${i + 1}">
-<${many ? 'h2' : 'h1'}>${many ? `#${i + 1} ` : ''}${esc(report.flow)}<span class="status ${report.status}">${STATUS_TEXT[report.status]}</span></${many ? 'h2' : 'h1'}>
-<p class="meta">方案「${esc(report.scheme)}」　${time(report.startedAt)} 开始，用时 ${secs(report.endedAt - report.startedAt)}</p>
+<${many ? 'h2' : 'h1'}>${many ? `#${i + 1} ` : ''}${esc(report.flow)}<span class="status ${report.status}">${statusText(report.status)}</span></${many ? 'h2' : 'h1'}>
+<p class="meta">${t(
+    `方案「${esc(report.scheme)}」　${time(report.startedAt)} 开始，用时 ${secs(report.endedAt - report.startedAt)}`,
+    `Scheme "${esc(report.scheme)}" · started ${time(report.startedAt)}, took ${secs(report.endedAt - report.startedAt)}`,
+  )}</p>
 ${row}
 ${report.error ? `<p class="error">${esc(report.error)}</p>` : ''}
-<p class="counts"><span>完成 ${n.done}</span><span>失败 ${n.failed}</span><span>跳过 ${n.skipped}</span>${n.interrupted ? `<span>中断 ${n.interrupted}</span>` : ''}</p>
+<p class="counts"><span>${t('完成', 'Done')} ${n.done}</span><span>${t('失败', 'Failed')} ${n.failed}</span><span>${t('跳过', 'Skipped')} ${n.skipped}</span>${n.interrupted ? `<span>${t('中断', 'Interrupted')} ${n.interrupted}</span>` : ''}</p>
 ${omitted}
-<table><thead><tr><th>轮</th><th>位置</th><th>步骤</th><th>结果</th><th class="num">用时</th></tr></thead><tbody>
+<table><thead><tr><th>${t('轮', 'Round')}</th><th>${t('位置', 'Location')}</th><th>${t('步骤', 'Step')}</th><th>${t('结果', 'Result')}</th><th class="num">${t('用时', 'Duration')}</th></tr></thead><tbody>
 ${rows}
 </tbody></table>
 ${logs}
@@ -117,15 +123,18 @@ export function renderHtml(reports: readonly RunReport[], dir: string): string {
   const overall: ReportStatus = reports.some((r) => r.status === 'failed') ? 'failed' : reports.some((r) => r.status === 'stopped') ? 'stopped' : 'passed';
   const first = reports[0]!;
   const summary = many
-    ? `<h1>${esc(first.flow)}<span class="status ${overall}">${STATUS_TEXT[overall]}</span></h1>
-<p class="meta">方案「${esc(first.scheme)}」　共 ${reports.length} 次，通过 ${reports.length - failed}，未通过 ${failed}</p>
-<table><thead><tr><th>#</th><th>数据</th><th>结果</th><th class="num">用时</th></tr></thead><tbody>
-${reports.map((r, i) => `<tr class="${r.status === 'passed' ? 'done' : r.status === 'failed' ? 'failed' : 'skipped'}"><td><a href="#run-${i + 1}">${i + 1}</a></td><td>${r.row ? rowText(r.row) : ''}${r.error ? `<div class="reason">${esc(r.error)}</div>` : ''}</td><td><span class="tag">${STATUS_TEXT[r.status]}</span></td><td class="num">${secs(r.endedAt - r.startedAt)}</td></tr>`).join('\n')}
+    ? `<h1>${esc(first.flow)}<span class="status ${overall}">${statusText(overall)}</span></h1>
+<p class="meta">${t(
+        `方案「${esc(first.scheme)}」　共 ${reports.length} 次，通过 ${reports.length - failed}，未通过 ${failed}`,
+        `Scheme "${esc(first.scheme)}" · ${reports.length} runs, ${reports.length - failed} passed, ${failed} not passed`,
+      )}</p>
+<table><thead><tr><th>#</th><th>${t('数据', 'Data')}</th><th>${t('结果', 'Result')}</th><th class="num">${t('用时', 'Duration')}</th></tr></thead><tbody>
+${reports.map((r, i) => `<tr class="${r.status === 'passed' ? 'done' : r.status === 'failed' ? 'failed' : 'skipped'}"><td><a href="#run-${i + 1}">${i + 1}</a></td><td>${r.row ? rowText(r.row) : ''}${r.error ? `<div class="reason">${esc(r.error)}</div>` : ''}</td><td><span class="tag">${statusText(r.status)}</span></td><td class="num">${secs(r.endedAt - r.startedAt)}</td></tr>`).join('\n')}
 </tbody></table>`
     : '';
   return `<!DOCTYPE html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc(first.flow)} · ${STATUS_TEXT[overall]}</title>
+<html lang="${locale()}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(first.flow)} · ${statusText(overall)}</title>
 <style>
 :root { color-scheme: light dark; --ok: #16a34a; --bad: #dc2626; --skip: #a3a3a3; --warn: #d97706; }
 body { font: 14px/1.6 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; margin: 24px auto; max-width: 1100px; padding: 0 16px; }
@@ -157,12 +166,13 @@ export function renderJunit(reports: readonly RunReport[]): string {
   const suites = reports.map((r, i) => {
     const name = `${r.flow}${r.row ? ` #${i + 1}` : ''}`;
     const cases = r.steps.map((s) => {
-      const caseName = `第 ${s.round} 轮 · ${s.depth ? `${s.flow} · ` : ''}第 ${s.index + 1} 步 ${s.label}`;
+      const sub = s.depth ? `${s.flow} · ` : '';
+      const caseName = t(`第 ${s.round} 轮 · ${sub}第 ${s.index + 1} 步 ${s.label}`, `Round ${s.round} · ${sub}Step ${s.index + 1} ${s.label}`);
       const body =
         s.outcome === 'failed'
-          ? `<failure message="${xmlEsc(s.reason ?? '失败')}">${xmlEsc(s.reason ?? '')}${s.screenshot ? `\n截图：${xmlEsc(s.screenshot)}` : ''}</failure>`
+          ? `<failure message="${xmlEsc(s.reason ?? t('失败', 'Failed'))}">${xmlEsc(s.reason ?? '')}${s.screenshot ? `\n${t('截图：', 'Screenshot: ')}${xmlEsc(s.screenshot)}` : ''}</failure>`
           : s.outcome === 'skipped' || s.outcome === 'interrupted'
-            ? `<skipped message="${xmlEsc(s.reason ?? OUTCOME_TEXT[s.outcome])}"/>`
+            ? `<skipped message="${xmlEsc(s.reason ?? outcomeText(s.outcome))}"/>`
             : '';
       return `    <testcase classname="${xmlEsc(name)}" name="${xmlEsc(caseName)}" time="${(s.durationMs / 1000).toFixed(3)}">${body}</testcase>`;
     });
@@ -170,7 +180,7 @@ export function renderJunit(reports: readonly RunReport[]): string {
     let failures = n.failed;
     if (r.status === 'failed' && !n.failed) {
       failures++;
-      cases.push(`    <testcase classname="${xmlEsc(name)}" name="运行中止" time="0"><failure message="${xmlEsc(r.error ?? '中止')}"/></testcase>`);
+      cases.push(`    <testcase classname="${xmlEsc(name)}" name="${t('运行中止', 'Run aborted')}" time="0"><failure message="${xmlEsc(r.error ?? t('中止', 'Aborted'))}"/></testcase>`);
     }
     const props = r.row ? `\n    <properties>${Object.entries(r.row).map(([k, v]) => `<property name="${xmlEsc(k)}" value="${xmlEsc(v)}"/>`).join('')}</properties>` : '';
     const err = r.error ? `\n    <system-err>${xmlEsc(r.error)}</system-err>` : '';

@@ -8,11 +8,12 @@ import { api } from '../lib/api';
 import { useStore } from '../store';
 import { DatasetStatsView } from './DatasetStatsView';
 import { Button, IconButton, Segmented } from './ui';
+import { lang, t } from '../../shared/i18n';
 
 const SHOW_ROWS = 500;
 const MAX_COLUMNS = 30;
 
-const stamp = (t: number) => new Date(t).toLocaleString('zh-CN', { hour12: false });
+const stamp = (ms: number) => new Date(ms).toLocaleString(lang() === 'en' ? 'en-US' : 'zh-CN', { hour12: false });
 const cell = (v: unknown) => (v === undefined || v === null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v));
 
 export function DatasetDialog({ name }: { name: string }) {
@@ -45,38 +46,39 @@ export function DatasetDialog({ name }: { name: string }) {
       <div className="flex h-full max-h-[720px] w-full max-w-[1100px] flex-col overflow-hidden rounded-lg border border-line bg-panel shadow-2xl">
         <div className="flex items-center gap-2 border-b border-line px-4 py-3">
           <Database size={16} className="text-blue-400" />
-          <h2 className="text-[15px] font-semibold text-slate-100">数据集「{name}」</h2>
+          <h2 className="text-[15px] font-semibold text-slate-100">{t(`数据集「${name}」`, `Dataset "${name}"`)}</h2>
           <span className="text-[12px] text-slate-500">
-            共 {info?.rows ?? 0} 条{(info?.rows ?? 0) > SHOW_ROWS && `，显示最近 ${SHOW_ROWS} 条`}
+            {t(`共 ${info?.rows ?? 0} 条`, `${info?.rows ?? 0} record${info?.rows === 1 ? '' : 's'}`)}
+            {(info?.rows ?? 0) > SHOW_ROWS && t(`，显示最近 ${SHOW_ROWS} 条`, `, showing the latest ${SHOW_ROWS}`)}
           </span>
           <div className="ml-3">
             <Segmented
               value={tab}
               onChange={(v: 'rows' | 'stats') => setTab(v)}
               options={[
-                { value: 'rows', label: '记录' },
-                { value: 'stats', label: '统计' },
+                { value: 'rows', label: t('记录', 'Records') },
+                { value: 'stats', label: t('统计', 'Stats') },
               ]}
             />
           </div>
           <Button className="ml-auto h-7 px-2.5" disabled={!info?.rows} onClick={() => void run(() => api().exportDataset(name))}>
             <Download size={14} />
-            导出 CSV
+            {t('导出 CSV', 'Export CSV')}
           </Button>
           <Button
             className="h-7 px-2.5"
             tone="danger"
             disabled={!info?.rows}
             onClick={() =>
-              confirm(`清空数据集「${name}」的全部 ${info?.rows ?? 0} 条记录？不可恢复。`) &&
-              (!info?.pack || confirm(`「${name}」属于包「${info.pack.name}」，所有引用这个包的方案共用这份数据，都会被清空。确定？`)) &&
+              confirm(t(`清空数据集「${name}」的全部 ${info?.rows ?? 0} 条记录？不可恢复。`, `Clear all ${info?.rows ?? 0} records in dataset "${name}"? This cannot be undone.`)) &&
+              (!info?.pack || confirm(t(`「${name}」属于包「${info.pack.name}」，所有引用这个包的方案共用这份数据，都会被清空。确定？`, `"${name}" belongs to pack "${info.pack.name}". Every scheme that uses this pack shares this data, and it will be cleared for all of them. Continue?`))) &&
               void run(() => api().clearDataset(name)).then(close)
             }
           >
             <Trash2 size={14} />
-            清空
+            {t('清空', 'Clear')}
           </Button>
-          <IconButton title="关闭（Esc）" onClick={close}>
+          <IconButton title={t('关闭（Esc）', 'Close (Esc)')} onClick={close}>
             <X size={16} />
           </IconButton>
         </div>
@@ -85,12 +87,12 @@ export function DatasetDialog({ name }: { name: string }) {
         ) : (
         <div className="min-h-0 flex-1 overflow-auto">
           {rows.length === 0 ? (
-            <p className="p-4 text-[12px] text-slate-500">暂无记录。</p>
+            <p className="p-4 text-[12px] text-slate-500">{t('暂无记录。', 'No records yet.')}</p>
           ) : (
             <table className="w-max min-w-full border-collapse text-[12px]">
               <thead className="sticky top-0 bg-panel-2 text-left text-slate-400">
                 <tr>
-                  {['id', '时间', ...columns].map((c) => (
+                  {['id', t('时间', 'Time'), ...columns].map((c) => (
                     <th key={c} className="border-b border-line px-2.5 py-1.5 font-medium whitespace-nowrap">
                       {c}
                     </th>
@@ -101,7 +103,7 @@ export function DatasetDialog({ name }: { name: string }) {
                 {rows.map((r) => (
                   <tr key={r.id} className="hover:bg-white/5">
                     <td className="border-b border-line/50 px-2.5 py-1 whitespace-nowrap text-slate-400">{r.id}</td>
-                    <td className="border-b border-line/50 px-2.5 py-1 whitespace-nowrap text-slate-400" title={r.up !== r.at ? `更新于 ${stamp(r.up)}` : undefined}>
+                    <td className="border-b border-line/50 px-2.5 py-1 whitespace-nowrap text-slate-400" title={r.up !== r.at ? t(`更新于 ${stamp(r.up)}`, `Updated ${stamp(r.up)}`) : undefined}>
                       {stamp(r.at)}
                     </td>
                     {columns.map((c) => {

@@ -4,6 +4,7 @@ import type { AppConfig, OcrMode } from '../../shared/types';
 import type { ComputeJob } from '../compute/runtime';
 import type { ScriptHost } from '../browser/scripts';
 import type { RuntimeData } from '../runtime-data';
+import { t } from '../../shared/i18n';
 
 /** 一次运行期间步骤执行所需的一切 */
 export interface RunContext {
@@ -35,7 +36,7 @@ export type StepComputeJob = Omit<ComputeJob, 'id' | 'account'>;
 
 export class StopError extends Error {
   constructor() {
-    super('已停止');
+    super(t('已停止', 'Stopped'));
   }
 }
 
@@ -48,12 +49,12 @@ export async function sleep(ctx: RunContext, ms: number): Promise<number> {
     const slice = Math.min(remaining, 200);
     await new Promise<void>((resolve, reject) => {
       if (ctx.signal.aborted) return reject(new StopError());
-      const t = setTimeout(() => {
+      const timer = setTimeout(() => {
         ctx.signal.removeEventListener('abort', onAbort);
         resolve();
       }, slice);
       const onAbort = () => {
-        clearTimeout(t);
+        clearTimeout(timer);
         reject(new StopError());
       };
       ctx.signal.addEventListener('abort', onAbort, { once: true });
@@ -87,7 +88,7 @@ export async function poll<T>(
     const r = await fn();
     ctx.progress?.();
     if (r.ok) return r.value;
-    if (Date.now() >= deadline) throw new StepTimeoutError(`等待超时（${timeoutMs}ms）：${r.reason}`);
+    if (Date.now() >= deadline) throw new StepTimeoutError(t(`等待超时（${timeoutMs}ms）：${r.reason}`, `Timed out after ${timeoutMs}ms: ${r.reason}`));
     deadline += await sleep(ctx, intervalMs);
   }
 }

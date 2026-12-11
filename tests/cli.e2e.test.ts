@@ -11,6 +11,7 @@ import { EXPORT_FORMAT } from '../shared/scheme-file';
 import type { AppConfig } from '../shared/types';
 import { demoConfig } from './fixtures/demo-config';
 import { startFixtures, type FixtureServers } from './fixtures/server';
+import { envVar } from '../shared/brand';
 import { appEnv } from './helpers/app-env';
 
 let fx: FixtureServers;
@@ -55,6 +56,26 @@ function loginCheck(host: string): AppConfig {
     ],
   };
 }
+
+/** 输出里的中文片段都应来自方案本身（流程名、步骤名等用户内容），其余文字是英文 */
+function chineseNotFrom(text: string, ...sources: unknown[]): string[] {
+  const own = JSON.stringify(sources);
+  return [...new Set(text.match(/[\u4e00-\u9fff]+/g) ?? [])].filter((s) => !own.includes(s));
+}
+
+describe('英文', () => {
+  it('用法说明、运行输出与报告都是英文', async () => {
+    expect(chineseNotFrom((await cli([], { [envVar('LANG')]: 'en' })).out)).toEqual([]);
+    const config = demoConfig(fx.host);
+    const file = await schemeFile('演示', config);
+    const report = join(dir, 'en');
+    const r = await cli(['run', file, '--report', report], { [envVar('LANG')]: 'en' });
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).toContain('Running flow "登录领奖"');
+    expect(chineseNotFrom(r.out, config, '演示')).toEqual([]);
+    for (const f of ['report.html', 'junit.xml']) expect(chineseNotFrom(await readFile(join(report, f), 'utf8'), config, '演示'), f).toEqual([]);
+  }, 60_000);
+});
 
 describe('命令行 run', () => {
   it('通过：退出码 0，写出 HTML / JSON / JUnit 报告', async () => {

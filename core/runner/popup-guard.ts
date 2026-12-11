@@ -6,6 +6,7 @@ import type { PopupOverride, PopupRule } from '../../shared/types';
 import { sleep, StopError, type RunContext } from './context';
 import { humanized, humanPress } from './humanize';
 import { checkCondition, clickAt, locateTarget } from './targets';
+import { t } from '../../shared/i18n';
 
 /** 同一规则两次触发的最小间隔，避免关闭无效时刷屏 */
 const COOLDOWN_MS = 1500;
@@ -38,23 +39,23 @@ export class PopupGuard {
       const name = rule.name || rule.id;
       try {
         if (rule.close.kind === 'key') {
-          if (!rule.close.key.trim()) throw new Error('未设置按键');
+          if (!rule.close.key.trim()) throw new Error(t('未设置按键', 'No key set'));
           if (humanized(this.ctx.config)) await humanPress(this.ctx, rule.close.key);
           else await this.ctx.page.keyboard.press(rule.close.key);
         } else {
           const at = await locateTarget(this.ctx, rule.close.target);
           if (!at.ok) {
-            this.ctx.log('warn', `识别到弹窗「${name}」，但关闭按钮不可点：${at.reason}`);
+            this.ctx.log('warn', t(`识别到弹窗「${name}」，但关闭按钮不可点：${at.reason}`, `Detected popup "${name}", but its close button can't be clicked: ${at.reason}`));
             continue;
           }
           await clickAt(this.ctx, at.value);
         }
         closed++;
-        this.ctx.log('info', `已关闭弹窗「${name}」`);
+        this.ctx.log('info', t(`已关闭弹窗「${name}」`, `Closed popup "${name}"`));
         await sleep(this.ctx, SETTLE_MS);
       } catch (e) {
         if (e instanceof StopError) throw e;
-        this.ctx.log('warn', `关闭弹窗「${name}」失败：${(e as Error).message.split('\n')[0]}`);
+        this.ctx.log('warn', t(`关闭弹窗「${name}」失败：${(e as Error).message.split('\n')[0]}`, `Failed to close popup "${name}": ${(e as Error).message.split('\n')[0]}`));
       }
     }
     return closed;

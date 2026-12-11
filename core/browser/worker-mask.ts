@@ -15,6 +15,7 @@
  */
 import { WebSocket, WebSocketServer, type RawData } from 'ws';
 import type { BrowserIdentity } from '../../shared/devices';
+import { t } from '../../shared/i18n';
 import { acceptLanguage, type Region } from '../../shared/network';
 import { fingerprintScript, type FingerprintMask } from './fingerprint-mask';
 
@@ -208,14 +209,14 @@ export class WorkerMask {
 
   private send(method: string, params: object = {}, sessionId?: string): Promise<unknown> {
     const upstream = this.upstream;
-    if (upstream?.readyState !== WebSocket.OPEN) return Promise.reject(new Error('调试连接已断开'));
+    if (upstream?.readyState !== WebSocket.OPEN) return Promise.reject(new Error(t('调试连接已断开', 'The debugging connection was lost')));
     const id = ++this.nextId;
     upstream.send(JSON.stringify({ id, method, params, sessionId }));
     return new Promise((resolve, reject) => this.pending.set(id, { resolve, reject }));
   }
 
   private failPending(): void {
-    for (const p of this.pending.values()) p.reject(new Error('调试连接已断开'));
+    for (const p of this.pending.values()) p.reject(new Error(t('调试连接已断开', 'The debugging connection was lost')));
     this.pending.clear();
   }
 

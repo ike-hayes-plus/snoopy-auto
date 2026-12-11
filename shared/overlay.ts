@@ -19,7 +19,8 @@ export type RecordedAction =
   | { action: 'input'; selector: string; label: string; value: string; secret: boolean }
   | { action: 'key'; key: 'Enter' | 'Escape' }
   /** 录不了的操作（下拉框、文件框等），界面提示用户手动补上 */
-  | { action: 'unsupported'; selector: string; label: string; what: string };
+  /** 录不了的操作：下拉框选择，或某种类型输入框的输入（inputType 如 date、file） */
+  | { action: 'unsupported'; selector: string; label: string; kind: 'select' | 'input'; inputType?: string };
 
 export interface RegionMarker {
   id: string;
@@ -65,7 +66,8 @@ export type ComponentStatuses = Record<string, ComponentStatus>;
 
 /** 注入脚本的接口，记在页面通道 kit 的 store.overlay 上 */
 export interface InjectApi {
-  setMode(mode: PickMode): void;
+  /** drawHint：画框模式下画布上的提示文字（注入脚本里用不了 t()，由主进程按当前语言传入） */
+  setMode(mode: PickMode, drawHint?: string): void;
   /** 更新本 frame 的标记，返回各标记目标是否就绪（元素存在且尺寸非 0） */
   setMarkers(markers: FrameMarkers): Record<string, boolean>;
   selectorFor(el: Element): string;

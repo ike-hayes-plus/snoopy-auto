@@ -1,20 +1,23 @@
 /**
  * 运行数据的取值与比较（主进程判断条件、界面预览共用）。
  */
+import { t } from './i18n';
 
 export const DATA_OPS = ['exists', 'equals', 'contains', 'regex', 'gt', 'gte', 'lt', 'lte'] as const;
 export type DataOp = (typeof DATA_OPS)[number];
 
-export const DATA_OP_LABEL: Record<DataOp, string> = {
-  exists: '存在',
-  equals: '等于',
-  contains: '包含',
-  regex: '匹配正则',
-  gt: '大于',
-  gte: '大于等于',
-  lt: '小于',
-  lte: '小于等于',
-};
+export function dataOpLabel(): Record<DataOp, string> {
+  return {
+    exists: t('存在', 'exists'),
+    equals: t('等于', 'equals'),
+    contains: t('包含', 'contains'),
+    regex: t('匹配正则', 'matches regex'),
+    gt: t('大于', 'greater than'),
+    gte: t('大于等于', 'greater than or equal to'),
+    lt: t('小于', 'less than'),
+    lte: t('小于等于', 'less than or equal to'),
+  };
+}
 
 /** 数据名：不含空白、点、花括号（点用于字段路径，花括号用于 {{data.xxx}} 引用） */
 export const DATA_KEY_PATTERN = /^[^\s.{}]{1,64}$/;
@@ -52,7 +55,7 @@ export function matchValue(v: unknown, op: DataOp, expected: string): boolean {
       try {
         re = new RegExp(expected);
       } catch (e) {
-        throw new InvalidPatternError(`正则无效：${(e as Error).message}`);
+        throw new InvalidPatternError(t(`正则无效：${(e as Error).message}`, `Invalid regex: ${(e as Error).message}`));
       }
       return re.test(toText(v));
     }
@@ -67,7 +70,7 @@ export function matchValue(v: unknown, op: DataOp, expected: string): boolean {
 
 /** 日志里展示的值（截断） */
 export function preview(v: unknown, max = 120): string {
-  if (v === undefined) return '（无）';
-  const t = toText(v);
-  return t.length > max ? `${t.slice(0, max)}…` : t;
+  if (v === undefined) return t('（无）', '(none)');
+  const s = toText(v);
+  return s.length > max ? `${s.slice(0, max)}…` : s;
 }

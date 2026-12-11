@@ -25,6 +25,7 @@ import { DatasetRouter } from './datasets';
 import { ReportRecorder } from './report';
 import { FlowRunner } from './runner/flow-runner';
 import { RuntimeData } from './runtime-data';
+import { t } from '../shared/i18n';
 
 /** 方案、参数有问题，没开始运行 */
 export class UsageError extends Error {}
@@ -75,33 +76,46 @@ export function prepareRun(opts: RunOptions): PreparedRun {
   const base = comp.config;
 
   const own = base.flows.filter((f) => packOf(f.id) === null);
-  const list = base.flows.map((f) => (f.name ? `${f.name}（${f.id}）` : f.id)).join('、') || '（没有流程）';
+  const list = base.flows.map((f) => (f.name ? t(`${f.name}（${f.id}）`, `${f.name} (${f.id})`) : f.id)).join(t('、', ', ')) || t('（没有流程）', '(no flows)');
   let flow;
   if (opts.flow === undefined) {
-    if (own.length !== 1) throw new UsageError(`方案有 ${own.length} 个流程，用 --flow 指定运行哪个：${list}`);
+    if (own.length !== 1) throw new UsageError(t(`方案有 ${own.length} 个流程，用 --flow 指定运行哪个：${list}`, `The scheme has ${own.length} flow${own.length === 1 ? '' : 's'}; use --flow to pick one: ${list}`));
     flow = own[0]!;
   } else {
     const byName = base.flows.filter((f) => f.name === opts.flow);
     flow = base.flows.find((f) => f.id === opts.flow) ?? (byName.length === 1 ? byName[0] : undefined);
-    if (!flow) throw new UsageError(byName.length > 1 ? `有 ${byName.length} 个流程叫「${opts.flow}」，用 id 指定：${list}` : `没有流程「${opts.flow}」：${list}`);
+    if (!flow) {
+      throw new UsageError(
+        byName.length > 1
+          ? t(`有 ${byName.length} 个流程叫「${opts.flow}」，用 id 指定：${list}`, `${byName.length} flows are named "${opts.flow}"; specify one by id: ${list}`)
+          : t(`没有流程「${opts.flow}」：${list}`, `No flow "${opts.flow}": ${list}`),
+      );
+    }
   }
 
   let account: Account | null;
   if (opts.account !== undefined) {
     account = base.accounts.find((a) => a.name === opts.account) ?? base.accounts.find((a) => a.id === opts.account) ?? null;
-    if (!account) throw new UsageError(`没有账号「${opts.account}」：${base.accounts.map((a) => a.name || a.id).join('、') || '（方案没有账号）'}`);
+    if (!account) {
+      const all = base.accounts.map((a) => a.name || a.id).join(t('、', ', ')) || t('（方案没有账号）', '(the scheme has no accounts)');
+      throw new UsageError(t(`没有账号「${opts.account}」：${all}`, `No account "${opts.account}": ${all}`));
+    }
   } else account = resolveAccount(base.accounts, null);
 
   const names = new Set(base.variables.map(nameOf));
-  const known = [...names].filter(Boolean).join('、') || '（方案没有变量）';
-  for (const n of Object.keys(opts.vars ?? {})) if (!names.has(n)) throw new UsageError(`--var：没有变量「${n}」。方案里的变量：${known}`);
+  const known = [...names].filter(Boolean).join(t('、', ', ')) || t('（方案没有变量）', '(the scheme has no variables)');
+  for (const n of Object.keys(opts.vars ?? {})) {
+    if (!names.has(n)) throw new UsageError(t(`--var：没有变量「${n}」。方案里的变量：${known}`, `--var: no variable "${n}". Variables in the scheme: ${known}`));
+  }
   const columns = new Set((opts.rows ?? []).flatMap((r) => Object.keys(r)));
-  for (const n of columns) if (!names.has(n)) throw new UsageError(`数据文件的列「${n}」不是方案里的变量。方案里的变量：${known}`);
+  for (const n of columns) {
+    if (!names.has(n)) throw new UsageError(t(`数据文件的列「${n}」不是方案里的变量。方案里的变量：${known}`, `Column "${n}" in the data file is not a variable in the scheme. Variables in the scheme: ${known}`));
+  }
 
   const tree = callTree(base, flow.id);
   if (tree.error) throw new UsageError(tree.error);
   const blocking = blockingIssues(comp, tree.flowIds);
-  if (blocking.length) throw new UsageError(`包的配置有问题：${blocking.map((i) => i.message).join('；')}`);
+  if (blocking.length) throw new UsageError(t(`包的配置有问题：${blocking.map((i) => i.message).join('；')}`, `Pack configuration problems: ${blocking.map((i) => i.message).join('; ')}`));
 
   const datasets = new DatasetRouter(join(opts.stateDir, 'datasets'));
   datasets.setRouting({ schemeId: 'scheme', owners: datasetOwners(comp.packs), packNames: new Map(comp.packs.map((p) => [p.pack.id, p.pack.name || p.pack.id])) });
@@ -154,7 +168,7 @@ async function runOnce({ opts, base, flowId, flowName, account: initial, row, da
     return cfg;
   };
   const emit = (e: LogEntry) => {
-    const tagged = base.accounts.length && account ? { ...e, message: `[${account.name || '未命名账号'}] ${e.message}` } : e;
+    const tagged = base.accounts.length && account ? { ...e, message: `[${account.name || t('未命名账号', 'Unnamed account')}] ${e.message}` } : e;
     recorder.log(tagged);
     opts.onLog(tagged);
   };
@@ -177,19 +191,33 @@ async function runOnce({ opts, base, flowId, flowName, account: initial, row, da
   const open = async () => {
     const settings = config().browser;
     const plan = resolveNetwork(settings.network);
-    if (settings.kind === 'builtin') log('info', '方案设置的是内置浏览器，命令行用本机 Chrome 运行');
+    if (settings.kind === 'builtin') log('info', t('方案设置的是内置浏览器，命令行用本机 Chrome 运行', 'The scheme is set to the built-in browser; the command line runs it in local Chrome'));
     const s = await launchChrome(settings, { headless: opts.headless, seed: `${opts.file.name}/${account?.id ?? ''}`, proxy: plan.proxy, region: regionOf(plan, null) });
     session = s;
-    log('info', `浏览器已启动（${settings.pageMode === 'h5' ? 'H5' : 'Web'} 模式，${settings.viewport.width}×${settings.viewport.height}${plan.proxy ? `，代理 ${plan.proxy.server}` : '，直连'}${opts.headless ? '，无窗口' : ''}）`);
+    const mode = settings.pageMode === 'h5' ? 'H5' : 'Web';
+    const size = `${settings.viewport.width}×${settings.viewport.height}`;
+    log(
+      'info',
+      t(
+        `浏览器已启动（${mode} 模式，${size}${plan.proxy ? `，代理 ${plan.proxy.server}` : '，直连'}${opts.headless ? '，无窗口' : ''}）`,
+        `Browser started (${mode} mode, ${size}${plan.proxy ? `, proxy ${plan.proxy.server}` : ', direct'}${opts.headless ? ', headless' : ''})`,
+      ),
+    );
     if (plan.checkUrl) {
       const exit = await checkExit(s, { ...plan, checkUrl: plan.checkUrl });
       data.set(NETWORK_DATA_KEY, { ok: true, proxy: plan.proxy?.server ?? null, ...exit, at: Date.now() });
-      log('info', `出口 IP ${exit.ip}（${exit.country || '未知地区'}${exit.timezone ? `，${exit.timezone}` : ''}）`);
+      log(
+        'info',
+        t(
+          `出口 IP ${exit.ip}（${exit.country || '未知地区'}${exit.timezone ? `，${exit.timezone}` : ''}）`,
+          `Exit IP ${exit.ip} (${exit.country || 'unknown region'}${exit.timezone ? `, ${exit.timezone}` : ''})`,
+        ),
+      );
     }
     await attach(s);
     if (settings.url.trim()) {
       const r = interpolate(settings.url, config().variables);
-      if (r.missing.length) throw new Error(`起始网址的变量未定义：${r.missing.join('、')}`);
+      if (r.missing.length) throw new Error(t(`起始网址的变量未定义：${r.missing.join('、')}`, `Undefined variables in the start URL: ${r.missing.join(', ')}`));
       await s.page.goto(r.text, { waitUntil: 'domcontentloaded' });
     }
   };
@@ -210,19 +238,19 @@ async function runOnce({ opts, base, flowId, flowName, account: initial, row, da
     recoverPage: (reason) =>
       (recovering ??= (async () => {
         const s = session;
-        if (!s) throw new Error('浏览器未打开');
+        if (!s) throw new Error(t('浏览器未打开', 'Browser is not open'));
         const url = s.page.url();
-        log('warn', `${reason}，正在恢复页面…`);
+        log('warn', t(`${reason}，正在恢复页面…`, `${reason}; recovering the page…`));
         if (!s.crashed) await s.kill();
         await s.recover(url);
         await attach(s);
-        log('info', `页面已恢复：${s.page.url()}`);
+        log('info', t(`页面已恢复：${s.page.url()}`, `Page recovered: ${s.page.url()}`));
       })().finally(() => (recovering = null))),
     getConfig: config,
     getAccountId: () => account?.id ?? null,
     switchAccount: async (id) => {
       const next = base.accounts.find((a) => a.id === id);
-      if (!next) throw new Error(`账号不存在（${id}）`);
+      if (!next) throw new Error(t(`账号不存在（${id}）`, `Account not found (${id})`));
       await close();
       data.clear();
       account = next;
@@ -245,7 +273,7 @@ async function runOnce({ opts, base, flowId, flowName, account: initial, row, da
     await runner.start(flowId);
     return recorder.finish({ stopped: opts.signal.aborted });
   } catch (e) {
-    const message = (e as Error).message.split('\n')[0] ?? '未知错误';
+    const message = (e as Error).message.split('\n')[0] ?? t('未知错误', 'Unknown error');
     if (opts.signal.aborted) return recorder.finish({ stopped: true });
     // 执行器中止时已记过日志；打开浏览器、出口检查等没开始运行的错误在这里记
     if (runner.getState().error === undefined) log('error', message);

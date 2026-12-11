@@ -5,6 +5,7 @@
 import { randomBytes } from 'node:crypto';
 import type { Frame, Page } from 'playwright-core';
 import { z } from 'zod';
+import { t } from '../../shared/i18n';
 import { BRIDGE_BINDING, deliverResult, KIT_GLOBAL, pageBridge, PLAYWRIGHT_GLOBALS } from '../../shared/page-bridge';
 
 /** 取 kit 的暗号：每次启动应用随机生成，页面猜不到 */
@@ -52,7 +53,7 @@ export class PageBridge {
     let value: unknown;
     try {
       const handler = this.handlers.get(ch);
-      if (!handler) throw new Error(`页面通道「${ch}」未注册`);
+      if (!handler) throw new Error(t(`页面通道「${ch}」未注册`, `Page channel "${ch}" is not registered`));
       value = await handler(frame, payload);
     } catch (e) {
       ok = false;

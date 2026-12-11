@@ -3,6 +3,7 @@
  */
 import { z } from 'zod';
 import type { LogLevel } from '../../shared/ipc';
+import { t } from '../../shared/i18n';
 import { MAX_LIST, type Datasets } from '../datasets';
 import type { RuntimeData } from '../runtime-data';
 
@@ -23,9 +24,9 @@ const CallSchema = z.discriminatedUnion('op', [
 
 export function handleHostCall(deps: HostCallDeps, script: string, op: unknown, args: unknown): unknown {
   const p = CallSchema.safeParse({ ...(typeof args === 'object' && args ? args : {}), op });
-  if (!p.success) throw new Error('计算脚本调用参数不正确');
+  if (!p.success) throw new Error(t('计算脚本调用参数不正确', 'Invalid compute script call arguments'));
   const call = p.data;
-  const tag = `[计算「${script || '未命名'}」]`;
+  const tag = t(`[计算「${script || '未命名'}」]`, `[Compute "${script || 'unnamed'}"]`);
   try {
     if (call.op === 'log') {
       deps.log(call.level, `${tag} ${call.text}`);
@@ -33,12 +34,12 @@ export function handleHostCall(deps: HostCallDeps, script: string, op: unknown, 
     }
     if (call.op === 'set') {
       const data = deps.getData();
-      if (!data) throw new Error('运行数据不可用（请先打开浏览器）');
+      if (!data) throw new Error(t('运行数据不可用（请先打开浏览器）', 'Runtime data is unavailable (open the browser first)'));
       data.set(call.key, call.value, call.ttl);
       return undefined;
     }
     const store = deps.getDatasets();
-    if (!store) throw new Error('数据集不可用');
+    if (!store) throw new Error(t('数据集不可用', 'Datasets are unavailable'));
     switch (call.op) {
       case 'list':
         return store.rows(call.name, call.limit ?? 100).map((r) => r.row);

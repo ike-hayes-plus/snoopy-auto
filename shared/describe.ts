@@ -1,146 +1,199 @@
 /**
- * 步骤、条件、目标的中文描述。界面与执行日志共用。
+ * 步骤、条件、目标的文字描述。界面与执行日志共用。
  */
-import { DATA_OP_LABEL, type DataOp } from './data-match';
+import { dataOpLabel, type DataOp } from './data-match';
+import { t } from './i18n';
 import type { AppConfig, Condition, Step, StepType, Target } from './types';
 
 type Lookup = Pick<AppConfig, 'domComponents' | 'canvasRegions'> & Partial<Pick<AppConfig, 'scripts' | 'flows'>>;
 
-export const STEP_TYPE_LABEL: Record<StepType, string> = {
-  navigate: '打开网页',
-  click: '点击',
-  input: '输入',
-  wait: '等待条件',
-  assert: '断言',
-  sleep: '延时',
-  pressKey: '按键',
-  screenshot: '截图',
-  injectScript: '注入脚本',
-  waitData: '等待数据更新',
-  clearData: '清空数据',
-  readText: '识别文字',
-  scroll: '滚动',
-  compute: '运行计算脚本',
-  clickPlan: '执行点击计划',
-  runFlow: '调用子流程',
-};
+export function stepTypeLabel(): Record<StepType, string> {
+  return {
+    navigate: t('打开网页', 'Open page'),
+    click: t('点击', 'Click'),
+    input: t('输入', 'Input'),
+    wait: t('等待条件', 'Wait for condition'),
+    assert: t('断言', 'Assert'),
+    sleep: t('延时', 'Delay'),
+    pressKey: t('按键', 'Press key'),
+    screenshot: t('截图', 'Screenshot'),
+    injectScript: t('注入脚本', 'Inject script'),
+    waitData: t('等待数据更新', 'Wait for data update'),
+    clearData: t('清空数据', 'Clear data'),
+    readText: t('识别文字', 'Read text (OCR)'),
+    scroll: t('滚动', 'Scroll'),
+    compute: t('运行计算脚本', 'Run compute script'),
+    clickPlan: t('执行点击计划', 'Run click plan'),
+    runFlow: t('调用子流程', 'Call sub-flow'),
+  };
+}
 
 /** 运行数据比较的描述：round.status 等于 open */
 export function describeDataMatch(m: { key: string; path: string; op: DataOp; value: string }): string {
-  const name = `${m.key || '（未填写）'}${m.path ? `.${m.path}` : ''}`;
-  return `${name} ${DATA_OP_LABEL[m.op]}${m.op === 'exists' ? '' : ` ${m.value}`}`;
+  const name = `${m.key || t('（未填写）', '(not set)')}${m.path ? `.${m.path}` : ''}`;
+  return `${name} ${dataOpLabel()[m.op]}${m.op === 'exists' ? '' : ` ${m.value}`}`;
 }
 
-export const CONDITION_KIND_LABEL: Record<Condition['kind'], string> = {
-  domVisible: 'DOM 可见',
-  domText: 'DOM 文字 / 值 / 属性',
-  domCount: 'DOM 个数',
-  domState: 'DOM 状态',
-  urlMatch: '网址匹配',
-  canvasReady: 'Canvas 就绪',
-  regionColor: 'Canvas 区域颜色',
-  regionImage: 'Canvas 区域图像',
-  regionText: 'Canvas 区域文字',
-  data: '运行数据',
-  script: '页面脚本为真',
-};
+export function conditionKindLabel(): Record<Condition['kind'], string> {
+  return {
+    domVisible: t('DOM 可见', 'DOM visible'),
+    domText: t('DOM 文字 / 值 / 属性', 'DOM text / value / attribute'),
+    domCount: t('DOM 个数', 'DOM count'),
+    domState: t('DOM 状态', 'DOM state'),
+    urlMatch: t('网址匹配', 'URL match'),
+    canvasReady: t('Canvas 就绪', 'Canvas ready'),
+    regionColor: t('Canvas 区域颜色', 'Canvas region color'),
+    regionImage: t('Canvas 区域图像', 'Canvas region image'),
+    regionText: t('Canvas 区域文字', 'Canvas region text'),
+    data: t('运行数据', 'Runtime data'),
+    script: t('页面脚本为真', 'Page script is true'),
+  };
+}
 
-export const OCR_MODE_LABEL = { digits: '数字', eng: '英文', chi_sim: '中文' } as const;
+export function ocrModeLabel() {
+  return { digits: t('数字', 'digits'), eng: t('英文', 'English text'), chi_sim: t('中文', 'Chinese text') } as const;
+}
 
-export const DOM_STATE_LABEL = { enabled: '可用', checked: '已勾选', editable: '可编辑', focused: '有焦点' } as const;
+export function domStateLabel() {
+  return {
+    enabled: t('可用', 'enabled'),
+    checked: t('已勾选', 'checked'),
+    editable: t('可编辑', 'editable'),
+    focused: t('有焦点', 'focused'),
+  } as const;
+}
 
 export function domLabel(cfg: Lookup, id: string): string {
-  if (!id) return '（未选择 DOM）';
-  return `DOM「${cfg.domComponents.find((x) => x.id === id)?.name || '已删除'}」`;
+  if (!id) return t('（未选择 DOM）', '(no DOM selected)');
+  const name = cfg.domComponents.find((x) => x.id === id)?.name || t('已删除', 'deleted');
+  return t(`DOM「${name}」`, `DOM "${name}"`);
 }
 
 export function regionLabel(cfg: Lookup, id: string): string {
-  if (!id) return '（未选择区域）';
-  return `Canvas「${cfg.canvasRegions.find((x) => x.id === id)?.name || '已删除'}」`;
+  if (!id) return t('（未选择区域）', '(no region selected)');
+  const name = cfg.canvasRegions.find((x) => x.id === id)?.name || t('已删除', 'deleted');
+  return t(`Canvas「${name}」`, `Canvas "${name}"`);
 }
 
-export function targetLabel(cfg: Lookup, t: Target): string {
-  return t.kind === 'dom' ? domLabel(cfg, t.componentId) : regionLabel(cfg, t.regionId);
+export function targetLabel(cfg: Lookup, target: Target): string {
+  return target.kind === 'dom' ? domLabel(cfg, target.componentId) : regionLabel(cfg, target.regionId);
+}
+
+function matchOp(mode: 'equals' | 'contains' | 'regex'): string {
+  return { equals: t('等于', 'equals'), contains: t('包含', 'contains'), regex: t('匹配', 'matches') }[mode];
 }
 
 export function describeCondition(cfg: Lookup, c: Condition): string {
-  const not = c.negate ? '非 ' : '';
+  const not = c.negate ? t('非 ', 'not ') : '';
   switch (c.kind) {
     case 'domVisible':
-      return `${not}${domLabel(cfg, c.componentId)} 可见`;
+      return t(`${not}${domLabel(cfg, c.componentId)} 可见`, `${not}${domLabel(cfg, c.componentId)} visible`);
     case 'domText': {
-      const op = { equals: '等于', contains: '包含', regex: '匹配' }[c.matchMode];
-      const what = c.read === 'value' ? '的值' : c.read === 'attr' ? `的属性 ${c.attr || '（未填）'}` : ' 文本';
-      return `${not}${domLabel(cfg, c.componentId)}${what}${op}「${c.pattern}」`;
+      const op = matchOp(c.matchMode);
+      const dom = domLabel(cfg, c.componentId);
+      const attr = c.attr || t('（未填）', '(not set)');
+      const what = c.read === 'value' ? t('的值', ' value') : c.read === 'attr' ? t(`的属性 ${attr}`, ` attribute ${attr}`) : t(' 文本', ' text');
+      return t(`${not}${dom}${what}${op}「${c.pattern}」`, `${not}${dom}${what} ${op} "${c.pattern}"`);
     }
-    case 'domCount':
-      return `${not}${domLabel(cfg, c.componentId)} 个数${{ eq: '等于', gte: '至少', lte: '至多' }[c.op]} ${c.count}`;
+    case 'domCount': {
+      const op = { eq: t('等于', 'equals'), gte: t('至少', 'is at least'), lte: t('至多', 'is at most') }[c.op];
+      const dom = domLabel(cfg, c.componentId);
+      return t(`${not}${dom} 个数${op} ${c.count}`, `${not}${dom} count ${op} ${c.count}`);
+    }
     case 'domState':
-      return `${not}${domLabel(cfg, c.componentId)} ${DOM_STATE_LABEL[c.state]}`;
-    case 'urlMatch':
-      return `${not}网址匹配 ${c.binding.pattern || '（任意）'}`;
-    case 'canvasReady':
-      return `${not}${regionLabel(cfg, c.regionId)} 画布就绪`;
-    case 'regionImage':
-      return `${not}画面里有 ${regionLabel(cfg, c.regionId)} 的图像`;
-    case 'regionText': {
-      const op = { equals: '等于', contains: '包含', regex: '匹配' }[c.matchMode];
-      return `${not}${regionLabel(cfg, c.regionId)} 识别出的${OCR_MODE_LABEL[c.mode]}${op}「${c.pattern}」`;
+      return `${not}${domLabel(cfg, c.componentId)} ${domStateLabel()[c.state]}`;
+    case 'urlMatch': {
+      const pattern = c.binding.pattern || t('（任意）', '(any)');
+      return t(`${not}网址匹配 ${pattern}`, `${not}URL matches ${pattern}`);
     }
-    case 'regionColor':
-      return `${not}${regionLabel(cfg, c.regionId)} 颜色接近 ${c.color || '（未设置）'}（≥${Math.round(c.minRatio * 100)}%）`;
+    case 'canvasReady':
+      return t(`${not}${regionLabel(cfg, c.regionId)} 画布就绪`, `${not}${regionLabel(cfg, c.regionId)} canvas ready`);
+    case 'regionImage':
+      return t(`${not}画面里有 ${regionLabel(cfg, c.regionId)} 的图像`, `${not}image of ${regionLabel(cfg, c.regionId)} on screen`);
+    case 'regionText': {
+      const op = matchOp(c.matchMode);
+      const region = regionLabel(cfg, c.regionId);
+      const mode = ocrModeLabel()[c.mode];
+      return t(`${not}${region} 识别出的${mode}${op}「${c.pattern}」`, `${not}${region} OCR ${mode} ${op} "${c.pattern}"`);
+    }
+    case 'regionColor': {
+      const region = regionLabel(cfg, c.regionId);
+      const color = c.color || t('（未设置）', '(not set)');
+      const pct = Math.round(c.minRatio * 100);
+      return t(`${not}${region} 颜色接近 ${color}（≥${pct}%）`, `${not}${region} color close to ${color} (≥${pct}%)`);
+    }
     case 'data':
-      return `${not}数据 ${describeDataMatch(c)}`;
-    case 'script':
-      return `${not}脚本 ${c.expression || '（空）'}`;
+      return t(`${not}数据 ${describeDataMatch(c)}`, `${not}data ${describeDataMatch(c)}`);
+    case 'script': {
+      const expr = c.expression || t('（空）', '(empty)');
+      return t(`${not}脚本 ${expr}`, `${not}script ${expr}`);
+    }
   }
 }
 
 export function describeStep(cfg: Lookup, step: Step): string {
   switch (step.type) {
     case 'navigate':
-      return `打开网页 ${step.url}`;
+      return t(`打开网页 ${step.url}`, `Open page ${step.url}`);
     case 'click':
-      return `点击 ${targetLabel(cfg, step.target)}`;
+      return t(`点击 ${targetLabel(cfg, step.target)}`, `Click ${targetLabel(cfg, step.target)}`);
     case 'input':
-      return `输入到 ${domLabel(cfg, step.componentId)}`;
+      return t(`输入到 ${domLabel(cfg, step.componentId)}`, `Input into ${domLabel(cfg, step.componentId)}`);
     case 'wait':
-      return `等待 ${describeCondition(cfg, step.condition)}`;
+      return t(`等待 ${describeCondition(cfg, step.condition)}`, `Wait for ${describeCondition(cfg, step.condition)}`);
     case 'assert':
-      return `断言 ${describeCondition(cfg, step.condition)}`;
+      return t(`断言 ${describeCondition(cfg, step.condition)}`, `Assert ${describeCondition(cfg, step.condition)}`);
     case 'sleep':
-      return step.maxDurationMs > step.durationMs ? `随机延时 ${step.durationMs}–${step.maxDurationMs}ms` : `延时 ${step.durationMs}ms`;
+      return step.maxDurationMs > step.durationMs
+        ? t(`随机延时 ${step.durationMs}–${step.maxDurationMs}ms`, `Random delay ${step.durationMs}–${step.maxDurationMs}ms`)
+        : t(`延时 ${step.durationMs}ms`, `Delay ${step.durationMs}ms`);
     case 'scroll': {
-      const where = step.containerId ? domLabel(cfg, step.containerId) : '页面';
-      const dir = step.distance >= 0 ? `向下 ${step.distance}px` : `向上 ${-step.distance}px`;
-      return step.until ? `滚动${where}${dir}，直到 ${describeCondition(cfg, step.until)}（最多 ${step.maxTimes} 次）` : `滚动${where}${dir}`;
+      const where = step.containerId ? domLabel(cfg, step.containerId) : t('页面', 'page');
+      const dir = step.distance >= 0 ? t(`向下 ${step.distance}px`, `down ${step.distance}px`) : t(`向上 ${-step.distance}px`, `up ${-step.distance}px`);
+      if (!step.until) return t(`滚动${where}${dir}`, `Scroll ${where} ${dir}`);
+      const until = describeCondition(cfg, step.until);
+      return t(
+        `滚动${where}${dir}，直到 ${until}（最多 ${step.maxTimes} 次）`,
+        `Scroll ${where} ${dir} until ${until} (at most ${step.maxTimes} time${step.maxTimes === 1 ? '' : 's'})`,
+      );
     }
     case 'pressKey':
-      return `按键 ${step.key}`;
+      return t(`按键 ${step.key}`, `Press key ${step.key}`);
     case 'screenshot':
-      return '截图';
+      return t('截图', 'Screenshot');
     case 'waitData': {
-      const cond = step.op !== 'exists' || step.path ? `，且 ${describeDataMatch(step)}` : '';
-      return `等待数据 ${step.key || '（未填写）'} 更新${cond}${step.consume ? '（取用后删除）' : ''}`;
+      const key = step.key || t('（未填写）', '(not set)');
+      const cond = step.op !== 'exists' || step.path ? t(`，且 ${describeDataMatch(step)}`, `, and ${describeDataMatch(step)}`) : '';
+      const consume = step.consume ? t('（取用后删除）', ' (delete after use)') : '';
+      return t(`等待数据 ${key} 更新${cond}${consume}`, `Wait for data ${key} to update${cond}${consume}`);
     }
     case 'clearData':
-      return step.key ? `清空数据 ${step.key}` : '清空全部运行数据';
-    case 'readText':
-      return `识别 ${regionLabel(cfg, step.regionId)} 的${OCR_MODE_LABEL[step.mode]} → ${step.saveAs || '（未填写数据名）'}`;
-    case 'compute': {
-      if (!step.scriptId) return '运行计算脚本（未选择）';
-      const name = cfg.scripts?.find((s) => s.id === step.scriptId)?.name || '已删除';
-      return `运行计算脚本「${name}」${step.saveAs ? ` → ${step.saveAs}` : ''}`;
+      return step.key ? t(`清空数据 ${step.key}`, `Clear data ${step.key}`) : t('清空全部运行数据', 'Clear all runtime data');
+    case 'readText': {
+      const region = regionLabel(cfg, step.regionId);
+      const mode = ocrModeLabel()[step.mode];
+      const saveAs = step.saveAs || t('（未填写数据名）', '(no data name)');
+      return t(`识别 ${region} 的${mode} → ${saveAs}`, `OCR ${mode} from ${region} → ${saveAs}`);
     }
-    case 'clickPlan':
-      return `执行点击计划 ${step.key || '（未填写）'}${step.path ? `.${step.path}` : ''}`;
+    case 'compute': {
+      if (!step.scriptId) return t('运行计算脚本（未选择）', 'Run compute script (none selected)');
+      const name = cfg.scripts?.find((s) => s.id === step.scriptId)?.name || t('已删除', 'deleted');
+      const saveAs = step.saveAs ? ` → ${step.saveAs}` : '';
+      return t(`运行计算脚本「${name}」${saveAs}`, `Run compute script "${name}"${saveAs}`);
+    }
+    case 'clickPlan': {
+      const key = `${step.key || t('（未填写）', '(not set)')}${step.path ? `.${step.path}` : ''}`;
+      return t(`执行点击计划 ${key}`, `Run click plan ${key}`);
+    }
     case 'injectScript': {
-      if (!step.scriptId) return '注入脚本（未选择）';
-      return `注入脚本「${cfg.scripts?.find((s) => s.id === step.scriptId)?.name || '已删除'}」`;
+      if (!step.scriptId) return t('注入脚本（未选择）', 'Inject script (none selected)');
+      const name = cfg.scripts?.find((s) => s.id === step.scriptId)?.name || t('已删除', 'deleted');
+      return t(`注入脚本「${name}」`, `Inject script "${name}"`);
     }
     case 'runFlow': {
-      if (!step.flowId) return '调用子流程（未选择）';
-      return `调用子流程「${cfg.flows?.find((f) => f.id === step.flowId)?.name || '已删除'}」`;
+      if (!step.flowId) return t('调用子流程（未选择）', 'Call sub-flow (none selected)');
+      const name = cfg.flows?.find((f) => f.id === step.flowId)?.name || t('已删除', 'deleted');
+      return t(`调用子流程「${name}」`, `Call sub-flow "${name}"`);
     }
   }
 }

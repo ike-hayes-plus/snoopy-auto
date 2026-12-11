@@ -1,13 +1,14 @@
 import type { Account, Variable } from './types';
+import { t } from './i18n';
 
 const PLACEHOLDER = /\{\{\s*([^{}]+?)\s*\}\}/g;
 
 /** 变量名的问题（无法引用或会被忽略）；没问题返回 undefined */
 export function variableNameIssue(variables: readonly Variable[], index: number): string | undefined {
   const name = variables[index]?.name.trim() ?? '';
-  if (!name) return '变量名为空，无法引用';
-  if (/[{}]/.test(name)) return '变量名不能包含 { 或 }，否则无法引用';
-  if (variables.findIndex((v) => v.name.trim() === name) < index) return `与前面的变量重名，引用 {{${name}}} 时取前面那个`;
+  if (!name) return t('变量名为空，无法引用', "Variable name is empty and can't be referenced");
+  if (/[{}]/.test(name)) return t('变量名不能包含 { 或 }，否则无法引用', "Variable name can't contain { or }, or it can't be referenced");
+  if (variables.findIndex((v) => v.name.trim() === name) < index) return t(`与前面的变量重名，引用 {{${name}}} 时取前面那个`, `Same name as an earlier variable; {{${name}}} refers to the earlier one`);
   return undefined;
 }
 

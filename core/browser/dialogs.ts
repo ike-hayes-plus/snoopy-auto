@@ -13,14 +13,18 @@
 import type { Dialog, Disposable, Page } from 'playwright-core';
 import { z } from 'zod';
 import type { LogLevel } from '../../shared/ipc';
+import { t } from '../../shared/i18n';
 import type { NativeDialogSettings } from '../../shared/types';
 import { BRIDGE_JS, type PageBridge } from './page-bridge';
 
-const TYPE_LABEL: Record<string, string> = {
-  alert: '提示框',
-  confirm: '确认框',
-  prompt: '输入框',
-};
+function typeLabel(type: string): string | undefined {
+  const labels: Record<string, string> = {
+    alert: t('提示框', 'alert'),
+    confirm: t('确认框', 'confirm dialog'),
+    prompt: t('输入框', 'prompt dialog'),
+  };
+  return labels[type];
+}
 
 const ReportSchema = z.object({ type: z.enum(['alert', 'confirm', 'prompt']), message: z.string() });
 
@@ -93,12 +97,18 @@ export class DialogGuard {
   private report(type: string, message: string): void {
     const { policy } = this.getSettings();
     const text = message.replace(/\s+/g, ' ').trim().slice(0, 200);
-    const what = `页面弹出${TYPE_LABEL[type] ?? '对话框'}${text ? `「${text}」` : ''}`;
+    const label = typeLabel(type) ?? t('对话框', 'dialog');
+    const what = t(`页面弹出${label}${text ? `「${text}」` : ''}`, `The page showed a${label === 'alert' ? 'n' : ''} ${label}${text ? ` "${text}"` : ''}`);
     if (policy === 'fail') {
       this.failure = what;
-      this.onLog('warn', `${what}，已取消并视为步骤失败`);
+      this.onLog('warn', t(`${what}，已取消并视为步骤失败`, `${what}; canceled it and failed the step`));
     } else {
-      this.onLog('info', type === 'alert' ? `${what}，已关闭` : `${what}，已点${policy === 'accept' ? '确定' : '取消'}`);
+      this.onLog(
+        'info',
+        type === 'alert'
+          ? t(`${what}，已关闭`, `${what}; closed it`)
+          : t(`${what}，已点${policy === 'accept' ? '确定' : '取消'}`, `${what}; clicked ${policy === 'accept' ? 'OK' : 'Cancel'}`),
+      );
     }
   }
 

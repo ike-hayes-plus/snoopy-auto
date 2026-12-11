@@ -3,13 +3,14 @@
  * 用截图而非 getImageData：WebGL（未保留绘制缓冲）与跨域图片污染的画布都读不到像素，截图总能拿到用户看到的颜色。
  */
 import { PNG } from 'pngjs';
+import { t } from '../../shared/i18n';
 
 /** 最多采样的像素数，大区域按步长抽样 */
 const MAX_SAMPLES = 20_000;
 
 export function parseHex(hex: string): [number, number, number] {
   const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
-  if (!m) throw new Error(`颜色格式不正确：${hex}`);
+  if (!m) throw new Error(t(`颜色格式不正确：${hex}`, `Invalid color format: ${hex}`));
   const n = Number.parseInt(m[1]!, 16);
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 }

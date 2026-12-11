@@ -9,11 +9,12 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createWorker, PSM, type Worker } from 'tesseract.js';
 import type { LogLevel } from '../shared/ipc';
+import { t } from '../shared/i18n';
 import type { OcrMode } from '../shared/types';
 import { decodePng, encodePng, resize, type Image } from './runner/template-match';
 
 const LANG: Record<OcrMode, string> = { digits: 'eng', eng: 'eng', chi_sim: 'chi_sim' };
-const LANG_NAME: Record<string, string> = { eng: '英文', chi_sim: '中文' };
+const langName = (l: string): string => ({ eng: t('英文', 'English'), chi_sim: t('中文', 'Chinese') })[l] ?? l;
 const DIGITS = '0123456789.,:-+%/';
 /** 放大到高度至少这么多像素（tesseract 字高 20–40 像素时最准） */
 const MIN_HEIGHT = 90;
@@ -72,18 +73,20 @@ export class OcrEngine {
         await mkdir(this.cacheDir, { recursive: true });
         const langs = LANG[mode].split('+');
         const missing = langs.filter((l) => !existsSync(join(this.cacheDir, `${l}.traineddata`)));
-        if (missing.length) this.log('info', `首次使用${missing.map((l) => LANG_NAME[l] ?? l).join('、')}文字识别，正在下载识别模型…`);
+        if (missing.length) this.log('info', t(`首次使用${missing.map(langName).join('、')}文字识别，正在下载识别模型…`, `First use of ${missing.map(langName).join(', ')} OCR; downloading the recognition model…`));
         let worker: Worker;
         try {
           worker = await createWorker(langs, undefined, { cachePath: this.cacheDir });
         } catch (e) {
-          throw new Error(`文字识别初始化失败${missing.length ? '（下载识别模型需要能访问 cdn.jsdelivr.net）' : ''}：${String((e as Error)?.message ?? e)}`);
+          throw new Error(missing.length
+            ? t(`文字识别初始化失败（下载识别模型需要能访问 cdn.jsdelivr.net）：${String((e as Error)?.message ?? e)}`, `OCR initialization failed (downloading the recognition model requires access to cdn.jsdelivr.net): ${String((e as Error)?.message ?? e)}`)
+            : t(`文字识别初始化失败：${String((e as Error)?.message ?? e)}`, `OCR initialization failed: ${String((e as Error)?.message ?? e)}`));
         }
         await worker.setParameters({
           tessedit_pageseg_mode: mode === 'digits' ? PSM.SINGLE_LINE : PSM.SINGLE_BLOCK,
           ...(mode === 'digits' ? { tessedit_char_whitelist: DIGITS } : {}),
         });
-        if (missing.length) this.log('info', '识别模型已下载');
+        if (missing.length) this.log('info', t('识别模型已下载', 'Recognition model downloaded'));
         return worker;
       })();
       w.catch(() => this.workers.delete(mode));

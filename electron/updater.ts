@@ -15,6 +15,7 @@ import { app, net, shell } from 'electron';
 import type { AppUpdater } from 'electron-updater';
 import { envVar, RELEASES_URL } from '../shared/brand';
 import type { LogLevel, UpdateState } from '../shared/ipc';
+import { t } from '../shared/i18n';
 import { isNewer, MAC_INSTALL_SCRIPT, macBundleOf, macZip, parseFeed, sha512, unpackMacApp } from './update-core';
 
 const FEED = (process.env[envVar('UPDATE_URL')] || `${RELEASES_URL}/latest/download`).replace(/\/+$/, '');
@@ -74,7 +75,7 @@ export class Updater {
       else await this.checkFeed(keep, manual);
     } catch (e) {
       const error = (e as Error).message;
-      this.log('warn', `检查更新失败：${error}`);
+      this.log('warn', t(`检查更新失败：${error}`, `Update check failed: ${error}`));
       // 已经下载好的新版本不受影响
       if (keep) this.set({ ...keep, checkedAt: Date.now() });
       else this.set({ status: 'error', error, percent: undefined, checkedAt: Date.now() });
@@ -86,7 +87,7 @@ export class Updater {
 
   /** 重启并换成新版本 */
   async install(): Promise<void> {
-    if (this.state.status !== 'ready') throw new Error('还没有下载好的新版本');
+    if (this.state.status !== 'ready') throw new Error(t('还没有下载好的新版本', 'No new version has been downloaded yet'));
     if (this.kind === 'nsis') return this.nsisUpdater!.quitAndInstall(true, true);
     await this.macTarget(); // 先确认能替换，不能就别退出
     this.installMacOnQuit(true);
@@ -110,22 +111,22 @@ export class Updater {
 
   private async checkFeed(keep: UpdateState | null, manual: boolean): Promise<void> {
     const res = await net.fetch(`${FEED}/${this.kind === 'mac' ? 'latest-mac.yml' : 'latest.yml'}`, { cache: 'no-store' });
-    if (!res.ok) throw new Error(`获取版本信息失败（HTTP ${res.status}）`);
+    if (!res.ok) throw new Error(t(`获取版本信息失败（HTTP ${res.status}）`, `Failed to fetch version info (HTTP ${res.status})`));
     const feed = parseFeed(await res.text());
     const now = Date.now();
     if (!isNewer(feed.version, this.state.current)) {
-      if (manual) this.log('info', `已是最新版本 ${this.state.current}`);
+      if (manual) this.log('info', t(`已是最新版本 ${this.state.current}`, `Already up to date (${this.state.current})`));
       return this.set({ status: 'idle', version: undefined, checkedAt: now });
     }
     if (keep?.version === feed.version) return this.set({ ...keep, checkedAt: now });
     if (this.kind === 'manual') {
-      this.log('info', `发现新版本 ${feed.version}（当前 ${this.state.current}），请到下载页下载`);
+      this.log('info', t(`发现新版本 ${feed.version}（当前 ${this.state.current}），请到下载页下载`, `New version ${feed.version} available (current ${this.state.current}); get it from the download page`));
       return this.set({ status: 'available', version: feed.version, checkedAt: now });
     }
 
     // Mac：下载、校验、解压
     const file = macZip(feed, process.arch);
-    this.log('info', `发现新版本 ${feed.version}（当前 ${this.state.current}），开始下载`);
+    this.log('info', t(`发现新版本 ${feed.version}（当前 ${this.state.current}），开始下载`, `New version ${feed.version} available (current ${this.state.current}), downloading`));
     this.set({ status: 'downloading', version: feed.version, percent: 0, error: undefined, checkedAt: now });
     this.macApp = null;
     const dir = join(this.updatesDir, feed.version);
@@ -133,16 +134,16 @@ export class Updater {
     await mkdir(dir, { recursive: true });
     const zip = join(dir, 'update.zip');
     await this.download(new URL(file.url, `${FEED}/`).href, zip, file.size);
-    if ((await sha512(zip)) !== file.sha512) throw new Error('下载的更新包校验不通过（文件不完整或被改过），稍后会重新下载');
+    if ((await sha512(zip)) !== file.sha512) throw new Error(t('下载的更新包校验不通过（文件不完整或被改过），稍后会重新下载', 'The downloaded update failed verification (incomplete or modified); it will be downloaded again later'));
     this.macApp = await unpackMacApp(zip, dir, feed.version);
     await rm(zip, { force: true });
-    this.log('info', `新版本 ${feed.version} 已下载，点“重启更新”或下次退出时安装`);
+    this.log('info', t(`新版本 ${feed.version} 已下载，点“重启更新”或下次退出时安装`, `Version ${feed.version} downloaded; click "Restart to update" or it installs next time you quit`));
     this.set({ status: 'ready', percent: 100 });
   }
 
   private async download(url: string, file: string, size?: number): Promise<void> {
     const res = await net.fetch(url, { cache: 'no-store' });
-    if (!res.ok || !res.body) throw new Error(`下载更新包失败（HTTP ${res.status}）`);
+    if (!res.ok || !res.body) throw new Error(t(`下载更新包失败（HTTP ${res.status}）`, `Failed to download the update (HTTP ${res.status})`));
     const total = Number(res.headers.get('content-length')) || size || 0;
     let got = 0;
     let shown = 0;
@@ -164,11 +165,16 @@ export class Updater {
   /** 要替换的应用；放在不能替换的位置、没有写权限时说明原因 */
   private async macTarget(): Promise<string> {
     const target = process.env[envVar('UPDATE_APP')] || (app.isPackaged ? macBundleOf(process.execPath) : null);
-    if (!target) throw new Error('开发版不能安装更新');
+    if (!target) throw new Error(t('开发版不能安装更新', "Development builds can't install updates"));
     try {
       await access(dirname(target), constants.W_OK);
     } catch {
-      throw new Error(`没有权限替换 ${target}：请把应用放到「应用程序」文件夹，或用管理员账号登录后再更新`);
+      throw new Error(
+        t(
+          `没有权限替换 ${target}：请把应用放到「应用程序」文件夹，或用管理员账号登录后再更新`,
+          `No permission to replace ${target}: move the app to the Applications folder, or log in with an administrator account and update again`,
+        ),
+      );
     }
     return target;
   }
@@ -187,7 +193,7 @@ export class Updater {
       spawn('/bin/sh', [script, String(process.pid), target, this.macApp, relaunch ? '1' : '0'], { detached: true, stdio: 'ignore' }).unref();
     } catch (e) {
       this.macInstalled = false;
-      this.log('error', `安装更新失败：${(e as Error).message}`);
+      this.log('error', t(`安装更新失败：${(e as Error).message}`, `Failed to install the update: ${(e as Error).message}`));
     }
   }
 
@@ -196,15 +202,15 @@ export class Updater {
     const r = await u.checkForUpdates();
     const now = Date.now();
     if (!r?.isUpdateAvailable) {
-      if (manual) this.log('info', `已是最新版本 ${this.state.current}`);
+      if (manual) this.log('info', t(`已是最新版本 ${this.state.current}`, `Already up to date (${this.state.current})`));
       return this.set({ status: 'idle', version: undefined, checkedAt: now });
     }
     const version = r.updateInfo.version;
     if (keep?.version === version) return this.set({ ...keep, checkedAt: now });
-    this.log('info', `发现新版本 ${version}（当前 ${this.state.current}），开始下载`);
+    this.log('info', t(`发现新版本 ${version}（当前 ${this.state.current}），开始下载`, `New version ${version} available (current ${this.state.current}), downloading`));
     this.set({ status: 'downloading', version, percent: 0, error: undefined, checkedAt: now });
     await u.downloadUpdate();
-    this.log('info', `新版本 ${version} 已下载，点“重启更新”或下次退出时安装`);
+    this.log('info', t(`新版本 ${version} 已下载，点“重启更新”或下次退出时安装`, `Version ${version} downloaded; click "Restart to update" or it installs next time you quit`));
     this.set({ status: 'ready', percent: 100 });
   }
 

@@ -62,7 +62,7 @@ export function createRecorder(emit: (a: RecordedAction) => void, isOverlay: (el
     const el = e.target;
     if (isTextField(el)) commitInput(el);
     else if (el instanceof HTMLSelectElement || (el instanceof HTMLInputElement && (el.type === 'file' || el.type === 'range' || el.type === 'color'))) {
-      emit({ action: 'unsupported', selector: selectorFor(el), label: labelOf(el), what: el instanceof HTMLSelectElement ? '下拉框选择' : `${el.type} 输入` });
+      emit({ action: 'unsupported', selector: selectorFor(el), label: labelOf(el), ...(el instanceof HTMLSelectElement ? { kind: 'select' } : { kind: 'input', inputType: el.type }) });
     }
   };
 

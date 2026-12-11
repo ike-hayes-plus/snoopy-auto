@@ -21,7 +21,7 @@ import type { SchemeMeta, WorkspaceState } from '../shared/ipc';
 import { createDefaultConfig, type AppConfig, type Pack } from '../shared/types';
 import { mapSecrets, SecretBox } from './secrets';
 import { EXPORT_FORMAT, parseSchemeFile, type SchemeFileData } from '../shared/scheme-file';
-import { parseLang, type Lang } from '../shared/i18n';
+import { parseLang, t, type Lang } from '../shared/i18n';
 
 const INDEX_FILE = 'app.json';
 const SCHEMES_DIR = 'schemes';
@@ -45,7 +45,7 @@ export async function readSchemeFile(path: string): Promise<SchemeFile> {
   try {
     json = JSON.parse(await readFile(path, 'utf8'));
   } catch (e) {
-    throw new Error(`无法读取方案文件：${(e as Error).message}`);
+    throw new Error(t(`无法读取方案文件：${(e as Error).message}`, `Can't read scheme file: ${(e as Error).message}`));
   }
   return { ...parseSchemeFile(json), path };
 }
@@ -56,7 +56,7 @@ const exists = (file: string) => access(file).then(() => true, () => false);
 
 function cleanName(name: string): string {
   const n = name.replace(/\s+/g, ' ').trim().slice(0, MAX_NAME);
-  if (!n) throw new Error('方案名称不能为空');
+  if (!n) throw new Error(t('方案名称不能为空', 'Scheme name cannot be empty'));
   return n;
 }
 
@@ -97,13 +97,13 @@ export class Workspace {
         const backup = join(dataDir, `app.invalid-${stamp()}.json`);
         await rename(indexFile, backup);
         const ws = await Workspace.rebuild(dataDir, box);
-        return { workspace: ws, issue: `方案列表文件损坏，已按 schemes 目录重建（原文件备份到 ${backup}），方案名称需重新设置` };
+        return { workspace: ws, issue: t(`方案列表文件损坏，已按 schemes 目录重建（原文件备份到 ${backup}），方案名称需重新设置`, `The scheme list file was corrupted and has been rebuilt from the schemes folder (original backed up to ${backup}); scheme names need to be set again`) };
       }
     }
 
     // 首次使用：建一个空白的默认方案
     const id = newId();
-    const ws = new Workspace(dataDir, box, { version: 1, activeId: id, schemes: [{ id, name: '默认方案' }] });
+    const ws = new Workspace(dataDir, box, { version: 1, activeId: id, schemes: [{ id, name: t('默认方案', 'Default scheme') }] });
     await ws.save(id, createDefaultConfig(), false);
     await ws.persist();
     return { workspace: ws };
@@ -115,12 +115,12 @@ export class Workspace {
     const ids = files.map((f) => /^([a-z0-9]{6,32})\.json$/.exec(f)?.[1]).filter((x): x is string => !!x);
     if (!ids.length) {
       const id = newId();
-      const ws = new Workspace(dataDir, box, { version: 1, activeId: id, schemes: [{ id, name: '默认方案' }] });
+      const ws = new Workspace(dataDir, box, { version: 1, activeId: id, schemes: [{ id, name: t('默认方案', 'Default scheme') }] });
       await ws.save(id, createDefaultConfig(), false);
       await ws.persist();
       return ws;
     }
-    const ws = new Workspace(dataDir, box, { version: 1, activeId: ids[0]!, schemes: ids.map((id, i) => ({ id, name: `方案 ${i + 1}` })) });
+    const ws = new Workspace(dataDir, box, { version: 1, activeId: ids[0]!, schemes: ids.map((id, i) => ({ id, name: t(`方案 ${i + 1}`, `Scheme ${i + 1}`) })) });
     await ws.persist();
     return ws;
   }
@@ -141,12 +141,12 @@ export class Workspace {
 
   meta(id: string): SchemeMeta {
     const m = this.index.schemes.find((s) => s.id === id);
-    if (!SCHEME_ID.test(id) || !m) throw new Error('方案不存在');
+    if (!SCHEME_ID.test(id) || !m) throw new Error(t('方案不存在', 'Scheme does not exist'));
     return m;
   }
 
   file(id: string): string {
-    if (!SCHEME_ID.test(id)) throw new Error('方案 id 不合法');
+    if (!SCHEME_ID.test(id)) throw new Error(t('方案 id 不合法', 'Invalid scheme id'));
     return join(this.dataDir, SCHEMES_DIR, `${id}.json`);
   }
 
@@ -186,7 +186,7 @@ export class Workspace {
   /** 删除非当前方案：文件改名保留 */
   async remove(id: string): Promise<void> {
     this.meta(id);
-    if (id === this.index.activeId) throw new Error('不能删除当前方案，请先切换到其他方案');
+    if (id === this.index.activeId) throw new Error(t('不能删除当前方案，请先切换到其他方案', "Can't delete the current scheme; switch to another scheme first"));
     const file = this.file(id);
     if (await exists(file)) await rename(file, file.replace(/\.json$/, `.deleted-${stamp()}.json`));
     this.index.schemes = this.index.schemes.filter((s) => s.id !== id);
@@ -208,7 +208,7 @@ export class Workspace {
 
   /** 导入为新方案（方案带的包不在这里装） */
   async importFrom(file: SchemeFile): Promise<SchemeMeta> {
-    return this.create(file.name || basename(file.path).replace(/(\.scheme)?\.json$/i, '') || '导入的方案', file.config);
+    return this.create(file.name || basename(file.path).replace(/(\.scheme)?\.json$/i, '') || t('导入的方案', 'Imported scheme'), file.config);
   }
 
   private uniqueName(name: string, exceptId?: string): string {

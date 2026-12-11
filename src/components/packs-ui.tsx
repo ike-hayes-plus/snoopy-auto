@@ -3,6 +3,7 @@
  */
 import { AlertTriangle, Copy, Download, FolderOpen, Package, Plus, Trash2, X } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
+import { t } from '../../shared/i18n';
 import type { PackIssue } from '../../shared/packs';
 import { PACK_ID, type AppConfig, type PackInfo, type Variable } from '../../shared/types';
 import { api } from '../lib/api';
@@ -67,8 +68,8 @@ export function VariableValue({
     const choices = v.kind === 'select' ? (v.options ?? []) : libraryChoices(view, v.prefix ?? '');
     return (
       <Select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}>
-        <option value="">{placeholder || '（请选择）'}</option>
-        {value && !choices.includes(value) && <option value={value}>{value}（不在可选项里）</option>}
+        <option value="">{placeholder || t('（请选择）', '(Select)')}</option>
+        {value && !choices.includes(value) && <option value={value}>{t(`${value}（不在可选项里）`, `${value} (not among the options)`)}</option>}
         {choices.map((c) => (
           <option key={c} value={c}>
             {c}
@@ -98,20 +99,22 @@ export function IssuesButton({ issues }: { issues: readonly PackIssue[] }) {
   const errors = issues.filter((i) => i.level === 'error').length;
   return (
     <span className="relative">
-      <button type="button" aria-label="包的问题" onClick={() => setOpen((o) => !o)}>
+      <button type="button" aria-label={t('包的问题', 'Pack issues')} onClick={() => setOpen((o) => !o)}>
         <Badge tone={errors ? 'red' : 'amber'}>
           <AlertTriangle size={11} />
-          {issues.length} 个问题
+          {t(`${issues.length} 个问题`, `${issues.length} issue${issues.length === 1 ? '' : 's'}`)}
         </Badge>
       </button>
       {open && (
         <div className="absolute top-7 left-0 z-40 w-[420px] space-y-1 rounded-md border border-line bg-panel p-2 shadow-xl" onMouseLeave={() => setOpen(false)}>
           {issues.map((i, k) => (
             <p key={k} className={cx('text-[12px] leading-snug', i.level === 'error' ? 'text-red-300' : 'text-amber-300')}>
-              {i.level === 'error' ? '错误' : '提示'}：{i.message}
+              {i.level === 'error' ? t('错误', 'Error') : t('提示', 'Note')}
+              {t('：', ': ')}
+              {i.message}
             </p>
           ))}
-          <p className="pt-1 text-[11px] text-slate-500">错误会在运行到相关流程前拦下；提示不影响运行。</p>
+          <p className="pt-1 text-[11px] text-slate-500">{t('错误会在运行到相关流程前拦下；提示不影响运行。', 'Errors stop the run before the affected flow starts; notes do not affect running.')}</p>
         </div>
       )}
     </span>
@@ -137,35 +140,58 @@ export function PacksManager({ onEdit }: { onEdit(): void }) {
   const byId = new Map(packs.map((p) => [p.pack.id, p]));
   const name = (id: string) => byId.get(id)?.pack.name || id;
   const unreferenced = packs.filter((p) => !config.packs.some((r) => r.id === p.pack.id));
-  const idIssue = newId && !PACK_ID.test(newId) ? '只能用小写字母、数字和 -，以字母或数字开头' : byId.has(newId) ? '已有这个 id' : null;
+  const idIssue =
+    newId && !PACK_ID.test(newId)
+      ? t('只能用小写字母、数字和 -，以字母或数字开头', 'Only lowercase letters, digits and -, starting with a letter or digit')
+      : byId.has(newId)
+        ? t('已有这个 id', 'This id already exists')
+        : null;
 
   const copy = async (from: PackInfo) => {
     await flush();
     const id = freeId(from.pack.id, new Set(packs.map((p) => p.pack.id)));
-    const changed = await run(() => api().copyPack(from.pack.id, id, `${from.pack.name || from.pack.id}（副本）`));
+    const changed = await run(() => api().copyPack(from.pack.id, id, t(`${from.pack.name || from.pack.id}（副本）`, `${from.pack.name || from.pack.id} (copy)`)));
     // 当前方案引用着原包时，主进程已改为引用副本并保存：重新载入方案
     if (changed) await applyScheme(() => api().loadConfig());
   };
 
-  if (editingPack) return <p className="text-[12px] text-slate-500">正在编辑包「{editingPack.pack.name}」，返回方案后再管理包。</p>;
+  if (editingPack)
+    return (
+      <p className="text-[12px] text-slate-500">
+        {t(`正在编辑包「${editingPack.pack.name}」，返回方案后再管理包。`, `Editing pack "${editingPack.pack.name}"; go back to the scheme to manage packs.`)}
+      </p>
+    );
   return (
     <div className="space-y-3">
       <div className="space-y-1.5">
-        <h3 className="text-[13px] font-semibold text-slate-200">当前方案引用的包</h3>
-        {config.packs.length === 0 && <p className="text-[12px] text-slate-500">还没有引用包。引用后，包里的脚本、组件、流程等会出现在各列表里（只读），流程可以用“调用子流程”调用它们。</p>}
+        <h3 className="text-[13px] font-semibold text-slate-200">{t('当前方案引用的包', 'Packs used by this scheme')}</h3>
+        {config.packs.length === 0 && (
+          <p className="text-[12px] text-slate-500">
+            {t(
+              '还没有引用包。引用后，包里的脚本、组件、流程等会出现在各列表里（只读），流程可以用“调用子流程”调用它们。',
+              'No packs used yet. Once added, the pack\'s scripts, components, flows etc. appear in the lists (read-only), and flows can run them with "Call sub-flow".',
+            )}
+          </p>
+        )}
         {config.packs.map((ref, i) => (
           <div key={ref.id} className="space-y-1 rounded-md border border-line/70 bg-black/15 p-2">
             <div className="flex items-center gap-2">
               <PackBadge label={name(ref.id)} />
               <span className="font-mono text-[11px] text-slate-500">{ref.id}</span>
-              {!byId.has(ref.id) && <Badge tone="red">不存在</Badge>}
-              <IconButton className="ml-auto" title="移除引用" disabled={busy} onClick={() => update((d) => void d.packs.splice(i, 1))}>
+              {!byId.has(ref.id) && <Badge tone="red">{t('不存在', 'Missing')}</Badge>}
+              <IconButton className="ml-auto" title={t('移除引用', 'Remove')} disabled={busy} onClick={() => update((d) => void d.packs.splice(i, 1))}>
                 <X size={14} />
               </IconButton>
             </div>
-            <Field label="入口框架" hint="包里的东西在哪个 iframe 里：每行一层选择器，从外到内；留空为顶层页面（平台直接是游戏页面时）。">
+            <Field
+              label={t('入口框架', 'Entry frame')}
+              hint={t(
+                '包里的东西在哪个 iframe 里：每行一层选择器，从外到内；留空为顶层页面（平台直接是游戏页面时）。',
+                "The iframe the pack's content lives in: one selector per line, outermost first; empty means the top-level page (when the platform is the game page itself).",
+              )}
+            >
               <TextArea
-                aria-label={`包 ${ref.id} 的入口框架`}
+                aria-label={t(`包 ${ref.id} 的入口框架`, `Entry frame of pack ${ref.id}`)}
                 defaultValue={ref.framePath.join('\n')}
                 onBlur={(e) => update((d) => void (d.packs[i]!.framePath = e.target.value.split('\n').map((x) => x.trim()).filter(Boolean)))}
               />
@@ -173,8 +199,8 @@ export function PacksManager({ onEdit }: { onEdit(): void }) {
           </div>
         ))}
         {unreferenced.length > 0 && (
-          <Select aria-label="引用包" value="" disabled={busy} onChange={(e) => e.target.value && update((d) => void d.packs.push({ id: e.target.value, framePath: [] }))}>
-            <option value="">＋ 引用包…</option>
+          <Select aria-label={t('引用包', 'Add pack')} value="" disabled={busy} onChange={(e) => e.target.value && update((d) => void d.packs.push({ id: e.target.value, framePath: [] }))}>
+            <option value="">{t('＋ 引用包…', '+ Add pack…')}</option>
             {unreferenced.map((p) => (
               <option key={p.pack.id} value={p.pack.id}>
                 {p.pack.name || p.pack.id}
@@ -186,14 +212,17 @@ export function PacksManager({ onEdit }: { onEdit(): void }) {
 
       <div className="space-y-1.5">
         <div className="flex items-center gap-2">
-          <h3 className="text-[13px] font-semibold text-slate-200">全部包</h3>
+          <h3 className="text-[13px] font-semibold text-slate-200">{t('全部包', 'All packs')}</h3>
           <button
             type="button"
             className="ml-auto text-[11px] text-slate-400 hover:text-slate-200"
-            title="每个包是 packs 目录下的一个文件夹（pack.json + scripts/ 里的脚本文件），可以直接改文件、放进 git；把包文件夹放进来（如 git clone）或改了文件，应用会自动重新读入"
+            title={t(
+              '每个包是 packs 目录下的一个文件夹（pack.json + scripts/ 里的脚本文件），可以直接改文件、放进 git；把包文件夹放进来（如 git clone）或改了文件，应用会自动重新读入',
+              'Each pack is a folder in the packs directory (pack.json plus script files in scripts/). Edit the files directly or put them in git; the app reloads automatically when a pack folder is added (e.g. by git clone) or a file changes',
+            )}
             onClick={() => void run(() => api().openPackFolder())}
           >
-            打开 packs 目录
+            {t('打开 packs 目录', 'Open packs folder')}
           </button>
         </div>
         {packs.map((p) => (
@@ -212,8 +241,8 @@ export function PacksManager({ onEdit }: { onEdit(): void }) {
             </div>
             <Badge tone="green">{p.pack.version}</Badge>
             {p.source && (
-              <Button className="h-7 px-2" disabled={busy} title="从仓库拉取当前分支的新提交" onClick={() => void run(() => api().updatePack(p.pack.id))}>
-                更新
+              <Button className="h-7 px-2" disabled={busy} title={t('从仓库拉取当前分支的新提交', 'Pull new commits on the current branch from the repository')} onClick={() => void run(() => api().updatePack(p.pack.id))}>
+                {t('更新', 'Update')}
               </Button>
             )}
             <Button
@@ -224,19 +253,24 @@ export function PacksManager({ onEdit }: { onEdit(): void }) {
                 onEdit();
               }}
             >
-              编辑
+              {t('编辑', 'Edit')}
             </Button>
-            <IconButton title="打开包的文件夹（直接改文件，保存后自动重新读入）" onClick={() => void run(() => api().openPackFolder(p.pack.id))}>
+            <IconButton title={t('打开包的文件夹（直接改文件，保存后自动重新读入）', 'Open the pack folder (edit files directly; reloaded automatically on save)')} onClick={() => void run(() => api().openPackFolder(p.pack.id))}>
               <FolderOpen size={14} />
             </IconButton>
-            <IconButton title="复制（当前方案引用着它时改为引用副本）" disabled={busy} onClick={() => void copy(p)}>
+            <IconButton title={t('复制（当前方案引用着它时改为引用副本）', 'Duplicate (if this scheme uses it, it switches to the copy)')} disabled={busy} onClick={() => void copy(p)}>
               <Copy size={14} />
             </IconButton>
             <IconButton
-              title="删除"
+              title={t('删除', 'Delete')}
               disabled={busy}
               onClick={() =>
-                confirm(`删除包「${p.pack.name}」？\n引用它的方案会提示“包不存在”。文件夹会改名保留在 packs 目录中，可手动找回。`) && void run(() => api().deletePack(p.pack.id))
+                confirm(
+                  t(
+                    `删除包「${p.pack.name}」？\n引用它的方案会提示“包不存在”。文件夹会改名保留在 packs 目录中，可手动找回。`,
+                    `Delete pack "${p.pack.name}"?\nSchemes that use it will report "pack missing". The folder is renamed and kept in the packs directory, so it can be recovered by hand.`,
+                  ),
+                ) && void run(() => api().deletePack(p.pack.id))
               }
             >
               <Trash2 size={14} />
@@ -244,11 +278,11 @@ export function PacksManager({ onEdit }: { onEdit(): void }) {
           </div>
         ))}
         <div className="flex items-start gap-2">
-          <Field label="新包 id" error={idIssue}>
-            <Input aria-label="新包 id" className="w-36 font-mono" placeholder="shop-login" value={newId} onChange={(e) => setNewId(e.target.value.trim())} />
+          <Field label={t('新包 id', 'New pack id')} error={idIssue}>
+            <Input aria-label={t('新包 id', 'New pack id')} className="w-36 font-mono" placeholder="shop-login" value={newId} onChange={(e) => setNewId(e.target.value.trim())} />
           </Field>
-          <Field label="名称">
-            <Input aria-label="新包名称" placeholder="如：商城登录" value={newName} onChange={(e) => setNewName(e.target.value)} />
+          <Field label={t('名称', 'Name')}>
+            <Input aria-label={t('新包名称', 'New pack name')} placeholder={t('如：商城登录', 'e.g. Shop login')} value={newName} onChange={(e) => setNewName(e.target.value)} />
           </Field>
           <Button
             className="mt-5 shrink-0"
@@ -261,12 +295,18 @@ export function PacksManager({ onEdit }: { onEdit(): void }) {
             }}
           >
             <Plus size={14} />
-            新建包
+            {t('新建包', 'New pack')}
           </Button>
         </div>
         <div className="flex items-start gap-2">
-          <Field label="从 git 安装" hint="仓库根目录要有 pack.json。可在地址后加 #标签 固定版本（固定后不能“更新”，换版本要重新安装）；私有仓库要先在系统里配好 git 凭据。">
-            <Input aria-label="包的 git 仓库地址" className="font-mono" placeholder="https://github.com/someone/pack.git#v1.0.0" value={gitSpec} onChange={(e) => setGitSpec(e.target.value)} />
+          <Field
+            label={t('从 git 安装', 'Install from git')}
+            hint={t(
+              '仓库根目录要有 pack.json。可在地址后加 #标签 固定版本（固定后不能“更新”，换版本要重新安装）；私有仓库要先在系统里配好 git 凭据。',
+              'The repository root must contain pack.json. Append #tag to pin a version (pinned packs can\'t "Update"; reinstall to change versions); private repositories need git credentials set up on the system first.',
+            )}
+          >
+            <Input aria-label={t('包的 git 仓库地址', 'Pack git repository URL')} className="font-mono" placeholder="https://github.com/someone/pack.git#v1.0.0" value={gitSpec} onChange={(e) => setGitSpec(e.target.value)} />
           </Field>
           <Button
             className="mt-5 shrink-0"
@@ -276,7 +316,7 @@ export function PacksManager({ onEdit }: { onEdit(): void }) {
             }}
           >
             <Download size={14} />
-            安装
+            {t('安装', 'Install')}
           </Button>
         </div>
       </div>

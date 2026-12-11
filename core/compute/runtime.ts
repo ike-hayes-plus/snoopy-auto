@@ -12,6 +12,8 @@
  * 返回值经 JSON 转换后交回主进程；出错时返回错误信息（Electron 的 executeJavaScript 会丢掉异常详情）。
  */
 
+import type { Lang } from '../../shared/i18n';
+
 export interface ComputeJob {
   id: string;
   /** 计算脚本名（日志用） */
@@ -23,6 +25,8 @@ export interface ComputeJob {
   vars: Record<string, string>;
   account: string;
   observing: boolean;
+  /** 报错文字的语言（运行时在另一个环境里，用不了 t()）；宿主执行时填 */
+  lang?: Lang;
 }
 
 export type ComputeOutcome = { ok: true; value: unknown } | { ok: false; error: string };
@@ -47,6 +51,7 @@ function installRuntime(): void {
   // 宿主抛回的错误来自另一个环境，不能用 instanceof Error 判断
   const message = (e: unknown) => (e && typeof e === 'object' && 'message' in e ? String((e as { message: unknown }).message) : String(e));
   g.__computeRun = async (job) => {
+    const tr = (zh: string, en: string) => (job.lang === 'en' ? en : zh);
     // Electron 的 invoke 会给错误加上 "Error invoking remote method …" 前缀，去掉
     const host = (op: string, args: unknown) =>
       g.__computeHost(job.id, op, args).catch((e: unknown) => {
@@ -59,12 +64,19 @@ function installRuntime(): void {
     const warn = send('warn');
     const cache = new Map<string, unknown>();
     const loading: string[] = [];
+    /** 库加载出的错（已带库名），外层不再包一层 */
+    const libErrors = new WeakSet<object>();
+    const libError = (m: string) => {
+      const err = new Error(m);
+      libErrors.add(err);
+      return err;
+    };
     const lib = (name: string): unknown => {
       const key = String(name).trim();
       if (cache.has(key)) return cache.get(key);
       const code = Object.prototype.hasOwnProperty.call(job.libs, key) ? job.libs[key] : undefined;
-      if (code === undefined) throw new Error(`库「${key}」不存在（在脚本库中新建类型为“库”的脚本，名称与此一致）`);
-      if (loading.includes(key)) throw new Error(`库循环引用：${[...loading, key].join(' → ')}`);
+      if (code === undefined) throw libError(tr(`库「${key}」不存在（在脚本库中新建类型为“库”的脚本，名称与此一致）`, `Library "${key}" not found (create a script of type "Library" with this name in the script library)`));
+      if (loading.includes(key)) throw libError(tr(`库循环引用：${[...loading, key].join(' → ')}`, `Circular library reference: ${[...loading, key].join(' → ')}`));
       loading.push(key);
       try {
         const module = { exports: {} as unknown };
@@ -73,7 +85,7 @@ function installRuntime(): void {
         cache.set(key, value);
         return value;
       } catch (e) {
-        throw new Error(message(e).startsWith('库') ? message(e) : `库「${key}」出错：${message(e)}`);
+        throw e && typeof e === 'object' && libErrors.has(e) ? e : libError(tr(`库「${key}」出错：${message(e)}`, `Library "${key}" failed: ${message(e)}`));
       } finally {
         loading.pop();
       }

@@ -5,6 +5,7 @@
 import { ChevronDown, Menu } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button, cx, Toggle } from './ui';
+import { t } from '../../shared/i18n';
 
 export interface MoreMenuItem {
   label: string;
@@ -38,11 +39,11 @@ export function MoreMenu({ sections }: { sections: { title: string; className?: 
     <div ref={ref} className="relative">
       <Button className="h-7 px-2" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
         <Menu size={14} className="text-slate-400" />
-        更多
+        {t('更多', 'More')}
         <ChevronDown size={12} className="text-slate-500" />
       </Button>
       {open && (
-        <div role="menu" aria-label="更多" className="absolute top-full right-0 z-40 mt-1 w-[280px] rounded-lg border border-line bg-panel py-1 shadow-2xl">
+        <div role="menu" aria-label={t('更多', 'More')} className="absolute top-full right-0 z-40 mt-1 w-[280px] rounded-lg border border-line bg-panel py-1 shadow-2xl">
           {sections.map((s, i) => (
             <div key={s.title} className={cx('py-1', i > 0 && 'border-t border-line', s.className)}>
               <div className="px-3 pt-1 pb-1 text-[11px] text-slate-500">{s.title}</div>

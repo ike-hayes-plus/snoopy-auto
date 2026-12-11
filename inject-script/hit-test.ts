@@ -13,8 +13,10 @@ export interface HitPoint {
 export interface HitResult {
   /** point 处最上层的元素就是 el（或其后代） */
   hit: boolean;
-  /** 未命中时，挡在上面的元素描述 */
+  /** 未命中时，挡在上面的元素描述（标签、id、class）；没有元素时为空、outside 为 true */
   occluder?: string;
+  /** point 不在可视区域内 */
+  outside?: boolean;
   /** point 换算到 el 内容区的坐标；el 为 iframe 时即子文档视口坐标 */
   inner: HitPoint;
 }
@@ -28,19 +30,16 @@ export function hitTestElement(el: Element, point: HitPoint): HitResult {
   const top = el.ownerDocument.elementsFromPoint(point.x, point.y).find((e) => !e.hasAttribute('data-page-overlay'));
   const hit = !!top && (top === el || el.contains(top));
   let occluder: string | undefined;
-  if (!hit) {
-    if (!top) {
-      occluder = '（不在可视区域内）';
-    } else {
-      const cls = typeof top.className === 'string' ? top.className.trim().split(/\s+/).slice(0, 2).join('.') : '';
-      occluder = top.tagName.toLowerCase() + (top.id ? `#${top.id}` : '') + (cls ? `.${cls}` : '');
-    }
+  if (!hit && top) {
+    const cls = typeof top.className === 'string' ? top.className.trim().split(/\s+/).slice(0, 2).join('.') : '';
+    occluder = top.tagName.toLowerCase() + (top.id ? `#${top.id}` : '') + (cls ? `.${cls}` : '');
   }
   const rect = el.getBoundingClientRect();
   const style = getComputedStyle(el);
   return {
     hit,
     occluder,
+    outside: !hit && !top,
     inner: {
       x: point.x - rect.left - el.clientLeft - parseFloat(style.paddingLeft || '0'),
       y: point.y - rect.top - el.clientTop - parseFloat(style.paddingTop || '0'),

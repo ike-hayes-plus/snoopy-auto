@@ -11,17 +11,18 @@ import { useStore } from '../store';
 import { Curve, Tile } from './DatasetStatsView';
 import { setPackVariable, VariableValue } from './packs-ui';
 import { Button, cx, Toggle } from './ui';
+import { t } from '../../shared/i18n';
 
 const fmt = (v: number | null | undefined) => (v === null || v === undefined ? '—' : Math.abs(v) >= 1000 ? v.toFixed(0) : String(Math.round(v * 100) / 100));
 
 /** 运行数据预览是 JSON（过长时截断，解析不了就整体显示） */
 function readField(preview: string | undefined, path: string): string {
-  if (preview === undefined) return '未找到';
+  if (preview === undefined) return t('未找到', 'Not found');
   let value: unknown;
   try {
     value = JSON.parse(preview);
   } catch {
-    return path ? '（数据过长）' : preview;
+    return path ? t('（数据过长）', '(data too long)') : preview;
   }
   for (const k of path ? path.split('.') : []) value = value && typeof value === 'object' ? (value as Record<string, unknown>)[k] : undefined;
   return value === undefined ? '—' : typeof value === 'string' ? value : JSON.stringify(value);
@@ -43,27 +44,27 @@ function Stats({ stats: q }: { stats: NonNullable<Panel['sections'][number]['sta
     return () => void (live = false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [q.dataset, q.value, q.groupBy, q.filter?.field, q.filter?.value, version]);
-  if (!info) return <p className="text-[12px] text-slate-500">数据集「{q.dataset}」未找到</p>;
+  if (!info) return <p className="text-[12px] text-slate-500">{t(`数据集「${q.dataset}」未找到`, `Dataset "${q.dataset}" not found`)}</p>;
   if (error) return <p className="text-[12px] text-red-400">{error}</p>;
   if (!stats) return null;
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap gap-1.5">
-        <Tile title="记录" value={String(stats.matched)} />
+        <Tile title={t('记录', 'Records')} value={String(stats.matched)} />
         {stats.value && (
           <>
-            <Tile title={`${q.label || q.value} 合计`} value={fmt(stats.value.sum)} />
-            <Tile title="平均" value={fmt(stats.value.avg)} />
+            <Tile title={t(`${q.label || q.value} 合计`, `${q.label || q.value} total`)} value={fmt(stats.value.sum)} />
+            <Tile title={t('平均', 'Average')} value={fmt(stats.value.avg)} />
           </>
         )}
-        {stats.curve && <Tile title="最大回撤" value={fmt(stats.curve.maxDrawdown)} />}
+        {stats.curve && <Tile title={t('最大回撤', 'Max drawdown')} value={fmt(stats.curve.maxDrawdown)} />}
       </div>
       {stats.groups.length > 0 && q.groupBy && (
         <div className="space-y-0.5 text-[12px]">
           {stats.groups.slice(0, 8).map((g) => (
             <div key={g.key} className="flex gap-2 text-slate-300">
-              <span className="w-24 truncate text-slate-400">{g.key || '（空）'}</span>
-              <span className="tabular-nums">{g.rows} 条</span>
+              <span className="w-24 truncate text-slate-400">{g.key || t('（空）', '(empty)')}</span>
+              <span className="tabular-nums">{t(`${g.rows} 条`, `${g.rows} record${g.rows === 1 ? '' : 's'}`)}</span>
               {stats.value && <span className="ml-auto tabular-nums">{fmt(g.sum)}</span>}
             </div>
           ))}
@@ -107,7 +108,7 @@ function PanelView({ packId, panel }: { packId: string; panel: Panel }) {
         {v ? (
           <VariableValue variable={v} view={view} label={name} value={v.value} onChange={(value) => update((d) => setPackVariable(d, v, value))} />
         ) : (
-          <span className="text-[12px] text-slate-600">未找到</span>
+          <span className="text-[12px] text-slate-600">{t('未找到', 'Not found')}</span>
         )}
       </div>
     );
@@ -116,11 +117,11 @@ function PanelView({ packId, panel }: { packId: string; panel: Panel }) {
   /** 所选的库的参数：名称以“库名去掉前缀 + ·”开头的变量 */
   const params = (of: string) => {
     const selector = varByName(of);
-    if (!selector) return <p className="text-[12px] text-slate-600">变量「{of}」未找到</p>;
+    if (!selector) return <p className="text-[12px] text-slate-600">{t(`变量「${of}」未找到`, `Variable "${of}" not found`)}</p>;
     const chosen = selector.value.trim();
     const short = selector.prefix && chosen.startsWith(selector.prefix) ? chosen.slice(selector.prefix.length) : chosen;
     const list = short ? view.variables.filter((v) => v.name.trim().startsWith(`${short}·`)) : [];
-    if (!list.length) return <p className="text-[12px] text-slate-500">「{chosen || '（未选）'}」没有参数</p>;
+    if (!list.length) return <p className="text-[12px] text-slate-500">{t(`「${chosen || '（未选）'}」没有参数`, `"${chosen || '(none selected)'}" has no parameters`)}</p>;
     return list.map((v) => control(v.name.trim(), v.name.trim().slice(short.length + 1)));
   };
 
@@ -133,9 +134,9 @@ function PanelView({ packId, panel }: { packId: string; panel: Panel }) {
           {s.paramsOf && params(s.paramsOf)}
           {s.observeToggle && (
             <div className="flex items-center gap-2 text-[12.5px] text-slate-400">
-              <span className="w-24 shrink-0">观察模式</span>
-              <Toggle color="blue" checked={config.observeMode} label="观察模式" onChange={(v) => update((d) => void (d.observeMode = v))} />
-              <span className="text-[11px] text-slate-500">照常决策、记录，只是不点击</span>
+              <span className="w-24 shrink-0">{t('观察模式', 'Observe mode')}</span>
+              <Toggle color="blue" checked={config.observeMode} label={t('观察模式', 'Observe mode')} onChange={(v) => update((d) => void (d.observeMode = v))} />
+              <span className="text-[11px] text-slate-500">{t('照常决策、记录，只是不点击', 'Decides and records as usual, but does not click')}</span>
             </div>
           )}
           {s.readouts.map((r, k) => {
@@ -163,7 +164,7 @@ function PanelView({ packId, panel }: { packId: string; panel: Panel }) {
               key={i}
               tone={a.run === 'start' ? 'success' : a.run === 'stop' ? 'danger' : 'default'}
               disabled={(a.run === 'start' && (!idle || !flow)) || (a.run === 'stop' && idle)}
-              title={a.run === 'start' ? (flow ? `开始方案当前选中的流程「${flow.name}」` : '方案里还没有流程') : undefined}
+              title={a.run === 'start' ? (flow ? t(`开始方案当前选中的流程「${flow.name}」`, `Start the scheme's selected flow "${flow.name}"`) : t('方案里还没有流程', 'The scheme has no flows yet')) : undefined}
               onClick={() => void act(a)}
             >
               {a.label}
@@ -181,7 +182,7 @@ export function PackPanels() {
   const panels = composition.packs.filter((u) => u.pack.panel).map((u) => ({ id: u.pack.id, name: u.pack.name || u.pack.id, panel: u.pack.panel! }));
   const [selected, setSelected] = useState<string | null>(null);
   const current = panels.find((p) => p.id === selected) ?? panels[0];
-  if (!current) return <p className="px-4 text-[12px] text-slate-500">引用的包里没有操作面板。</p>;
+  if (!current) return <p className="px-4 text-[12px] text-slate-500">{t('引用的包里没有操作面板。', 'None of the referenced packs has a control panel.')}</p>;
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
       {panels.length > 1 && (

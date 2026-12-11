@@ -9,6 +9,7 @@ import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { AppConfig } from '../shared/types';
+import { t } from '../shared/i18n';
 
 const KEY_FILE = 'secret.key';
 const PREFIX = 'enc:';
@@ -21,7 +22,7 @@ export class SecretBox {
     const file = join(dataDir, KEY_FILE);
     try {
       const key = Buffer.from((await readFile(file, 'utf8')).trim(), 'base64');
-      if (key.length !== 32) throw new Error(`密钥文件 ${file} 已损坏`);
+      if (key.length !== 32) throw new Error(t(`密钥文件 ${file} 已损坏`, `Key file ${file} is corrupted`));
       return new SecretBox(key);
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
@@ -52,7 +53,7 @@ export class SecretBox {
       decipher.setAuthTag(raw.subarray(12, 28));
       return Buffer.concat([decipher.update(raw.subarray(28)), decipher.final()]).toString('utf8');
     } catch {
-      throw new Error(`密码无法解密：数据目录里的 ${KEY_FILE} 不是加密这份方案时用的密钥`);
+      throw new Error(t(`密码无法解密：数据目录里的 ${KEY_FILE} 不是加密这份方案时用的密钥`, `Can't decrypt secret: ${KEY_FILE} in the data folder is not the key this scheme was encrypted with`));
     }
   }
 }

@@ -6,6 +6,7 @@
 import { fileURLToPath } from 'node:url';
 import { BrowserWindow, ipcMain, session } from 'electron';
 import { handleHostCall, type HostCallDeps } from '../core/compute/host-calls';
+import { lang, t } from '../shared/i18n';
 import { RUNTIME_JS, type ComputeJob, type ComputeOutcome } from '../core/compute/runtime';
 
 const PARTITION = 'compute';
@@ -19,7 +20,7 @@ function listen(): void {
   handling = true;
   ipcMain.handle(CHANNEL, (e, jobId: unknown, op: unknown, args: unknown) => {
     for (const h of hosts) if (h.owns(e.sender)) return h.call(jobId, op, args);
-    throw new Error('拒绝');
+    throw new Error(t('拒绝', 'Rejected'));
   });
 }
 
@@ -42,7 +43,7 @@ export class ComputeHost {
 
   call(jobId: unknown, op: unknown, args: unknown): unknown {
     const script = typeof jobId === 'string' ? this.jobs.get(jobId) : undefined;
-    if (script === undefined) throw new Error('计算任务已结束');
+    if (script === undefined) throw new Error(t('计算任务已结束', 'The compute job has ended'));
     return handleHostCall(this.deps, script, op, args);
   }
 
@@ -57,18 +58,18 @@ export class ComputeHost {
           this.kill();
           reject(new Error(reason));
         };
-        const timer = timeoutMs > 0 ? setTimeout(() => fail(`计算超时（${timeoutMs}ms），已结束计算进程`), timeoutMs) : null;
-        const onAbort = () => fail('已停止');
+        const timer = timeoutMs > 0 ? setTimeout(() => fail(t(`计算超时（${timeoutMs}ms），已结束计算进程`, `Compute timed out (${timeoutMs}ms); the compute process was ended`)), timeoutMs) : null;
+        const onAbort = () => fail(t('已停止', 'Stopped'));
         signal?.addEventListener('abort', onAbort, { once: true });
         win.webContents
-          .executeJavaScript(`__computeRun(${JSON.stringify({ ...job, id })})`, true)
-          .then((r: ComputeOutcome) => resolve(r), () => reject(new Error('计算进程意外结束')))
+          .executeJavaScript(`__computeRun(${JSON.stringify({ ...job, id, lang: lang() })})`, true)
+          .then((r: ComputeOutcome) => resolve(r), () => reject(new Error(t('计算进程意外结束', 'The compute process ended unexpectedly'))))
           .finally(() => {
             if (timer) clearTimeout(timer);
             signal?.removeEventListener('abort', onAbort);
           });
       });
-      if (!outcome.ok) throw new Error(`计算脚本「${job.script}」出错：${outcome.error}`);
+      if (!outcome.ok) throw new Error(t(`计算脚本「${job.script}」出错：${outcome.error}`, `Compute script "${job.script}" failed: ${outcome.error}`));
       return outcome.value;
     } finally {
       this.jobs.delete(id);

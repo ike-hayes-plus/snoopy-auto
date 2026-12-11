@@ -3,6 +3,7 @@
  * 主进程导入、校验命令、JSON Schema（docs/scheme.schema.json）共用这里的定义。
  */
 import { z } from 'zod';
+import { t } from './i18n';
 import { AppConfigSchema, PackSchema, type AppConfig, type Pack } from './types';
 
 export const EXPORT_FORMAT = 'scheme';
@@ -20,7 +21,7 @@ export type SchemeFileData = z.infer<typeof SchemeFileSchema>;
 /** 解析方案文件内容；格式不符时抛出带逐项说明的错误 */
 export function parseSchemeFile(json: unknown): SchemeFileData {
   const parsed = SchemeFileSchema.safeParse(json);
-  if (!parsed.success) throw new Error(`方案文件格式不符：\n${z.prettifyError(parsed.error)}`);
+  if (!parsed.success) throw new Error(t(`方案文件格式不符：\n${z.prettifyError(parsed.error)}`, `Invalid scheme file format:\n${z.prettifyError(parsed.error)}`));
   return parsed.data;
 }
 
@@ -44,7 +45,7 @@ export function codeInScheme(config: AppConfig, packs: readonly Pack[]): CodeSum
     }
   };
   const collect = (prefix: string, list: readonly { name: string; code: string }[], rest: unknown) => {
-    for (const s of list) if (s.code.trim()) scripts.push(prefix + (s.name || '未命名脚本'));
+    for (const s of list) if (s.code.trim()) scripts.push(prefix + (s.name || t('未命名脚本', 'Untitled script')));
     walk(rest);
   };
   collect('', config.scripts, { ...config, scripts: [] });

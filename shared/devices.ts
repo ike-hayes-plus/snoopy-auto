@@ -8,6 +8,7 @@
  * - 不报本机的真实信息：系统版本、架构、显卡都按机型（桌面按系统种类）报固定的常见值；
  *   系统种类本身已在 UA 里，桌面身份沿用本机系统种类。
  */
+import { t } from './i18n';
 import type { BrowserSettings } from './types';
 
 /** CDP Emulation.UserAgentMetadata */
@@ -109,21 +110,22 @@ const IPHONE = { kind: 'iphone' as Kind, deviceScaleFactor: 3 };
 export interface DevicePreset {
   w: number;
   h: number;
-  label: string;
+  /** 界面上的名称（桌面尺寸的名称随界面语言） */
+  label(): string;
   /** H5 模式下的设备参数；桌面尺寸没有，按默认 iPhone */
   mobile?: { kind: Kind; deviceScaleFactor: number };
 }
 
 export const DEVICE_PRESETS: DevicePreset[] = [
-  { w: 390, h: 844, label: 'iPhone 15 Pro', mobile: IPHONE },
-  { w: 393, h: 852, label: 'iPhone 16', mobile: IPHONE },
-  { w: 375, h: 667, label: 'iPhone SE', mobile: { kind: 'iphone', deviceScaleFactor: 2 } },
-  { w: 414, h: 896, label: 'iPhone 11', mobile: { kind: 'iphone', deviceScaleFactor: 2 } },
-  { w: 360, h: 800, label: 'Android', mobile: { kind: 'android', deviceScaleFactor: 3 } },
-  { w: 768, h: 1024, label: 'iPad', mobile: { kind: 'ipad', deviceScaleFactor: 2 } },
-  { w: 1280, h: 800, label: '笔记本' },
-  { w: 1440, h: 900, label: '桌面' },
-  { w: 1920, h: 1080, label: '全高清' },
+  { w: 390, h: 844, label: () => 'iPhone 15 Pro', mobile: IPHONE },
+  { w: 393, h: 852, label: () => 'iPhone 16', mobile: IPHONE },
+  { w: 375, h: 667, label: () => 'iPhone SE', mobile: { kind: 'iphone', deviceScaleFactor: 2 } },
+  { w: 414, h: 896, label: () => 'iPhone 11', mobile: { kind: 'iphone', deviceScaleFactor: 2 } },
+  { w: 360, h: 800, label: () => 'Android', mobile: { kind: 'android', deviceScaleFactor: 3 } },
+  { w: 768, h: 1024, label: () => 'iPad', mobile: { kind: 'ipad', deviceScaleFactor: 2 } },
+  { w: 1280, h: 800, label: () => t('笔记本', 'Laptop') },
+  { w: 1440, h: 900, label: () => t('桌面', 'Desktop') },
+  { w: 1920, h: 1080, label: () => t('全高清', 'Full HD') },
 ];
 
 const majorOf = (version: string) => /^\d+/.exec(version)?.[0] ?? '0';

@@ -10,13 +10,14 @@ import { fail, ok, poll, sleep, type Probe, type RunContext, type StepComputeJob
 import { PopupGuard, popupEnabled } from './popup-guard';
 import { humanized, humanMove, humanPress, humanScroll, humanType } from './humanize';
 import { checkCondition, checkDataValue, clickAt, domLocator, findDom, findRegion, locateTarget, readRegionText, resolveFrame, resolveText, scrollPoint } from './targets';
+import { t } from '../../shared/i18n';
 
 const ACTION_POLL_MS = 200;
 /** 等待数据更新：匹配由写入事件触发，这里只决定发现匹配后的响应延迟 */
 const DATA_POLL_MS = 50;
 
 function requireData(ctx: Pick<RunContext, 'data'>) {
-  if (!ctx.data) throw new Error('运行数据不可用（请先打开浏览器）');
+  if (!ctx.data) throw new Error(t('运行数据不可用（请先打开浏览器）', 'Runtime data unavailable (open the browser first)'));
   return ctx.data;
 }
 
@@ -37,7 +38,7 @@ export function computeJob(ctx: Pick<RunContext, 'config' | 'data'>, script: { n
   for (const s of ctx.config.scripts) {
     const name = s.name.trim();
     if (s.timing !== 'library' || !name) continue;
-    if (Object.hasOwn(libs, name)) throw new Error(`有多个库名为「${name}」，lib() 无法确定用哪一个，请改名`);
+    if (Object.hasOwn(libs, name)) throw new Error(t(`有多个库名为「${name}」，lib() 无法确定用哪一个，请改名`, `Multiple libraries are named "${name}", so lib() can't tell which to use; rename them`));
     libs[name] = s.code;
   }
   return {
@@ -54,9 +55,10 @@ export function computeJob(ctx: Pick<RunContext, 'config' | 'data'>, script: { n
 export function describeResult(value: unknown): string {
   if (value && typeof value === 'object' && 'act' in value) {
     const d = value as { act: unknown; reason?: unknown };
-    return `决定${d.act ? '执行' : '不执行'}${d.reason ? `：${String(d.reason)}` : ''}`;
+    const reason = d.reason ? String(d.reason) : '';
+    return t(`决定${d.act ? '执行' : '不执行'}${reason ? `：${reason}` : ''}`, `decided ${d.act ? 'to act' : 'not to act'}${reason ? `: ${reason}` : ''}`);
   }
-  return value === undefined ? '执行完成' : `返回：${preview(value, 300)}`;
+  return value === undefined ? t('执行完成', 'finished') : t(`返回：${preview(value, 300)}`, `returned: ${preview(value, 300)}`);
 }
 
 export const MAX_PLAN_CLICKS = 200;
@@ -74,32 +76,37 @@ interface PlanItem {
  */
 export function readPlan(ctx: Pick<RunContext, 'config' | 'data'>, step: { key: string; path: string }): PlanItem[] | string {
   const key = step.key.trim();
-  if (!key) throw new Error('未填写数据名');
+  if (!key) throw new Error(t('未填写数据名', 'Data name not filled in'));
   const entry = requireData(ctx).get(key);
-  if (!entry) throw new Error(`运行数据「${key}」不存在或已失效`);
+  if (!entry) throw new Error(t(`运行数据「${key}」不存在或已失效`, `Runtime data "${key}" doesn't exist or has expired`));
   const value = entry.value as { act?: unknown; reason?: unknown } | null;
-  if (value && typeof value === 'object' && value.act === false) return `决定不执行，不点击${value.reason ? `：${String(value.reason)}` : ''}`;
+  if (value && typeof value === 'object' && value.act === false) return t(`决定不执行，不点击${value.reason ? `：${String(value.reason)}` : ''}`, `Decided not to act; no clicks${value.reason ? `: ${String(value.reason)}` : ''}`);
   const raw = step.path.trim() ? getPath(entry.value, step.path.trim()) : entry.value;
-  if (raw === undefined || raw === null || (Array.isArray(raw) && raw.length === 0)) return '点击计划为空，不点击';
-  if (!Array.isArray(raw)) throw new Error(`「${key}${step.path ? `.${step.path}` : ''}」应为数组，如 [{ click: '组件名', times: 2 }]`);
+  if (raw === undefined || raw === null || (Array.isArray(raw) && raw.length === 0)) return t('点击计划为空，不点击', 'Click plan is empty; no clicks');
+  if (!Array.isArray(raw)) throw new Error(
+      t(
+        `「${key}${step.path ? `.${step.path}` : ''}」应为数组，如 [{ click: '组件名', times: 2 }]`,
+        `"${key}${step.path ? `.${step.path}` : ''}" should be an array, e.g. [{ click: 'component name', times: 2 }]`,
+      ),
+    );
   let total = 0;
   const items = raw.map((it, i): PlanItem => {
-    const where = `第 ${i + 1} 项`;
+    const where = t(`第 ${i + 1} 项`, ` item ${i + 1}`);
     const o = (typeof it === 'string' ? { click: it } : it) as { click?: unknown; times?: unknown; delayMs?: unknown } | null;
-    if (!o || typeof o !== 'object' || typeof o.click !== 'string' || !o.click.trim()) throw new Error(`点击计划${where}缺少 click（组件名）`);
+    if (!o || typeof o !== 'object' || typeof o.click !== 'string' || !o.click.trim()) throw new Error(t(`点击计划${where}缺少 click（组件名）`, `Click plan${where} is missing click (component name)`));
     const name = o.click.trim();
     const times = o.times === undefined ? 1 : Number(o.times);
-    if (!Number.isInteger(times) || times < 1 || times > 50) throw new Error(`点击计划${where}「${name}」的 times 应为 1–50 的整数`);
+    if (!Number.isInteger(times) || times < 1 || times > 50) throw new Error(t(`点击计划${where}「${name}」的 times 应为 1–50 的整数`, `Click plan${where} "${name}": times should be an integer from 1 to 50`));
     const delayMs = o.delayMs === undefined ? 0 : Number(o.delayMs);
-    if (!Number.isFinite(delayMs) || delayMs < 0 || delayMs > 60_000) throw new Error(`点击计划${where}「${name}」的 delayMs 应在 0–60000 之间`);
+    if (!Number.isFinite(delayMs) || delayMs < 0 || delayMs > 60_000) throw new Error(t(`点击计划${where}「${name}」的 delayMs 应在 0–60000 之间`, `Click plan${where} "${name}": delayMs should be between 0 and 60000`));
     const doms = ctx.config.domComponents.filter((c) => c.name.trim() === name);
     const regions = ctx.config.canvasRegions.filter((r) => r.name.trim() === name);
-    if (doms.length + regions.length === 0) throw new Error(`点击计划${where}：找不到名为「${name}」的 DOM 组件或 Canvas 区域`);
-    if (doms.length + regions.length > 1) throw new Error(`点击计划${where}：有多个组件名为「${name}」，请改成不重复的名称`);
+    if (doms.length + regions.length === 0) throw new Error(t(`点击计划${where}：找不到名为「${name}」的 DOM 组件或 Canvas 区域`, `Click plan${where}: no DOM component or Canvas region named "${name}"`));
+    if (doms.length + regions.length > 1) throw new Error(t(`点击计划${where}：有多个组件名为「${name}」，请改成不重复的名称`, `Click plan${where}: multiple components are named "${name}"; give them unique names`));
     total += times;
     return { name, times, delayMs, target: doms[0] ? { kind: 'dom', componentId: doms[0].id } : { kind: 'canvas', regionId: regions[0]!.id } };
   });
-  if (total > MAX_PLAN_CLICKS) throw new Error(`点击计划共 ${total} 次点击，超过上限 ${MAX_PLAN_CLICKS}`);
+  if (total > MAX_PLAN_CLICKS) throw new Error(t(`点击计划共 ${total} 次点击，超过上限 ${MAX_PLAN_CLICKS}`, `Click plan has ${total} clicks, over the limit of ${MAX_PLAN_CLICKS}`));
   return items;
 }
 
@@ -174,7 +181,7 @@ export async function executeStep(ctx: RunContext, step: Step, guard: PopupGuard
 
     case 'sleep': {
       const ms = sleepDuration(step);
-      if (step.maxDurationMs > step.durationMs) ctx.log('info', `随机延时 ${ms}ms`);
+      if (step.maxDurationMs > step.durationMs) ctx.log('info', t(`随机延时 ${ms}ms`, `Random wait ${ms}ms`));
       await sleep(ctx, ms);
       return;
     }
@@ -186,7 +193,7 @@ export async function executeStep(ctx: RunContext, step: Step, guard: PopupGuard
         if (container) return domLocator(ctx, container).evaluate(fn, step.distance, { timeout: step.timeoutMs });
         // 不指定容器：滚动页面；包里的流程滚动入口框架
         const frame = step.framePath.length ? await resolveFrame(ctx.page, step.framePath) : ctx.page.mainFrame();
-        if (!frame) throw new Error(`要滚动的框架（${step.framePath.join(' → ')}）还没有出现`);
+        if (!frame) throw new Error(t(`要滚动的框架（${step.framePath.join(' → ')}）还没有出现`, `The frame to scroll (${step.framePath.join(' → ')}) hasn't appeared yet`));
         return frame.evaluate(`(${fn.toString()})(document.scrollingElement ?? document.documentElement, ${step.distance})`) as Promise<T>;
       };
       const scriptScroll = () => onTarget((el, d) => el.scrollBy(0, d));
@@ -208,7 +215,13 @@ export async function executeStep(ctx: RunContext, step: Step, guard: PopupGuard
         }
         if (!scrollFallbackWarned.has(ctx)) {
           scrollFallbackWarned.add(ctx);
-          ctx.log('warn', '拟人滚动在当前浏览器里没有生效，改用脚本滚动（页面收不到滚轮 / 触摸事件）');
+          ctx.log(
+            'warn',
+            t(
+              '拟人滚动在当前浏览器里没有生效，改用脚本滚动（页面收不到滚轮 / 触摸事件）',
+              "Human-like scrolling had no effect in this browser; falling back to script scrolling (the page won't get wheel / touch events)",
+            ),
+          );
         }
         await scriptScroll();
       };
@@ -218,53 +231,58 @@ export async function executeStep(ctx: RunContext, step: Step, guard: PopupGuard
         const r = await checkCondition(ctx, step.until);
         ctx.progress?.();
         if (r.ok) {
-          if (n > 0) ctx.log('info', `滚动 ${n} 次后条件成立`);
+          if (n > 0) ctx.log('info', t(`滚动 ${n} 次后条件成立`, `Condition met after scrolling ${n} time${n === 1 ? '' : 's'}`));
           return;
         }
-        if (n >= step.maxTimes) throw new Error(`滚动 ${step.maxTimes} 次后条件仍未满足：${r.reason}`);
+        if (n >= step.maxTimes) throw new Error(t(`滚动 ${step.maxTimes} 次后条件仍未满足：${r.reason}`, `Condition still not met after scrolling ${step.maxTimes} time${step.maxTimes === 1 ? '' : 's'}: ${r.reason}`));
         await scrollOnce();
         await sleep(ctx, step.intervalMs);
       }
     }
 
     case 'runFlow':
-      throw new Error('调用子流程由执行器处理，不应在这里执行');
+      throw new Error(t('调用子流程由执行器处理，不应在这里执行', 'Call sub-flow is handled by the runner and should not run here'));
 
     case 'pressKey':
-      if (!step.key.trim()) throw new Error('未设置按键');
+      if (!step.key.trim()) throw new Error(t('未设置按键', 'No key set'));
       await sweep();
       if (humanized(ctx.config)) await humanPress(ctx, step.key);
       else await ctx.page.keyboard.press(step.key);
       return;
 
     case 'injectScript': {
-      if (!step.scriptId) throw new Error('未选择脚本');
+      if (!step.scriptId) throw new Error(t('未选择脚本', 'No script selected'));
       const script = ctx.config.scripts.find((s) => s.id === step.scriptId);
-      if (!script) throw new Error(`脚本不存在（${step.scriptId}）`);
-      if (script.timing !== 'beforeLoad' && script.timing !== 'now') throw new Error(`脚本「${script.name}」是${script.timing === 'library' ? '库' : '计算脚本'}，不能注入页面`);
-      if (!ctx.scripts) throw new Error('当前浏览器不支持脚本注入');
+      if (!script) throw new Error(t(`脚本不存在（${step.scriptId}）`, `Script not found (${step.scriptId})`));
+      if (script.timing !== 'beforeLoad' && script.timing !== 'now') throw new Error(
+          t(
+            `脚本「${script.name}」是${script.timing === 'library' ? '库' : '计算脚本'}，不能注入页面`,
+            `Script "${script.name}" is a ${script.timing === 'library' ? 'library' : 'compute script'} and can't be injected into the page`,
+          ),
+        );
+      if (!ctx.scripts) throw new Error(t('当前浏览器不支持脚本注入', "This browser doesn't support script injection"));
       await sweep();
       const result = await ctx.scripts.apply(script, step.timeoutMs);
       if (script.timing === 'beforeLoad') {
-        ctx.log('info', `已注入脚本「${script.name}」，之后打开的页面会先执行它`);
+        ctx.log('info', t(`已注入脚本「${script.name}」，之后打开的页面会先执行它`, `Injected script "${script.name}"; pages opened from now on will run it first`));
         return;
       }
-      if (result !== undefined) ctx.log('info', `脚本「${script.name}」返回：${JSON.stringify(result)?.slice(0, 500)}`);
+      if (result !== undefined) ctx.log('info', t(`脚本「${script.name}」返回：${JSON.stringify(result)?.slice(0, 500)}`, `Script "${script.name}" returned: ${JSON.stringify(result)?.slice(0, 500)}`));
       if (step.saveAs.trim()) {
         requireData(ctx).set(step.saveAs.trim(), result === undefined ? null : result);
-        ctx.log('info', `已存入运行数据「${step.saveAs.trim()}」`);
+        ctx.log('info', t(`已存入运行数据「${step.saveAs.trim()}」`, `Saved to runtime data "${step.saveAs.trim()}"`));
       }
       return;
     }
 
     case 'compute': {
-      if (!step.scriptId) throw new Error('未选择计算脚本');
+      if (!step.scriptId) throw new Error(t('未选择计算脚本', 'No compute script selected'));
       const script = ctx.config.scripts.find((s) => s.id === step.scriptId);
-      if (!script) throw new Error(`脚本不存在（${step.scriptId}）`);
-      if (script.timing !== 'compute') throw new Error(`脚本「${script.name}」不是计算脚本`);
-      if (!ctx.compute) throw new Error('计算脚本不可用');
+      if (!script) throw new Error(t(`脚本不存在（${step.scriptId}）`, `Script not found (${step.scriptId})`));
+      if (script.timing !== 'compute') throw new Error(t(`脚本「${script.name}」不是计算脚本`, `Script "${script.name}" is not a compute script`));
+      if (!ctx.compute) throw new Error(t('计算脚本不可用', 'Compute scripts are unavailable'));
       const value = await ctx.compute(computeJob(ctx, script), step.timeoutMs, ctx.signal);
-      ctx.log('info', `计算脚本「${script.name}」${describeResult(value)}`);
+      ctx.log('info', t(`计算脚本「${script.name}」${describeResult(value)}`, `Compute script "${script.name}" ${describeResult(value)}`));
       if (step.saveAs.trim()) requireData(ctx).set(step.saveAs.trim(), value === undefined ? null : value);
       return;
     }
@@ -275,7 +293,8 @@ export async function executeStep(ctx: RunContext, step: Step, guard: PopupGuard
         ctx.log('info', plan);
         return;
       }
-      ctx.log('info', `点击计划：${plan.map((p) => `${p.name}${p.times > 1 ? ` ×${p.times}` : ''}`).join(' → ')}`);
+      const list = plan.map((p) => `${p.name}${p.times > 1 ? ` ×${p.times}` : ''}`).join(' → ');
+      ctx.log('info', t(`点击计划：${list}`, `Click plan: ${list}`));
       // 看门狗按进展看守本步骤：等待切成小段并报告进展
       const pause = async (ms: number) => {
         for (let left = ms; left > 0; left -= 1000) {
@@ -299,7 +318,7 @@ export async function executeStep(ctx: RunContext, step: Step, guard: PopupGuard
     case 'waitData': {
       const data = requireData(ctx);
       const key = step.key.trim();
-      if (!key) throw new Error('未填写数据名');
+      if (!key) throw new Error(t('未填写数据名', 'Data name not filled in'));
       // 只认本步骤开始之后的写入；逐次检查每一次写入，两次轮询之间被覆盖的匹配也不会漏掉
       let matched: DataEntry | null = null;
       let lastDetail = '';
@@ -319,7 +338,11 @@ export async function executeStep(ctx: RunContext, step: Step, guard: PopupGuard
           if (configError) throw configError;
           if (!matched) await sweep();
           if (matched) return ok(undefined);
-          return fail(lastDetail ? `数据「${key}」已更新但不满足条件（${lastDetail}）` : `数据「${key}」尚未更新`);
+          return fail(
+            lastDetail
+              ? t(`数据「${key}」已更新但不满足条件（${lastDetail}）`, `Data "${key}" updated but doesn't meet the condition (${lastDetail})`)
+              : t(`数据「${key}」尚未更新`, `Data "${key}" not updated yet`),
+          );
         });
       } finally {
         off();
@@ -328,7 +351,8 @@ export async function executeStep(ctx: RunContext, step: Step, guard: PopupGuard
       if (!hit) return;
       // 取用后删除：只删刚匹配的这一条，更新的数据已经写入时保留
       if (step.consume && data.get(key)?.seq === hit.seq) data.delete(key);
-      ctx.log('info', `数据「${key}」已更新：${preview(getPath(hit.value, step.path))}${step.consume ? '（已取用删除）' : ''}`);
+      const shown = preview(getPath(hit.value, step.path));
+      ctx.log('info', t(`数据「${key}」已更新：${shown}${step.consume ? '（已取用删除）' : ''}`, `Data "${key}" updated: ${shown}${step.consume ? ' (consumed and deleted)' : ''}`));
       return;
     }
 
@@ -342,14 +366,14 @@ export async function executeStep(ctx: RunContext, step: Step, guard: PopupGuard
     case 'readText': {
       const data = requireData(ctx);
       const key = step.saveAs.trim();
-      if (!key) throw new Error('未填写存入的数据名');
+      if (!key) throw new Error(t('未填写存入的数据名', 'Data name to save to not filled in'));
       const r = findRegion(ctx, step.regionId);
       const read = await poll(ctx, step.timeoutMs, 300, () => readRegionText(ctx, r, step.mode));
       const text = read.trim();
       // 数字方式：去掉千分位逗号后是数字就存数字，方便比较大小
       const num = step.mode === 'digits' && /^[-+]?\d+(\.\d+)?$/.test(text.replace(/,/g, '')) ? Number(text.replace(/,/g, '')) : null;
       data.set(key, num ?? text);
-      ctx.log('info', `识别「${r.name}」：${text || '（空）'} → ${key}`);
+      ctx.log('info', t(`识别「${r.name}」：${text || '（空）'} → ${key}`, `Recognized "${r.name}": ${text || '(empty)'} → ${key}`));
       return;
     }
 
@@ -359,7 +383,7 @@ export async function executeStep(ctx: RunContext, step: Step, guard: PopupGuard
       const name = (step.name || 'screenshot').replace(/[\\/:*?"<>|\s]+/g, '_');
       const path = join(ctx.screenshotDir, `${stamp}-${name}.png`);
       await ctx.page.screenshot({ path, timeout: step.timeoutMs });
-      ctx.log('info', `截图已保存：${path}`);
+      ctx.log('info', t(`截图已保存：${path}`, `Screenshot saved: ${path}`));
       return;
     }
   }

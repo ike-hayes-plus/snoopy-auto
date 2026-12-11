@@ -272,6 +272,30 @@ it('内置浏览器指纹（Android 机型）：页面与各类 Worker 身份一
   }
 }, 60_000);
 
+it('英文界面：新数据目录下主界面、「更多」菜单、管理对话框里没有中文', async () => {
+  await app.close();
+  const en = await _electron.launch({
+    executablePath: electronPath as unknown as string,
+    args: [join(import.meta.dirname, '..')],
+    env: appEnv({ DATA_DIR: await mkdtemp(join(tmpdir(), 'test-data-')), LANG: 'en' }),
+  });
+  try {
+    const w = await en.firstWindow();
+    const chinese = async () => [...new Set((await w.locator('body').innerText()).match(/[\u4e00-\u9fff]+/g) ?? [])];
+    await w.getByRole('button', { name: 'More' }).waitFor();
+    expect(await chinese()).toEqual([]);
+    await w.getByRole('button', { name: 'More' }).click();
+    // 切换语言的菜单项故意两种语言都写
+    expect((await chinese()).filter((s) => s !== '语言')).toEqual([]);
+    await w.keyboard.press('Escape');
+    await w.getByRole('button', { name: 'Manage' }).click();
+    await w.getByText('All packs', { exact: true }).waitFor();
+    expect(await chinese()).toEqual([]);
+  } finally {
+    await en.close();
+  }
+}, 60_000);
+
 async function waitIdle(): Promise<RunnerState> {
   for (const deadline = Date.now() + 30_000; ; ) {
     const state: RunnerState = await ui.evaluate(() => (window as any).api.getRunnerState());

@@ -8,6 +8,7 @@
  */
 import { DATA_KEY_PATTERN } from '../shared/data-match';
 import type { DataEntryView } from '../shared/ipc';
+import { t } from '../shared/i18n';
 
 export const MAX_VALUE_BYTES = 64 * 1024;
 export const MAX_ENTRIES = 500;
@@ -45,18 +46,18 @@ export class RuntimeData {
   }
 
   set(key: string, value: unknown, ttlMs?: number): DataEntry {
-    if (!DATA_KEY_PATTERN.test(key)) throw new DataError(`数据名「${key.slice(0, 64)}」不合法：1–64 个字符，不能含空白、点和花括号`);
-    if (value === undefined) throw new DataError(`数据「${key}」的值不能是 undefined，删除请用 del`);
+    if (!DATA_KEY_PATTERN.test(key)) throw new DataError(t(`数据名「${key.slice(0, 64)}」不合法：1–64 个字符，不能含空白、点和花括号`, `Invalid data key "${key.slice(0, 64)}": 1–64 characters, no whitespace, dots or braces`));
+    if (value === undefined) throw new DataError(t(`数据「${key}」的值不能是 undefined，删除请用 del`, `Value of "${key}" can't be undefined; use del to delete it`));
     let json: string;
     try {
       json = JSON.stringify(value);
     } catch (e) {
-      throw new DataError(`数据「${key}」无法转成 JSON：${(e as Error).message}`);
+      throw new DataError(t(`数据「${key}」无法转成 JSON：${(e as Error).message}`, `"${key}" can't be converted to JSON: ${(e as Error).message}`));
     }
-    if (json.length > MAX_VALUE_BYTES) throw new DataError(`数据「${key}」过大（${json.length} 字节，上限 ${MAX_VALUE_BYTES}）`);
-    if (ttlMs !== undefined && !(ttlMs > 0 && ttlMs <= MAX_TTL_MS)) throw new DataError(`数据「${key}」的失效时间应在 1ms 到 7 天之间`);
+    if (json.length > MAX_VALUE_BYTES) throw new DataError(t(`数据「${key}」过大（${json.length} 字节，上限 ${MAX_VALUE_BYTES}）`, `"${key}" is too large (${json.length} bytes, limit ${MAX_VALUE_BYTES})`));
+    if (ttlMs !== undefined && !(ttlMs > 0 && ttlMs <= MAX_TTL_MS)) throw new DataError(t(`数据「${key}」的失效时间应在 1ms 到 7 天之间`, `TTL of "${key}" must be between 1 ms and 7 days`));
     this.sweep(false);
-    if (!this.entries.has(key) && this.entries.size >= MAX_ENTRIES) throw new DataError(`运行数据已达 ${MAX_ENTRIES} 条上限，无法新增「${key}」`);
+    if (!this.entries.has(key) && this.entries.size >= MAX_ENTRIES) throw new DataError(t(`运行数据已达 ${MAX_ENTRIES} 条上限，无法新增「${key}」`, `Runtime data reached the limit of ${MAX_ENTRIES} entries; can't add "${key}"`));
     const now = this.now();
     const entry: DataEntry = { value: JSON.parse(json), updatedAt: now, expiresAt: ttlMs ? now + ttlMs : null, seq: ++this.seqCounter };
     this.entries.set(key, entry);

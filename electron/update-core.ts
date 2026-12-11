@@ -15,11 +15,12 @@ import { readdir } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { load } from 'js-yaml';
 import { z } from 'zod';
+import { t } from '../shared/i18n';
 
 const run = promisify(execFile);
 
 const FeedSchema = z.object({
-  version: z.coerce.string().regex(/^\d+\.\d+\.\d+/, '版本号格式不对'),
+  version: z.coerce.string().regex(/^\d+\.\d+\.\d+/, { error: () => t('版本号格式不对', 'Invalid version number') }),
   files: z.array(z.object({ url: z.string().min(1), sha512: z.string().min(1), size: z.number().optional() })).default([]),
   releaseDate: z.coerce.string().optional(),
 });
@@ -28,7 +29,7 @@ export type FeedFile = Feed['files'][number];
 
 export function parseFeed(text: string): Feed {
   const r = FeedSchema.safeParse(load(text));
-  if (!r.success) throw new Error(`版本信息文件格式不对：${z.prettifyError(r.error)}`);
+  if (!r.success) throw new Error(t(`版本信息文件格式不对：${z.prettifyError(r.error)}`, `Invalid version info file: ${z.prettifyError(r.error)}`));
   return r.data;
 }
 
@@ -43,7 +44,7 @@ export function isNewer(a: string, b: string): boolean {
 /** Mac：本机芯片对应的 zip（dmg 只给第一次安装用） */
 export function macZip(feed: Feed, arch: string): FeedFile {
   const f = feed.files.find((x) => x.url.endsWith(`-mac-${arch}.zip`));
-  if (!f) throw new Error(`新版本里没有 ${arch} 芯片的更新包`);
+  if (!f) throw new Error(t(`新版本里没有 ${arch} 芯片的更新包`, `The new version has no update for ${arch}`));
   return f;
 }
 
@@ -60,14 +61,19 @@ export async function sha512(file: string): Promise<string> {
 export async function unpackMacApp(zip: string, dir: string, version: string): Promise<string> {
   await run('/usr/bin/ditto', ['-x', '-k', zip, dir]);
   const name = (await readdir(dir)).find((f) => f.endsWith('.app'));
-  if (!name) throw new Error('更新包里没有找到应用');
+  if (!name) throw new Error(t('更新包里没有找到应用', 'No app found in the update'));
   const app = `${dir}/${name}`;
   const { stdout } = await run('/usr/bin/plutil', ['-extract', 'CFBundleShortVersionString', 'raw', '-o', '-', `${app}/Contents/Info.plist`]).catch(() => {
-    throw new Error('更新包里没有找到应用');
+    throw new Error(t('更新包里没有找到应用', 'No app found in the update'));
   });
-  if (stdout.trim() !== version) throw new Error(`更新包的版本是 ${stdout.trim()}，不是 ${version}`);
+  if (stdout.trim() !== version) throw new Error(t(`更新包的版本是 ${stdout.trim()}，不是 ${version}`, `The update is version ${stdout.trim()}, not ${version}`));
   await run('/usr/bin/codesign', ['--verify', '--deep', app]).catch((e: Error) => {
-    throw new Error(`更新包的签名校验失败：${e.message.split('\n').slice(-2).join(' ').trim()}`);
+    throw new Error(
+      t(
+        `更新包的签名校验失败：${e.message.split('\n').slice(-2).join(' ').trim()}`,
+        `The update's signature check failed: ${e.message.split('\n').slice(-2).join(' ').trim()}`,
+      ),
+    );
   });
   return app;
 }
@@ -101,9 +107,14 @@ exit 0
 /** Mac：当前运行的应用（…/<产品名>.app）；不在可替换的位置时说明原因 */
 export function macBundleOf(execPath: string): string {
   const m = /^(.*?\.app)\/Contents\/MacOS\//.exec(execPath);
-  if (!m) throw new Error('找不到应用所在的位置');
+  if (!m) throw new Error(t('找不到应用所在的位置', "Can't find where the app is located"));
   const app = m[1]!;
   if (app.includes('/AppTranslocation/') || app.startsWith('/Volumes/'))
-    throw new Error('应用没有放在「应用程序」文件夹里（还在安装包里或下载目录直接打开）：请把它拖到「应用程序」文件夹后再打开');
+    throw new Error(
+      t(
+        '应用没有放在「应用程序」文件夹里（还在安装包里或下载目录直接打开）：请把它拖到「应用程序」文件夹后再打开',
+        "The app isn't in the Applications folder (it's running from the disk image or the Downloads folder): drag it to the Applications folder and open it again",
+      ),
+    );
   return app;
 }

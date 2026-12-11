@@ -4,6 +4,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { BrowserState, DataEntryView, DatasetInfo, LoadConfigResult, LogEntry, RunnerState, WorkspaceState } from '../shared/ipc';
 import type { ComponentStatuses, OverlayEvent, PickMode } from '../shared/overlay';
+import { t } from '../shared/i18n';
 import { composeConfig, configToPack, packOf, packToConfig, prefixed, type Composition } from '../shared/packs';
 import type { AppConfig, PackInfo } from '../shared/types';
 import { api, errorText } from './lib/api';
@@ -105,7 +106,7 @@ const Ctx = createContext<Store | null>(null);
 
 export function useStore(): Store {
   const s = useContext(Ctx);
-  if (!s) throw new Error('StoreProvider 缺失');
+  if (!s) throw new Error(t('StoreProvider 缺失', 'StoreProvider is missing'));
   return s;
 }
 
@@ -206,7 +207,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       if (located && entry.length) {
         const inside = entry.every((x, k) => e.framePath[k] === x);
         if (!inside) {
-          log('warn', `采集到的元素不在这个包的入口框架（${entry.join(' → ')}）里，没有采用`);
+          log('warn', t(`采集到的元素不在这个包的入口框架（${entry.join(' → ')}）里，没有采用`, `The picked element is outside this pack's entry frame (${entry.join(' → ')}); ignored`));
           return;
         }
         e = { ...e, framePath: e.framePath.slice(entry.length), pageUrl: '' };
@@ -225,7 +226,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               d.domComponents.push(c);
               setFocusId(c.id);
             });
-            log('info', `已采集 DOM：${e.selector}${e.framePath.length ? `（iframe：${e.framePath.join(' → ')}）` : ''}`);
+            log(
+              'info',
+              t(
+                `已采集 DOM：${e.selector}${e.framePath.length ? `（iframe：${e.framePath.join(' → ')}）` : ''}`,
+                `Picked DOM: ${e.selector}${e.framePath.length ? ` (iframe: ${e.framePath.join(' → ')})` : ''}`,
+              ),
+            );
           } else if (target?.kind === 'dom') {
             update((d) => {
               const c = d.domComponents.find((x) => x.id === target.id);
@@ -263,7 +270,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
               setEditingRegionId(r.id);
               void api().setEditingRegion(r.id);
             });
-            log('info', `已画框：${e.selector}${e.framePath.length ? `（iframe：${e.framePath.join(' → ')}）` : ''}`);
+            log(
+              'info',
+              t(
+                `已画框：${e.selector}${e.framePath.length ? `（iframe：${e.framePath.join(' → ')}）` : ''}`,
+                `Region drawn: ${e.selector}${e.framePath.length ? ` (iframe: ${e.framePath.join(' → ')})` : ''}`,
+              ),
+            );
           }
           break;
         case 'regionEdited':
@@ -275,7 +288,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
           });
           break;
         case 'pickCancelled':
-          log('info', '已取消采集');
+          log('info', t('已取消采集', 'Pick cancelled'));
           break;
         case 'recorded': {
           let note: ReturnType<typeof applyRecorded> | undefined;
@@ -332,7 +345,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const startPick = useCallback(
     async (target: PickTarget) => {
       if (!browser.open) {
-        log('warn', '请先打开浏览器');
+        log('warn', t('请先打开浏览器', 'Open the browser first'));
         return;
       }
       await run(async () => {
@@ -345,14 +358,20 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const startRecord = useCallback(async () => {
     if (!browser.open) {
-      log('warn', '请先打开浏览器');
+      log('warn', t('请先打开浏览器', 'Open the browser first'));
       return;
     }
     if (!(await run(() => api().setPickMode('record').then(() => true)))) return;
     pickRef.current = { kind: 'record' };
     setPick(pickRef.current);
     update((d) => void startRecording(d, browser.url));
-    log('info', '开始录制：在页面上点击、输入、回车，会依次记成当前流程的步骤；点“停止录制”结束');
+    log(
+      'info',
+      t(
+        '开始录制：在页面上点击、输入、回车，会依次记成当前流程的步骤；点“停止录制”结束',
+        'Recording: clicks, typing and Enter on the page are added in order as steps of the current flow; click "Stop recording" to finish',
+      ),
+    );
   }, [browser.open, browser.url, log, run, update]);
 
   // 流程开始运行时录制随之停止（主进程运行时会把页面切回空闲）
@@ -493,6 +512,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [config, composition, packs, packLabel, editingPack, editPack, runtimeId, dataDir, update, flush, saveError, browser, runner, logs, log, statuses, pick, startPick, cancelPick, editingRegionId, setEditingRegion, focusId, runtimeData, datasets, datasetDialog, scriptDialog, openScripts, closeScripts, workspace, applyScheme, schemeDialog, run],
   );
 
-  if (!value) return <div className="grid h-full place-items-center text-slate-500">正在加载配置…</div>;
+  if (!value) return <div className="grid h-full place-items-center text-slate-500">{t('正在加载配置…', 'Loading configuration…')}</div>;
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

@@ -5,13 +5,15 @@ import { useEffect, useRef, useState } from 'react';
 import type { DatasetStats, StatsQuery } from '../../shared/dataset-stats';
 import { api } from '../lib/api';
 import { Select } from './ui';
+import { lang, t } from '../../shared/i18n';
 
 /** 每个数据集上次的统计设置（弹窗关闭后保留） */
 const lastQuery = new Map<string, StatsQuery>();
 const EMPTY: StatsQuery = { filter: null, groupBy: '', value: '' };
 
-const num = (v: number | null | undefined) => (v === null || v === undefined ? '—' : v.toLocaleString('zh-CN', { maximumFractionDigits: 2 }));
-const label = (key: string) => (key === '' ? '（空）' : key);
+const locale = () => (lang() === 'en' ? 'en-US' : 'zh-CN');
+const num = (v: number | null | undefined) => (v === null || v === undefined ? '—' : v.toLocaleString(locale(), { maximumFractionDigits: 2 }));
+const label = (key: string) => (key === '' ? t('（空）', '(empty)') : key);
 
 export function DatasetStatsView({ name, version }: { name: string; version: string }) {
   const [query, setQuery] = useState<StatsQuery>(() => lastQuery.get(name) ?? EMPTY);
@@ -35,9 +37,9 @@ export function DatasetStatsView({ name, version }: { name: string; version: str
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-4 text-[12px]">
       <div className="flex flex-wrap items-center gap-2 text-slate-400">
-        <span>筛选</span>
+        <span>{t('筛选', 'Filter')}</span>
         <Select
-          aria-label="筛选字段"
+          aria-label={t('筛选字段', 'Filter field')}
           className="w-36"
           value={query.filter?.field ?? ''}
           onChange={(e) => {
@@ -45,7 +47,7 @@ export function DatasetStatsView({ name, version }: { name: string; version: str
             set({ filter: f ? { field: f.name, value: f.values[0] ?? '' } : null });
           }}
         >
-          <option value="">（全部记录）</option>
+          <option value="">{t('（全部记录）', '(All records)')}</option>
           {fields
             .filter((f) => !f.more)
             .map((f) => (
@@ -53,7 +55,7 @@ export function DatasetStatsView({ name, version }: { name: string; version: str
             ))}
         </Select>
         {query.filter && (
-          <Select aria-label="筛选值" className="w-36" value={query.filter.value} onChange={(e) => set({ filter: { field: query.filter!.field, value: e.target.value } })}>
+          <Select aria-label={t('筛选值', 'Filter value')} className="w-36" value={query.filter.value} onChange={(e) => set({ filter: { field: query.filter!.field, value: e.target.value } })}>
             {(filterField?.values ?? [query.filter.value]).map((v) => (
               <option key={v} value={v}>
                 {label(v)}
@@ -61,16 +63,16 @@ export function DatasetStatsView({ name, version }: { name: string; version: str
             ))}
           </Select>
         )}
-        <span className="ml-3">分组</span>
-        <Select aria-label="分组字段" className="w-36" value={query.groupBy} onChange={(e) => set({ groupBy: e.target.value })}>
-          <option value="">（不分组）</option>
+        <span className="ml-3">{t('分组', 'Group by')}</span>
+        <Select aria-label={t('分组字段', 'Group-by field')} className="w-36" value={query.groupBy} onChange={(e) => set({ groupBy: e.target.value })}>
+          <option value="">{t('（不分组）', '(No grouping)')}</option>
           {fields.map((f) => (
             <option key={f.name}>{f.name}</option>
           ))}
         </Select>
-        <span className="ml-3">数值</span>
-        <Select aria-label="数值字段" className="w-36" value={query.value} onChange={(e) => set({ value: e.target.value })}>
-          <option value="">（不统计数值）</option>
+        <span className="ml-3">{t('数值', 'Value')}</span>
+        <Select aria-label={t('数值字段', 'Value field')} className="w-36" value={query.value} onChange={(e) => set({ value: e.target.value })}>
+          <option value="">{t('（不统计数值）', '(No value)')}</option>
           {fields
             .filter((f) => f.numeric)
             .map((f) => (
@@ -83,26 +85,26 @@ export function DatasetStatsView({ name, version }: { name: string; version: str
       {stats && (
         <>
           <div className="flex flex-wrap gap-2">
-            <Tile title="记录" value={stats.matched === stats.total ? num(stats.total) : `${num(stats.matched)} / ${num(stats.total)}`} />
+            <Tile title={t('记录', 'Records')} value={stats.matched === stats.total ? num(stats.total) : `${num(stats.matched)} / ${num(stats.total)}`} />
             {stats.value && (
               <>
-                <Tile title={`${query.value} 合计`} value={num(stats.value.sum)} />
-                <Tile title="平均" value={num(stats.value.avg)} />
-                <Tile title="最小" value={num(stats.value.min)} />
-                <Tile title="最大" value={num(stats.value.max)} />
+                <Tile title={t(`${query.value} 合计`, `${query.value} total`)} value={num(stats.value.sum)} />
+                <Tile title={t('平均', 'Average')} value={num(stats.value.avg)} />
+                <Tile title={t('最小', 'Min')} value={num(stats.value.min)} />
+                <Tile title={t('最大', 'Max')} value={num(stats.value.max)} />
               </>
             )}
             {stats.curve && stats.curve.points.length > 1 && (
               <>
-                <Tile title="累计最高" value={num(stats.curve.peak)} />
-                <Tile title="最大回撤" value={num(stats.curve.maxDrawdown)} />
+                <Tile title={t('累计最高', 'Peak')} value={num(stats.curve.peak)} />
+                <Tile title={t('最大回撤', 'Max drawdown')} value={num(stats.curve.maxDrawdown)} />
               </>
             )}
           </div>
 
           {stats.curve && stats.curve.points.length > 1 && (
             <section>
-              <h3 className="mb-1 text-[12px] font-medium text-slate-300">{query.value} 累计（按记录顺序）</h3>
+              <h3 className="mb-1 text-[12px] font-medium text-slate-300">{t(`${query.value} 累计（按记录顺序）`, `${query.value} cumulative (in record order)`)}</h3>
               <Curve points={stats.curve.points} />
             </section>
           )}
@@ -111,7 +113,7 @@ export function DatasetStatsView({ name, version }: { name: string; version: str
             <table className="w-max min-w-[480px] border-collapse">
               <thead className="text-left text-slate-400">
                 <tr>
-                  {[query.groupBy, '条数', '占比', ...(stats.value ? ['合计', '平均', '最小', '最大'] : [])].map((c, i) => (
+                  {[query.groupBy, t('条数', 'Count'), t('占比', 'Share'), ...(stats.value ? [t('合计', 'Total'), t('平均', 'Average'), t('最小', 'Min'), t('最大', 'Max')] : [])].map((c, i) => (
                     <th key={c} className={`border-b border-line px-2.5 py-1.5 font-medium ${i ? 'text-right' : ''}`}>
                       {c}
                     </th>
@@ -135,8 +137,8 @@ export function DatasetStatsView({ name, version }: { name: string; version: str
               </tbody>
             </table>
           )}
-          {stats.moreGroups && <p className="text-slate-500">分组过多，只显示条数最多的 100 组。</p>}
-          {!query.groupBy && !query.value && <p className="text-slate-500">选择分组字段可按取值计数（如结果、类别）；选择数值字段可看合计与累计曲线（如输赢）。</p>}
+          {stats.moreGroups && <p className="text-slate-500">{t('分组过多，只显示条数最多的 100 组。', 'Too many groups; showing the 100 largest.')}</p>}
+          {!query.groupBy && !query.value && <p className="text-slate-500">{t('选择分组字段可按取值计数（如结果、类别）；选择数值字段可看合计与累计曲线（如输赢）。', 'Pick a group-by field to count by value (e.g. result, category); pick a value field to see totals and a cumulative curve (e.g. win/loss).')}</p>}
         </>
       )}
     </div>
@@ -177,12 +179,12 @@ export function Curve({ points }: { points: { n: number; y: number }[] }) {
     setHover(best);
   };
 
-  const tip = p && `第 ${p.n.toLocaleString('zh-CN')} 条：${num(p.y)}`;
+  const tip = p && t(`第 ${p.n.toLocaleString('zh-CN')} 条：${num(p.y)}`, `Record ${p.n.toLocaleString('en-US')}: ${num(p.y)}`);
   const tipW = tip ? tip.length * 7.5 + 16 : 0;
   const tipX = p ? (x(p.n) + 10 + tipW > W ? x(p.n) - 10 - tipW : x(p.n) + 10) : 0;
 
   return (
-    <svg ref={svg} viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label="累计曲线" onMouseMove={onMove} onMouseLeave={() => setHover(null)}>
+    <svg ref={svg} viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label={t('累计曲线', 'Cumulative curve')} onMouseMove={onMove} onMouseLeave={() => setHover(null)}>
       <g fontSize="11" fill="#64748b">
         {[hi, 0, lo].filter((v, i, a) => a.indexOf(v) === i).map((v) => (
           <g key={v}>
@@ -194,7 +196,7 @@ export function Curve({ points }: { points: { n: number; y: number }[] }) {
         ))}
         <text x={PAD.l} y={H - 6}>0</text>
         <text x={W - PAD.r} y={H - 6} textAnchor="end">
-          {maxN.toLocaleString('zh-CN')} 条
+          {t(`${maxN.toLocaleString('zh-CN')} 条`, `${maxN.toLocaleString('en-US')} record${maxN === 1 ? '' : 's'}`)}
         </text>
       </g>
       <polyline fill="none" stroke="#60a5fa" strokeWidth="2" strokeLinejoin="round" points={points.map((q) => `${x(q.n)},${y(q.y)}`).join(' ')} />

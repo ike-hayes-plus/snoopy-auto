@@ -7,6 +7,7 @@ import { useEffect, useRef } from 'react';
 import { api } from '../lib/api';
 import { useStore } from '../store';
 import { Button } from './ui';
+import { t } from '../../shared/i18n';
 
 export function Viewport() {
   const { browser, run, flush } = useStore();
@@ -35,7 +36,7 @@ export function Viewport() {
   return (
     <main className="relative flex min-w-0 flex-1 flex-col bg-[#0a0d14]">
       {browser.loading && (
-        <div role="status" aria-label="加载中" className="pointer-events-none absolute inset-x-4 top-0 h-4">
+        <div role="status" aria-label={t('加载中', 'Loading')} className="pointer-events-none absolute inset-x-4 top-0 h-4">
           <div className="absolute inset-x-0 top-0 h-[2px] overflow-hidden rounded-full bg-blue-500/15">
             <div className="h-full w-1/4 animate-loading-bar rounded-full bg-blue-400" />
           </div>
@@ -49,8 +50,8 @@ export function Viewport() {
               {browser.open ? (
                 <>
                   <AppWindow size={36} className="mx-auto mb-3 text-slate-600" />
-                  <p className="mb-1 text-slate-300">页面显示在外部 Chrome 窗口中</p>
-                  <p className="text-[12px] text-slate-500">采集、画框请在 Chrome 窗口里操作；当前页：{browser.url}</p>
+                  <p className="mb-1 text-slate-300">{t('页面显示在外部 Chrome 窗口中', 'The page is shown in the external Chrome window')}</p>
+                  <p className="text-[12px] text-slate-500">{t(`采集、画框请在 Chrome 窗口里操作；当前页：${browser.url}`, `Pick and draw regions in the Chrome window. Current page: ${browser.url}`)}</p>
                 </>
               ) : browser.loading ? (
                 <>
@@ -60,7 +61,7 @@ export function Viewport() {
               ) : (
                 <>
                   <Globe size={36} className="mx-auto mb-3 text-slate-600" />
-                  <p className="mb-3 text-slate-400">浏览器未打开</p>
+                  <p className="mb-3 text-slate-400">{t('浏览器未打开', 'Browser is not open')}</p>
                   <Button
                     tone="primary"
                     onClick={() =>
@@ -70,7 +71,7 @@ export function Viewport() {
                       })
                     }
                   >
-                    打开浏览器
+                    {t('打开浏览器', 'Open browser')}
                   </Button>
                 </>
               )}

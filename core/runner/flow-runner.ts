@@ -33,6 +33,7 @@ import { describeCondition, describeStep } from '../../shared/describe';
 import { MAX_FLOW_DEPTH } from '../../shared/packs';
 import { executeStep, readPlan } from './steps';
 import { checkCondition, ConfigError, resolveText } from './targets';
+import { t } from '../../shared/i18n';
 
 export interface FlowRunnerDeps {
   getSession(): BrowserSession | null;
@@ -75,7 +76,7 @@ class RecoveryNeeded extends Error {
     readonly ruleName: string,
     readonly depth: number,
   ) {
-    super(`检测到失效「${ruleName}」`);
+    super(t(`检测到失效「${ruleName}」`, `Recovery rule "${ruleName}" matched`));
   }
 }
 
@@ -143,7 +144,8 @@ const MAX_ONCE_KEYS = 1000;
 
 type Gate = { skip: string; key: string | null } | { skip: null; key: string | null };
 
-const duration = (ms: number) => (ms >= 60_000 ? `${Math.round(ms / 6000) / 10} 分钟` : `${Math.round(ms / 1000)} 秒`);
+const duration = (ms: number) =>
+  ms >= 60_000 ? t(`${Math.round(ms / 6000) / 10} 分钟`, `${Math.round(ms / 6000) / 10} min`) : t(`${Math.round(ms / 1000)} 秒`, `${Math.round(ms / 1000)}s`);
 
 interface Deferred {
   promise: Promise<void>;
@@ -186,14 +188,14 @@ export class FlowRunner {
 
   /** 开始运行；已在运行则报错 */
   start(flowId: string, opts: { stepMode?: boolean } = {}): Promise<void> {
-    if (this.state.status !== 'idle') throw new Error('已有流程在运行');
+    if (this.state.status !== 'idle') throw new Error(t('已有流程在运行', 'A flow is already running'));
     const config = this.deps.getConfig();
     const flow = config.flows.find((f) => f.id === flowId);
-    if (!flow) throw new Error(`流程不存在（${flowId}）`);
+    if (!flow) throw new Error(t(`流程不存在（${flowId}）`, `Flow not found (${flowId})`));
     const problem = this.deps.validate?.(flowId);
     if (problem) throw new Error(problem);
     const session = this.deps.getSession();
-    if (!session || session.page.isClosed()) throw new Error('浏览器未打开');
+    if (!session || session.page.isClosed()) throw new Error(t('浏览器未打开', 'Browser is not open'));
 
     this.abort = new AbortController();
     this.stepMode = opts.stepMode ?? false;
@@ -252,14 +254,14 @@ export class FlowRunner {
     if (this.state.status !== 'running') return;
     this.pauseGate = deferred();
     this.setState({ status: 'paused' });
-    if (!quiet) this.log('info', '已暂停');
+    if (!quiet) this.log('info', t('已暂停', 'Paused'));
   }
 
   resume(): void {
     if (this.state.status !== 'paused') return;
     this.stepMode = false;
     this.release();
-    this.log('info', '继续执行');
+    this.log('info', t('继续执行', 'Resumed'));
   }
 
   /** 请求停止，等待当前动作结束 */
@@ -292,21 +294,21 @@ export class FlowRunner {
   private async run(ctx: RunContext, flow: Flow): Promise<void> {
     const guard = new PopupGuard(ctx);
     const title = flow.name || flow.id;
-    this.log('info', `开始执行流程「${title}」`);
+    this.log('info', t(`开始执行流程「${title}」`, `Starting flow "${title}"`));
     this.executedKeys.clear();
     this.exhausted.clear();
     this.pageRecoveries = 0;
     try {
       await this.loop(ctx, flow, guard);
-      this.log('info', `流程「${title}」执行完成`);
+      this.log('info', t(`流程「${title}」执行完成`, `Flow "${title}" completed`));
     } catch (e) {
       if (e instanceof StopError) {
-        this.log('warn', '已停止');
+        this.log('warn', t('已停止', 'Stopped'));
       } else {
         const message = (e as Error).message;
         this.setState({ error: message });
-        this.log('error', `流程中止：${message}`);
-        this.deps.notify?.(`流程「${title}」已中止`, message);
+        this.log('error', t(`流程中止：${message}`, `Flow aborted: ${message}`));
+        this.deps.notify?.(t(`流程「${title}」已中止`, `Flow "${title}" aborted`), message);
         throw e;
       }
     }
@@ -332,7 +334,12 @@ export class FlowRunner {
           this.refreshLevels(latest);
           const next = latest.flows.find((f) => f.id === level.flow.id);
           if (!next) {
-            this.log('warn', top ? '流程已被删除，结束运行' : `子流程「${level.flow.name || level.flow.id}」已被删除，返回上层`);
+            this.log(
+              'warn',
+              top
+                ? t('流程已被删除，结束运行', 'Flow was deleted; ending the run')
+                : t(`子流程「${level.flow.name || level.flow.id}」已被删除，返回上层`, `Sub-flow "${level.flow.name || level.flow.id}" was deleted; returning to the caller`),
+            );
             break;
           }
           configChanged = i > 1;
@@ -345,7 +352,14 @@ export class FlowRunner {
         if (repeat.stopWhen) {
           const r = await checkCondition(ctx, repeat.stopWhen);
           if (r.ok) {
-            this.log('info', `${top ? '' : `子流程「${flow.name}」`}满足停止条件「${describeCondition(ctx.config, repeat.stopWhen)}」，结束循环`);
+            const cond = describeCondition(ctx.config, repeat.stopWhen);
+            this.log(
+              'info',
+              t(
+                `${top ? '' : `子流程「${flow.name}」`}满足停止条件「${cond}」，结束循环`,
+                `${top ? 'Stop condition' : `Sub-flow "${flow.name}" stop condition`} "${cond}" met; ending the loop`,
+              ),
+            );
             break;
           }
         }
@@ -357,8 +371,16 @@ export class FlowRunner {
         });
         this.syncStack();
         const where = top ? '' : `子流程「${flow.name || flow.id}」`;
-        if (repeat.mode !== 'once') this.log('info', level.index > 0 ? `${where}本轮开始（从步骤 ${level.index + 1} 循环）` : `${where}本轮开始`);
-        if (configChanged) this.log('info', '配置已更新，本轮起使用新配置');
+        const whereEn = top ? 'Round' : `Sub-flow "${flow.name || flow.id}" round`;
+        if (repeat.mode !== 'once') {
+          this.log(
+            'info',
+            level.index > 0
+              ? t(`${where}本轮开始（从步骤 ${level.index + 1} 循环）`, `${whereEn} started (looping from step ${level.index + 1})`)
+              : t(`${where}本轮开始`, `${whereEn} started`),
+          );
+        }
+        if (configChanged) this.log('info', t('配置已更新，本轮起使用新配置', 'Configuration updated; using it from this round on'));
         this.roundActiveMs = 0;
         this.idleAlerted = false;
 
@@ -370,11 +392,15 @@ export class FlowRunner {
         } catch (e) {
           if (!(e instanceof PageLost) || !top) throw e;
           if (!this.deps.recoverPage || this.pageRecoveries >= MAX_RECOVERIES) {
-            throw new AbortRun(this.pageRecoveries ? `${e.message}，已连续恢复 ${this.pageRecoveries} 次仍失败` : e.message);
+            throw new AbortRun(
+              this.pageRecoveries
+                ? t(`${e.message}，已连续恢复 ${this.pageRecoveries} 次仍失败`, `${e.message}; still failing after ${this.pageRecoveries} consecutive recoveries`)
+                : e.message,
+            );
           }
           this.pageRecoveries++;
           await this.deps.recoverPage(e.message);
-          this.log('warn', `页面已恢复，重新执行本轮（第 ${this.pageRecoveries}/${MAX_RECOVERIES} 次恢复）`);
+          this.log('warn', t(`页面已恢复，重新执行本轮（第 ${this.pageRecoveries}/${MAX_RECOVERIES} 次恢复）`, `Page recovered; rerunning this round (recovery ${this.pageRecoveries}/${MAX_RECOVERIES})`));
           i--;
           continue;
         }
@@ -396,7 +422,7 @@ export class FlowRunner {
       await ctx.waitIfPaused();
       if (!step.enabled) {
         this.setStepStatus(step.id, 'skipped');
-        this.report(level, step, describeStep(ctx.config, step), Date.now(), 1, 'skipped', { reason: '已停用' });
+        this.report(level, step, describeStep(ctx.config, step), Date.now(), 1, 'skipped', { reason: t('已停用', 'Disabled') });
         level.index++;
         continue;
       }
@@ -417,14 +443,14 @@ export class FlowRunner {
             continue;
           }
           const then = hit.rule.onHumanTimeout;
-          if (then === 'abort') throw new AbortRun(`「${hit.ruleName}」等待人工处理超时`);
+          if (then === 'abort') throw new AbortRun(t(`「${hit.ruleName}」等待人工处理超时`, `"${hit.ruleName}": timed out waiting for manual handling`));
           hit = new RecoveryNeeded({ ...hit.rule, action: then }, hit.ruleName, hit.depth);
         }
         // 外层的规则：结束本层，交给那一层恢复
         if (hit.depth < level.depth) throw hit;
         if (hit.rule.action === 'escalate') {
-          const msg = `失效规则「${hit.ruleName}」要求交给上层处理`;
-          throw level.depth === 0 ? new AbortRun(`${msg}，但这已是最外层流程`) : new Escalated(msg);
+          const msg = t(`失效规则「${hit.ruleName}」要求交给上层处理`, `Recovery rule "${hit.ruleName}" asks to hand over to the caller`);
+          throw level.depth === 0 ? new AbortRun(t(`${msg}，但这已是最外层流程`, `${msg}, but this is already the top-level flow`)) : new Escalated(msg);
         }
         const r = await this.recover(ctx, flow, hit, ++level.attempts);
         level.index = r.index;
@@ -464,22 +490,24 @@ export class FlowRunner {
   /** 调用子流程：在当前调用链上执行一层；子流程交给上层时本步骤失败 */
   private async callFlow(ctx: RunContext, step: Extract<Step, { type: 'runFlow' }>, guard: PopupGuard): Promise<void> {
     const flow = ctx.config.flows.find((f) => f.id === step.flowId);
-    if (!flow) throw new Error(step.flowId ? `调用的流程不存在（${step.flowId}）` : '未选择要调用的流程');
-    if (this.levels.length >= MAX_FLOW_DEPTH) throw new Error(`流程嵌套超过 ${MAX_FLOW_DEPTH} 层`);
-    if (this.levels.some((l) => l.flow.id === flow.id)) throw new Error(`流程「${flow.name}」已在调用链上，不能循环调用`);
-    this.log('info', `进入子流程「${flow.name || flow.id}」`);
+    if (!flow) throw new Error(step.flowId ? t(`调用的流程不存在（${step.flowId}）`, `Called flow not found (${step.flowId})`) : t('未选择要调用的流程', 'No flow selected to call'));
+    if (this.levels.length >= MAX_FLOW_DEPTH) throw new Error(t(`流程嵌套超过 ${MAX_FLOW_DEPTH} 层`, `Flows nested more than ${MAX_FLOW_DEPTH} levels deep`));
+    if (this.levels.some((l) => l.flow.id === flow.id)) throw new Error(t(`流程「${flow.name}」已在调用链上，不能循环调用`, `Flow "${flow.name}" is already in the call chain; circular calls are not allowed`));
+    this.log('info', t(`进入子流程「${flow.name || flow.id}」`, `Entering sub-flow "${flow.name || flow.id}"`));
     try {
       await this.loop(ctx, flow, guard);
     } catch (e) {
       // 子流程中止（步骤失败且策略为中止、恢复次数用尽等）：本步骤失败，按本步骤的失败策略处理
-      if (e instanceof AbortRun) throw new Error(`子流程「${flow.name || flow.id}」中止：${e.message}`);
+      if (e instanceof AbortRun) throw new Error(t(`子流程「${flow.name || flow.id}」中止：${e.message}`, `Sub-flow "${flow.name || flow.id}" aborted: ${e.message}`));
       throw e;
     }
-    this.log('info', `子流程「${flow.name || flow.id}」结束`);
+    this.log('info', t(`子流程「${flow.name || flow.id}」结束`, `Sub-flow "${flow.name || flow.id}" finished`));
   }
 
   private async runStep(ctx: RunContext, step: Step, index: number, guard: PopupGuard, monitor: Monitor | null): Promise<void> {
-    const label = step.name ? `步骤 ${index + 1}「${step.name}」` : `步骤 ${index + 1} · ${describeStep(ctx.config, step)}`;
+    const label = step.name
+      ? t(`步骤 ${index + 1}「${step.name}」`, `Step ${index + 1} "${step.name}"`)
+      : t(`步骤 ${index + 1} · ${describeStep(ctx.config, step)}`, `Step ${index + 1} · ${describeStep(ctx.config, step)}`);
     const { policy, retries, retryIntervalMs } = step.onFailure;
     this.currentLabel = label;
     this.syncStack();
@@ -495,36 +523,36 @@ export class FlowRunner {
         if (gate.skip !== null) {
           if (gate.key !== null) this.remember(step.id, gate.key);
           this.setStepStatus(step.id, 'skipped');
-          this.log('info', `${label} 跳过：${gate.skip}`);
+          this.log('info', t(`${label} 跳过：${gate.skip}`, `${label} skipped: ${gate.skip}`));
           report(attempt, 'skipped', { reason: gate.skip });
           return;
         }
-        if (attempt === 0) this.log('info', `${label} 开始`);
+        if (attempt === 0) this.log('info', t(`${label} 开始`, `${label} started`));
         // 调用子流程不受超时与卡死检测约束：子流程的每一步各自受检测，失效检测也在子流程里进行（含外层规则）
         if (step.type === 'runFlow') await this.callFlow(ctx, step, guard);
         else await this.watched(ctx, step, guard, monitor);
         if (gate.key !== null) this.remember(step.id, gate.key);
         this.setStepStatus(step.id, 'done');
-        this.log('info', `${label} 完成`);
+        this.log('info', t(`${label} 完成`, `${label} done`));
         report(attempt, 'done');
         return;
       } catch (e) {
         if (e instanceof StopError || ctx.signal.aborted) throw new StopError();
         if (e instanceof RecoveryNeeded) {
           this.setStepStatus(step.id, 'skipped');
-          this.log('warn', `${label} 已中断：${e.message}`);
+          this.log('warn', t(`${label} 已中断：${e.message}`, `${label} interrupted: ${e.message}`));
           report(attempt, 'interrupted', { reason: e.message });
           throw e;
         }
         if (e instanceof PageLost) {
           this.setStepStatus(step.id, 'failed');
-          this.log('error', `${label} 失败：${e.message}`);
+          this.log('error', t(`${label} 失败：${e.message}`, `${label} failed: ${e.message}`));
           report(attempt, 'interrupted', { reason: e.message });
           throw e;
         }
-        const reason = (e as Error).message.split('\n')[0] ?? '未知错误';
+        const reason = (e as Error).message.split('\n')[0] ?? t('未知错误', 'Unknown error');
         if (policy === 'retry' && attempt < retries) {
-          this.log('warn', `${label} 失败：${reason}，${retryIntervalMs}ms 后第 ${attempt + 1}/${retries} 次重试`);
+          this.log('warn', t(`${label} 失败：${reason}，${retryIntervalMs}ms 后第 ${attempt + 1}/${retries} 次重试`, `${label} failed: ${reason}; retry ${attempt + 1}/${retries} in ${retryIntervalMs}ms`));
           await sleep(ctx, retryIntervalMs);
           continue;
         }
@@ -532,28 +560,34 @@ export class FlowRunner {
         const screenshot = await this.failureShot(ctx, `步骤${index + 1}_${step.name || step.type}`);
         report(attempt, 'failed', { reason, screenshot, continued: policy === 'skip' || undefined });
         if (policy === 'skip') {
-          this.log('warn', `${label} 失败，已跳过：${reason}`);
+          this.log('warn', t(`${label} 失败，已跳过：${reason}`, `${label} failed, skipped: ${reason}`));
           return;
         }
         if (policy === 'pause' && !this.deps.noHumanResume) {
           await this.waitForHuman(ctx, label, reason);
           this.setStepStatus(step.id, 'running');
-          this.log('info', `${label} 重新执行`);
+          this.log('info', t(`${label} 重新执行`, `${label} rerunning`));
           continue;
         }
-        throw new AbortRun(`${label} 失败：${reason}`);
+        throw new AbortRun(t(`${label} 失败：${reason}`, `${label} failed: ${reason}`));
       }
     }
   }
 
   /** 失败暂停：通知并等待人工处理，点「继续」（或单步）后返回；停止则抛 StopError */
   private async waitForHuman(ctx: RunContext, label: string, reason: string): Promise<void> {
-    const message = `${label} 失败：${reason}`;
-    this.log('warn', `${message}。已暂停，请在页面上处理后点「继续」从本步重新执行，或点「停止」结束`);
+    const message = t(`${label} 失败：${reason}`, `${label} failed: ${reason}`);
+    this.log(
+      'warn',
+      t(
+        `${message}。已暂停，请在页面上处理后点「继续」从本步重新执行，或点「停止」结束`,
+        `${message}. Paused: fix it on the page, then click "Resume" to rerun this step, or "Stop" to end`,
+      ),
+    );
     this.pause(true);
-    this.setState({ error: `${message}（已暂停，等待人工处理）` });
+    this.setState({ error: t(`${message}（已暂停，等待人工处理）`, `${message} (paused, waiting for manual handling)`) });
     const flow = this.levels[0]?.flow;
-    this.deps.notify?.(`流程「${flow?.name || flow?.id || ''}」等待人工处理`, message);
+    this.deps.notify?.(t(`流程「${flow?.name || flow?.id || ''}」等待人工处理`, `Flow "${flow?.name || flow?.id || ''}" is waiting for manual handling`), message);
     await ctx.waitIfPaused();
     this.setState({ error: undefined });
   }
@@ -594,19 +628,19 @@ export class FlowRunner {
       };
       const timer = setInterval(() => {
         if (ctx.signal.aborted) return finish(new StopError());
-        if (this.deps.getSession()?.crashed) return finish(new PageLost('页面崩溃'));
+        if (this.deps.getSession()?.crashed) return finish(new PageLost(t('页面崩溃', 'Page crashed')));
         const dialog = this.deps.getDialogs?.()?.takeFailure();
         if (dialog) return finish(new Error(dialog));
         if (this.state.status === 'paused') return;
         active += WATCH_INTERVAL_MS;
         this.roundActiveMs += WATCH_INTERVAL_MS;
-        if (active > limit) return finish(new PageLost(`页面无响应（步骤 ${Math.round(limit / 1000)} 秒未结束）`));
+        if (active > limit) return finish(new PageLost(t(`页面无响应（步骤 ${Math.round(limit / 1000)} 秒未结束）`, `Page unresponsive (step not finished after ${Math.round(limit / 1000)}s)`)));
         if (byProgress) {
           if (this.progressTick !== lastTick) {
             lastTick = this.progressTick;
             stalled = 0;
           } else if ((stalled += WATCH_INTERVAL_MS) > PROGRESS_HANG_MS) {
-            return finish(new PageLost(`页面无响应（${Math.round(PROGRESS_HANG_MS / 1000)} 秒没有进展）`));
+            return finish(new PageLost(t(`页面无响应（${Math.round(PROGRESS_HANG_MS / 1000)} 秒没有进展）`, `Page unresponsive (no progress for ${Math.round(PROGRESS_HANG_MS / 1000)}s)`)));
           }
         }
         this.checkIdle(ctx);
@@ -626,7 +660,7 @@ export class FlowRunner {
           const dialog = this.deps.getDialogs?.()?.takeFailure();
           finish(dialog ? new Error(dialog) : undefined);
         },
-        (e: unknown) => finish(this.deps.getSession()?.crashed ? new PageLost('页面崩溃') : e),
+        (e: unknown) => finish(this.deps.getSession()?.crashed ? new PageLost(t('页面崩溃', 'Page crashed')) : e),
       );
     });
   }
@@ -636,22 +670,26 @@ export class FlowRunner {
     let key: string | null = null;
     if (step.onceKey.trim()) {
       const r = resolveText(ctx, step.onceKey.trim());
-      if (!r.ok) throw new Error(`“每个键只执行一次”的键无法解析：${r.reason}`);
+      if (!r.ok) throw new Error(t(`“每个键只执行一次”的键无法解析：${r.reason}`, `Could not resolve the "once per key" key: ${r.reason}`));
       key = r.value;
-      if (this.executedKeys.get(step.id)?.has(key)) return { skip: `已对「${key}」执行过`, key: null };
+      if (this.executedKeys.get(step.id)?.has(key)) return { skip: t(`已对「${key}」执行过`, `Already ran for "${key}"`), key: null };
     }
     if (step.runIf) {
       const r = await checkCondition(ctx, step.runIf);
-      if (!r.ok) return { skip: `执行条件不成立（${r.reason}）`, key: null };
+      if (!r.ok) return { skip: t(`执行条件不成立（${r.reason}）`, `Run condition not met (${r.reason})`), key: null };
     }
     if (step.observed && this.deps.getConfig().observeMode) {
       // 点击计划：说明本来要点什么（计划有误时照常报错）
       let what = '';
       if (step.type === 'clickPlan') {
         const plan = readPlan(ctx, step);
-        what = typeof plan === 'string' ? `（${plan}）` : `（本应点击：${plan.map((p) => `${p.name}${p.times > 1 ? ` ×${p.times}` : ''}`).join(' → ')}）`;
+        if (typeof plan === 'string') what = t(`（${plan}）`, ` (${plan})`);
+        else {
+          const list = plan.map((p) => `${p.name}${p.times > 1 ? ` ×${p.times}` : ''}`).join(' → ');
+          what = t(`（本应点击：${list}）`, ` (would have clicked: ${list})`);
+        }
       }
-      return { skip: `观察模式，满足执行要求但未执行${what}`, key };
+      return { skip: t(`观察模式，满足执行要求但未执行${what}`, `Observe mode: requirements met but not executed${what}`), key };
     }
     return { skip: null, key };
   }
@@ -673,7 +711,7 @@ export class FlowRunner {
       } catch (e) {
         if (e instanceof ConfigError && !this.ruleErrors.has(rule.id)) {
           this.ruleErrors.add(rule.id);
-          this.log('warn', `失效规则「${name}」配置有误，已忽略：${e.message}`);
+          this.log('warn', t(`失效规则「${name}」配置有误，已忽略：${e.message}`, `Recovery rule "${name}" is misconfigured and was ignored: ${e.message}`));
         }
       }
     }
@@ -687,11 +725,17 @@ export class FlowRunner {
    */
   private async awaitHuman(ctx: RunContext, e: RecoveryNeeded, every: number): Promise<boolean> {
     const { humanWaitMs: limit } = e.rule;
-    this.log('warn', `${e.message}，已暂停等待人工处理${limit ? `（最长 ${duration(limit)}）` : ''}：在页面上处理完后自动继续，也可点「继续」`);
+    this.log(
+      'warn',
+      t(
+        `${e.message}，已暂停等待人工处理${limit ? `（最长 ${duration(limit)}）` : ''}：在页面上处理完后自动继续，也可点「继续」`,
+        `${e.message}; paused for manual handling${limit ? ` (up to ${duration(limit)})` : ''}: resumes automatically once handled on the page, or click "Resume"`,
+      ),
+    );
     this.pause(true);
-    this.setState({ error: `${e.message}（等待人工处理）` });
+    this.setState({ error: t(`${e.message}（等待人工处理）`, `${e.message} (waiting for manual handling)`) });
     const root = this.levels[0]?.flow;
-    this.deps.notify?.(`流程「${root?.name || root?.id || ''}」等待人工处理`, e.ruleName);
+    this.deps.notify?.(t(`流程「${root?.name || root?.id || ''}」等待人工处理`, `Flow "${root?.name || root?.id || ''}" is waiting for manual handling`), e.ruleName);
     const gate = this.pauseGate;
     const started = Date.now();
     try {
@@ -699,7 +743,7 @@ export class FlowRunner {
         await Promise.race([gate?.promise, new Promise((r) => setTimeout(r, every))]);
         if (ctx.signal.aborted) throw new StopError();
         if (this.pauseGate !== gate) {
-          this.log('info', '人工处理后继续执行');
+          this.log('info', t('人工处理后继续执行', 'Resumed after manual handling'));
           return true;
         }
         const still = await checkCondition(ctx, e.rule.condition).then(
@@ -710,12 +754,12 @@ export class FlowRunner {
         if (this.pauseGate !== gate) continue; // 检测期间点了「继续」
         if (!still) {
           this.release();
-          this.log('info', `「${e.ruleName}」已解除，继续执行`);
+          this.log('info', t(`「${e.ruleName}」已解除，继续执行`, `"${e.ruleName}" cleared; resuming`));
           return true;
         }
         if (limit && Date.now() - started >= limit) {
           this.release();
-          this.log('warn', `「${e.ruleName}」等待人工处理已超过 ${duration(limit)}`);
+          this.log('warn', t(`「${e.ruleName}」等待人工处理已超过 ${duration(limit)}`, `"${e.ruleName}": waited for manual handling longer than ${duration(limit)}`));
           return false;
         }
       }
@@ -730,21 +774,27 @@ export class FlowRunner {
     const title = flow.name || flow.id;
     let target = e.rule.restartFromStepId ? flow.steps.findIndex((s) => s.id === e.rule.restartFromStepId) : 0;
     if (target < 0) {
-      this.log('warn', `失效规则「${e.ruleName}」的恢复起点步骤已删除，改为从第一步开始`);
+      this.log('warn', t(`失效规则「${e.ruleName}」的恢复起点步骤已删除，改为从第一步开始`, `The restart step of recovery rule "${e.ruleName}" was deleted; starting from the first step`));
       target = 0;
     }
     if (e.rule.action === 'nextAccount') {
       if (u.autoSwitchAccount) return { index: await this.nextAccount(ctx, flow, e, target), switched: true };
       if (!this.ruleErrors.has(`${e.rule.id}:switch`)) {
         this.ruleErrors.add(`${e.rule.id}:switch`);
-        this.log('warn', `失效规则「${e.ruleName}」设为换号，但未开启“允许自动换号”，按重新执行处理`);
+        this.log(
+          'warn',
+          t(
+            `失效规则「${e.ruleName}」设为换号，但未开启“允许自动换号”，按重新执行处理`,
+            `Recovery rule "${e.ruleName}" is set to switch accounts, but "Allow automatic account switching" is off; rerunning instead`,
+          ),
+        );
       }
     }
-    if (attempt > u.maxAttempts) throw new AbortRun(`失效规则「${e.ruleName}」持续成立，已连续恢复 ${u.maxAttempts} 次仍未恢复正常`);
+    if (attempt > u.maxAttempts) throw new AbortRun(t(`失效规则「${e.ruleName}」持续成立，已连续恢复 ${u.maxAttempts} 次仍未恢复正常`, `Recovery rule "${e.ruleName}" still matches after ${u.maxAttempts} consecutive recoveries`));
     const delay = Math.min(u.retryDelayMs * 3 ** (attempt - 1), MAX_RETRY_DELAY_MS);
-    const plan = `${duration(delay)}后从步骤 ${target + 1} 重新执行（第 ${attempt}/${u.maxAttempts} 次恢复）`;
-    this.log('warn', `${e.message}，${plan}`);
-    this.deps.notify?.(`流程「${title}」检测到失效`, `${e.ruleName}：${plan}`);
+    const plan = t(`${duration(delay)}后从步骤 ${target + 1} 重新执行（第 ${attempt}/${u.maxAttempts} 次恢复）`, `rerunning from step ${target + 1} in ${duration(delay)} (recovery ${attempt}/${u.maxAttempts})`);
+    this.log('warn', t(`${e.message}，${plan}`, `${e.message}; ${plan}`));
+    this.deps.notify?.(t(`流程「${title}」检测到失效`, `Flow "${title}" hit a recovery rule`), t(`${e.ruleName}：${plan}`, `${e.ruleName}: ${plan}`));
     await this.failureShot(ctx, `失效_${e.ruleName}`);
     await sleep(ctx, delay);
     this.resetFrom(flow, target);
@@ -754,16 +804,19 @@ export class FlowRunner {
   /** 换号：当前账号标记为用尽，按顺序换到下一个启用且未用尽的账号；都用尽则中止 */
   private async nextAccount(ctx: RunContext, flow: Flow, e: RecoveryNeeded, target: number): Promise<number> {
     const accounts = ctx.config.accounts.filter((a) => a.enabled);
-    if (!this.deps.switchAccount || !accounts.length) throw new AbortRun(`失效规则「${e.ruleName}」要求换号，但方案中没有启用的账号`);
-    const label = (id: string | null) => accounts.find((a) => a.id === id)?.name || '未命名账号';
+    if (!this.deps.switchAccount || !accounts.length) throw new AbortRun(t(`失效规则「${e.ruleName}」要求换号，但方案中没有启用的账号`, `Recovery rule "${e.ruleName}" asks to switch accounts, but the scheme has no enabled accounts`));
+    const label = (id: string | null) => accounts.find((a) => a.id === id)?.name || t('未命名账号', 'Unnamed account');
     const cur = this.deps.getAccountId?.() ?? null;
     if (cur) this.exhausted.add(cur);
     const at = accounts.findIndex((a) => a.id === cur);
     const next = [...accounts.slice(at + 1), ...accounts.slice(0, at + 1)].find((a) => !this.exhausted.has(a.id));
-    if (!next) throw new AbortRun(`失效规则「${e.ruleName}」成立，${accounts.length} 个账号均已用尽`);
-    const plan = `账号「${label(cur)}」已用尽，换到账号「${label(next.id)}」，从步骤 ${target + 1} 重新执行`;
-    this.log('warn', `${e.message}，${plan}`);
-    this.deps.notify?.(`流程「${flow.name || flow.id}」自动换号`, `${e.ruleName}：${plan}`);
+    if (!next) throw new AbortRun(t(`失效规则「${e.ruleName}」成立，${accounts.length} 个账号均已用尽`, `Recovery rule "${e.ruleName}" matched; all ${accounts.length} accounts are used up`));
+    const plan = t(
+      `账号「${label(cur)}」已用尽，换到账号「${label(next.id)}」，从步骤 ${target + 1} 重新执行`,
+      `account "${label(cur)}" used up; switching to account "${label(next.id)}" and rerunning from step ${target + 1}`,
+    );
+    this.log('warn', t(`${e.message}，${plan}`, `${e.message}; ${plan}`));
+    this.deps.notify?.(t(`流程「${flow.name || flow.id}」自动换号`, `Flow "${flow.name || flow.id}" switched accounts`), t(`${e.ruleName}：${plan}`, `${e.ruleName}: ${plan}`));
     await this.failureShot(ctx, `换号_${e.ruleName}`);
     await this.deps.switchAccount(next.id);
     // 之后的步骤按新账号的变量取值
@@ -787,10 +840,14 @@ export class FlowRunner {
     this.idleAlerted = true;
     const key = u.idleAlertDataKey.trim();
     const entry = key ? ctx.data?.get(key) : undefined;
-    const extra = key ? `；${key}：${entry ? preview(entry.value) : '（无数据）'}` : '';
-    const message = `本轮已持续 ${duration(this.roundActiveMs)} 仍未结束，当前：${this.currentLabel}${extra}`;
+    const shown = entry ? preview(entry.value) : t('（无数据）', '(no data)');
+    const extra = key ? t(`；${key}：${shown}`, `; ${key}: ${shown}`) : '';
+    const message = t(
+      `本轮已持续 ${duration(this.roundActiveMs)} 仍未结束，当前：${this.currentLabel}${extra}`,
+      `This round has run for ${duration(this.roundActiveMs)} without finishing; current: ${this.currentLabel}${extra}`,
+    );
     this.log('warn', message);
-    this.deps.notify?.(`流程「${flow!.name || flow!.id}」长时间未完成`, message);
+    this.deps.notify?.(t(`流程「${flow!.name || flow!.id}」长时间未完成`, `Flow "${flow!.name || flow!.id}" is taking too long`), message);
   }
 
   private report(level: Level, step: Step, label: string, startedAt: number, attempts: number, outcome: StepOutcome, extra: Partial<StepResult> = {}): void {
@@ -820,11 +877,11 @@ export class FlowRunner {
       const stamp = new Date().toISOString().replace(/[:.]/g, '-');
       const file = join(dir, `${FAILURE_SHOT_PREFIX}${stamp}_${what.replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 60)}.png`);
       await ctx.page.screenshot({ path: file, timeout: 5000 });
-      this.log('info', `已保存失败截图：${file}`, file);
+      this.log('info', t(`已保存失败截图：${file}`, `Saved failure screenshot: ${file}`), file);
       void this.pruneShots(dir);
       return file;
     } catch (e) {
-      this.log('warn', `失败截图未保存：${(e as Error).message.split('\n')[0]}`);
+      this.log('warn', t(`失败截图未保存：${(e as Error).message.split('\n')[0]}`, `Failure screenshot not saved: ${(e as Error).message.split('\n')[0]}`));
       return undefined;
     }
   }
@@ -853,7 +910,7 @@ export class FlowRunner {
 
   private log(level: LogLevel, message: string, file?: string): void {
     // 各层的轮次：[第 3 轮 › 第 12 轮]（只跑一轮的层不显示）
-    const rounds = this.state.status === 'idle' ? [] : this.state.stack.filter((f) => f.totalIterations !== 1 && f.iteration > 0).map((f) => `第${f.iteration}轮`);
+    const rounds = this.state.status === 'idle' ? [] : this.state.stack.filter((f) => f.totalIterations !== 1 && f.iteration > 0).map((f) => t(`第${f.iteration}轮`, `Round ${f.iteration}`));
     const prefix = rounds.length ? `[${rounds.join(' › ')}] ` : '';
     this.deps.onLog({ time: Date.now(), level, message: prefix + message, ...(file ? { file } : {}) });
   }
