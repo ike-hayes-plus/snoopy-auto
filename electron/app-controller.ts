@@ -2,7 +2,7 @@
  * 主进程状态中枢：配置、浏览器会话、内嵌视图布局与流程执行器。IPC 层只做参数校验后转发到这里。
  */
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
-import { join, relative, isAbsolute } from 'node:path';
+import { basename, join, relative, isAbsolute } from 'node:path';
 import { app, dialog, Notification, powerSaveBlocker, screen, session, shell, WebContentsView, type BrowserWindow } from 'electron';
 import { DATASET_SRC_FIELD, type BrowserState, type DataEntryView, type DatasetInfo, type LoadConfigResult, type LogEntry, type LogLevel, type RunnerState, type ViewArea, type ViewZoom, type WorkspaceState } from '../shared/ipc';
 import { datasetStats, type DatasetStats, type StatsQuery } from '../shared/dataset-stats';
@@ -407,6 +407,69 @@ export class AppController {
         ? t(`包「${name}」已是最新（${before}）`, `Pack "${name}" is already up to date (${before})`)
         : t(`包「${name}」已从 ${before} 更新到 ${info.pack.version}`, `Updated pack "${name}" from ${before} to ${info.pack.version}`));
     return info;
+  }
+
+  /**
+   * 从 zip 文件导入包（单个包或集合）。包里有代码时先确认来源可信；本机已有同 id、内容不同的包时询问覆盖
+   * （从 git 安装的不覆盖，要用“更新”）。取消返回 null
+   */
+  async importPacksFromZip(): Promise<PackInfo[] | null> {
+    const r = await dialog.showOpenDialog(this.win, {
+      title: t('从 zip 导入包', 'Import packs from zip'),
+      filters: [{ name: t('包的压缩包', 'Pack zip file'), extensions: ['zip'] }],
+      properties: ['openFile'],
+    });
+    const file = r.filePaths[0];
+    if (r.canceled || !file) return null;
+    const packs = await this.packs.readZip(file);
+    const conflicts = this.packs.conflicts(packs);
+    const fromGit = conflicts.filter((c) => c.source);
+    if (fromGit.length) {
+      const ids = fromGit.map((c) => c.pack.id);
+      throw new Error(t(`本机的包 ${ids.join('、')} 是从 git 安装的：要换新版本请点“更新”；要改用 zip 里的，先删除本机的`, `Local pack${ids.length === 1 ? '' : 's'} ${ids.join(', ')} ${ids.length === 1 ? 'was' : 'were'} installed from git: click "Update" for a newer version, or delete ${ids.length === 1 ? 'it' : 'them'} first to use the zip's`));
+    }
+    if (!(await this.confirmCode(codeInScheme(createDefaultConfig(), packs), 'pack'))) return null;
+    if (conflicts.length) {
+      const next = new Map(packs.map((p) => [p.id, p]));
+      const lines = conflicts.map((c) => `「${c.pack.name || c.pack.id}」${c.pack.version} → ${next.get(c.pack.id)!.version}`);
+      const linesEn = conflicts.map((c) => `"${c.pack.name || c.pack.id}" ${c.pack.version} → ${next.get(c.pack.id)!.version}`);
+      const answer = await dialog.showMessageBox(this.win, {
+        type: 'question',
+        message: t('本机已有这些包，换成压缩包里的？', 'These packs already exist on this computer. Replace them with the ones in the zip file?'),
+        detail: t(`${lines.join('\n')}\n\n本机的旧版本改名保留在 packs 目录。`, `${linesEn.join('\n')}\n\nThe local old versions are renamed and kept in the packs folder.`),
+        buttons: [t('覆盖', 'Replace'), t('取消', 'Cancel')],
+        defaultId: 0,
+        cancelId: 1,
+      });
+      if (answer.response === 1) return null;
+    }
+    const before = new Map(conflicts.map((c) => [c.pack.id, c.pack.version]));
+    for (const pack of packs) await this.packs.install(pack, true);
+    const zh = packs.map((p) => `「${p.name || p.id}」${before.has(p.id) && before.get(p.id) !== p.version ? `${before.get(p.id)} → ` : ''}${p.version}`).join('、');
+    const en = packs.map((p) => `"${p.name || p.id}" ${before.has(p.id) && before.get(p.id) !== p.version ? `${before.get(p.id)} → ` : ''}${p.version}`).join(', ');
+    this.log('info', t(`已从 ${basename(file)} 导入包${zh}`, `Imported ${packs.length === 1 ? 'pack' : 'packs'} ${en} from ${basename(file)}`));
+    for (const p of packs) {
+      const missing = Object.keys(p.requires).filter((r) => !this.packs.get(r));
+      if (missing.length) this.log('warn', t(`包「${p.name || p.id}」需要包 ${missing.join('、')}，本机还没有`, `Pack "${p.name || p.id}" requires ${missing.join(', ')}, which ${missing.length === 1 ? "isn't" : "aren't"} on this computer yet`));
+    }
+    return packs.map((p) => this.packs.get(p.id)!);
+  }
+
+  /** 把包连同它需要的包导出为 zip；取消返回 null */
+  async exportPack(id: string): Promise<string | null> {
+    const info = this.packs.get(id);
+    if (!info) throw new Error(t(`包「${id}」不存在`, `Pack "${id}" does not exist`));
+    const r = await dialog.showSaveDialog(this.win, {
+      title: t('导出包', 'Export pack'),
+      defaultPath: `${id}-${info.pack.version}.zip`,
+      filters: [{ name: t('包的压缩包', 'Pack zip file'), extensions: ['zip'] }],
+    });
+    if (r.canceled || !r.filePath) return null;
+    const { zip, ids } = this.packs.exportZip(id);
+    await writeFile(r.filePath, zip);
+    const deps = ids.slice(1);
+    this.log('info', t(`已导出包「${info.pack.name || id}」${info.pack.version} 到 ${r.filePath}${deps.length ? `，带上它需要的包 ${deps.join('、')}` : ''}`, `Exported pack "${info.pack.name || id}" ${info.pack.version} to ${r.filePath}${deps.length ? `, with the pack${deps.length === 1 ? '' : 's'} it requires: ${deps.join(', ')}` : ''}`));
+    return r.filePath;
   }
 
   async deletePack(id: string): Promise<void> {

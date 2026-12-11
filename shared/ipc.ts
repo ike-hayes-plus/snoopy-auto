@@ -220,6 +220,10 @@ export interface AppApi {
   deletePack(id: string): Promise<void>;
   /** 从 git 仓库安装包（「地址」或「地址#分支或标签」）；包里有代码时先确认，取消返回 null */
   installPackFromGit(spec: string): Promise<PackInfo[] | null>;
+  /** 选择 zip 文件导入包；取消返回 null */
+  importPacksFromZip(): Promise<PackInfo[] | null>;
+  /** 把包（连同它需要的包）导出为 zip；返回文件路径，取消返回 null */
+  exportPack(id: string): Promise<string | null>;
   /** 更新从 git 安装的包（拉取当前分支） */
   updatePack(id: string): Promise<PackInfo>;
   copyPack(fromId: string, id: string, name?: string): Promise<AppConfig | null>;
@@ -292,6 +296,8 @@ export const IPC = {
   createPack: 'pack:create',
   deletePack: 'pack:delete',
   installPackFromGit: 'pack:install-git',
+  importPacksFromZip: 'pack:import-zip',
+  exportPack: 'pack:export',
   updatePack: 'pack:update',
   copyPack: 'pack:copy',
   evPacks: 'event:packs',

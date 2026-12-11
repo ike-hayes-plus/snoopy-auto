@@ -14,12 +14,16 @@
  * - 从 git 安装：浅克隆到 packs 下的隐藏临时文件夹，读出包、确认可信后改名放进来（根目录有 pack.json 为单个包，
  *   放到 packs/<id>/；否则一级子文件夹里的包作为集合，放到 packs/<仓库名>/）。文件夹就是 git 仓库，
  *   更新即在里面 pull（只快进，集合里的包一起更新）。仓库地址从 .git/config 读，界面据此显示来源和“更新”。
+ * - zip：导出把包（连同它 requires 的包）按 <id>/pack.json + scripts/ 打包；导入解压到隐藏临时文件夹再读，
+ *   布局同 git 仓库（单个包或集合，外面可以多包一层文件夹，如 GitHub 的 Download ZIP），逐个装到 packs/<id>/。
+ *   没有来源，不能“更新”：导入新的 zip 即覆盖（旧文件夹改名保留）。
  */
 import { execFile } from 'node:child_process';
 import { watch, type FSWatcher } from 'node:fs';
 import { access, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { isDeepStrictEqual, promisify } from 'node:util';
+import { strToU8, unzipSync, zipSync } from 'fflate';
 import { z } from 'zod';
 import { t } from '../shared/i18n';
 import { PACK_ID, PackSchema, type Pack, type PackInfo } from '../shared/types';
@@ -85,6 +89,99 @@ async function renameDir(from: string, to: string): Promise<void> {
       await new Promise((r) => setTimeout(r, 100));
     }
   }
+}
+
+/** 解压的上限：防止恶意压缩包撑满磁盘 */
+const ZIP_MAX_BYTES = 50 * 1024 * 1024;
+const ZIP_MAX_FILES = 5000;
+
+/** 包在哪读到的，用于报错 */
+type Origin = 'repo' | 'zip';
+const inOrigin = (o: Origin) => (o === 'repo' ? t('仓库', 'the repository') : t('压缩包', 'the zip file'));
+
+/**
+ * 读出一个文件夹里的包：根目录有 pack.json 是单个包，否则一级子文件夹里的包（集合）。
+ * sameFolderName：集合里的文件夹名必须等于包 id（git 集合原样放进 packs，文件夹名就是包的位置）
+ */
+async function readPacksIn(root: string, origin: Origin, sameFolderName: boolean): Promise<Pack[]> {
+  const names = await collectionPacks(root);
+  const single = !names.length;
+  const packs: Pack[] = [];
+  for (const folder of single ? [root] : names.map((n) => join(root, n))) {
+    const r = await readPackFolder(folder);
+    if ('problem' in r) {
+      throw new Error(single
+        ? t(`${inOrigin(origin)}里的包读不了（${r.problem}）`, `Can't read the pack in ${inOrigin(origin)} (${r.problem})`)
+        : t(`${inOrigin(origin)}里的包「${basename(folder)}」读不了（${r.problem}）`, `Can't read pack "${basename(folder)}" in ${inOrigin(origin)} (${r.problem})`));
+    }
+    if (sameFolderName && !single && r.pack.id !== basename(folder)) {
+      throw new Error(t(`${inOrigin(origin)}里的文件夹「${basename(folder)}」与包 id「${r.pack.id}」不一致`, `Folder "${basename(folder)}" in ${inOrigin(origin)} doesn't match pack id "${r.pack.id}"`));
+    }
+    if (packs.some((p) => p.id === r.pack.id)) throw new Error(t(`${inOrigin(origin)}里有两个 id 都是「${r.pack.id}」的包`, `${inOrigin(origin)} contains two packs with id "${r.pack.id}"`));
+    packs.push(r.pack);
+  }
+  return packs;
+}
+
+/** 把 zip 解压到 dest：只要普通文件，路径不能跳出 dest；跳过 macOS 的附带文件 */
+async function unzipTo(file: string, dest: string): Promise<void> {
+  let entries: Record<string, Uint8Array>;
+  let total = 0;
+  let count = 0;
+  const tooBig = new Error(t('压缩包太大（解压后超过 50MB 或 5000 个文件）', 'The zip file is too large (over 50 MB or 5000 files when extracted)'));
+  try {
+    entries = unzipSync(await readFile(file), {
+      filter: (f) => {
+        total += f.originalSize;
+        if (++count > ZIP_MAX_FILES || total > ZIP_MAX_BYTES) throw tooBig;
+        return true;
+      },
+    });
+  } catch (e) {
+    if (e === tooBig || (e as NodeJS.ErrnoException).code === 'ENOENT') throw e;
+    throw new Error(t(`不是有效的 zip 文件（${(e as Error).message}）`, `Not a valid zip file (${(e as Error).message})`));
+  }
+  for (const [name, data] of Object.entries(entries)) {
+    const parts = name.replace(/\\/g, '/').split('/');
+    if (name.endsWith('/') || parts.some((p) => p === '__MACOSX') || parts.at(-1) === '.DS_Store') continue;
+    if (parts[0] === '' || /^[a-z]:$/i.test(parts[0]!) || parts.some((p) => p === '..')) {
+      throw new Error(t(`压缩包里的路径不安全：${name}`, `Unsafe path in the zip file: ${name}`));
+    }
+    const path = join(dest, ...parts.filter((p) => p && p !== '.'));
+    await mkdir(dirname(path), { recursive: true });
+    await writeFile(path, data);
+  }
+}
+
+/** zip 里包所在的根：根上就是包（或集合）；否则根上只有一个文件夹时进去找（如 GitHub 的 Download ZIP 多包一层） */
+async function zipRoot(dir: string): Promise<string> {
+  if ((await hasPackFile(dir)) || (await collectionPacks(dir)).length) return dir;
+  const subs = (await readdir(dir, { withFileTypes: true })).filter((d) => d.isDirectory());
+  if (subs.length === 1) {
+    const inner = join(dir, subs[0]!.name);
+    if ((await hasPackFile(inner)) || (await collectionPacks(inner)).length) return inner;
+  }
+  throw new Error(t('压缩包里没有包：要有 pack.json，或一级文件夹里有 pack.json', 'No pack in the zip file: it needs a pack.json, or top-level folders that contain one'));
+}
+
+/** 包写到磁盘时的样子：脚本文件名（沿用 prevFiles 里的）和不带代码的 pack.json 内容 */
+function layout(pack: Pack, prevFiles: Map<string, string>): { files: Map<string, string>; onDisk: unknown } {
+  const files = new Map<string, string>();
+  // macOS / Windows 的文件名默认不分大小写：按小写判重，免得两个脚本写进同一个文件
+  const used = new Set<string>();
+  const taken = (file: string) => used.has(file.toLowerCase());
+  for (const s of pack.scripts) {
+    let file = prevFiles.get(s.id);
+    if (!file || taken(file)) {
+      const name = scriptFileName(s.name, s.id);
+      file = `${SCRIPTS_DIR}/${name}`;
+      for (let n = 2; taken(file); n++) file = `${SCRIPTS_DIR}/${name.replace(/\.js$/, '')}-${n}.js`;
+    }
+    used.add(file.toLowerCase());
+    files.set(s.id, file);
+  }
+  const onDisk = { ...pack, scripts: pack.scripts.map(({ code: _code, ...s }) => ({ ...s, file: files.get(s.id) })) };
+  return { files, onDisk };
 }
 
 /** 包集合（自己没有 pack.json）里的包文件夹名 */
@@ -237,19 +334,8 @@ export class PackStore {
     const tmp = join(this.dir, `.git-install-${stamp()}`);
     try {
       await git(['clone', '--depth', '1', ...(ref ? ['--branch', ref] : []), '--', url, tmp]);
-      const names = await collectionPacks(tmp);
-      const single = !names.length;
-      const packs: Pack[] = [];
-      for (const folder of single ? [tmp] : names.map((n) => join(tmp, n))) {
-        const r = await readPackFolder(folder);
-        if ('problem' in r) {
-          throw new Error(single
-            ? t(`仓库里的包读不了（${r.problem}）`, `Can't read the pack in the repository (${r.problem})`)
-            : t(`仓库里的包「${basename(folder)}」读不了（${r.problem}）`, `Can't read pack "${basename(folder)}" in the repository (${r.problem})`));
-        }
-        if (!single && r.pack.id !== basename(folder)) throw new Error(t(`仓库里的文件夹「${basename(folder)}」与包 id「${r.pack.id}」不一致`, `Folder "${basename(folder)}" in the repository doesn't match pack id "${r.pack.id}"`));
-        packs.push(r.pack);
-      }
+      const single = await hasPackFile(tmp);
+      const packs = await readPacksIn(tmp, 'repo', true);
       // 集合放在 packs/<仓库名>/
       const target = single ? join(this.dir, packs[0]!.id) : join(this.dir, basename(url).replace(/\.git$/i, '').toLowerCase());
       const check = async () => {
@@ -297,6 +383,38 @@ export class PackStore {
     return this.get(id)!;
   }
 
+  /** 读出 zip 里的包（不安装）：解压到隐藏临时文件夹，读完删掉 */
+  async readZip(file: string): Promise<Pack[]> {
+    const tmp = join(this.dir, `.zip-import-${stamp()}`);
+    try {
+      await unzipTo(file, tmp);
+      return await readPacksIn(await zipRoot(tmp), 'zip', false);
+    } finally {
+      await rm(tmp, { recursive: true, force: true });
+    }
+  }
+
+  /** 把包连同它（递归）requires 的本机包打成 zip：<id>/pack.json + <id>/scripts/*.js；返回 zip 内容和包 id */
+  exportZip(id: string): { zip: Uint8Array; ids: string[] } {
+    const ids: string[] = [];
+    const visit = (i: string) => {
+      const entry = this.local.get(i);
+      if (!entry || ids.includes(i)) return;
+      ids.push(i);
+      for (const r of Object.keys(entry.pack.requires)) visit(r);
+    };
+    if (!this.local.has(id)) throw new Error(t(`包「${id}」不存在`, `Pack "${id}" does not exist`));
+    visit(id);
+    const tree: Record<string, Uint8Array> = {};
+    for (const i of ids) {
+      const { pack, files: prev } = this.local.get(i)!;
+      const { files, onDisk } = layout(pack, prev);
+      tree[`${i}/${PACK_FILE}`] = strToU8(`${JSON.stringify(onDisk, null, 2)}\n`);
+      for (const s of pack.scripts) tree[`${i}/${files.get(s.id)}`] = strToU8(s.code);
+    }
+    return { zip: zipSync(tree, { level: 6 }), ids };
+  }
+
   async remove(id: string): Promise<void> {
     if (!this.local.has(id)) throw new Error(t(`包「${id}」不存在`, `Pack "${id}" does not exist`));
     await this.moveAway(id, 'deleted');
@@ -327,30 +445,16 @@ export class PackStore {
   /** 写入包文件夹：脚本文件（沿用上次的文件名）→ 删掉不再引用的 → 原子写 pack.json */
   private async write(pack: Pack, revision: number): Promise<PackInfo> {
     const folder = this.folder(pack.id);
-    const prevFiles = this.local.get(pack.id)?.files ?? new Map<string, string>();
-    const files = new Map<string, string>();
-    // macOS / Windows 的文件名默认不分大小写：按小写判重，免得两个脚本写进同一个文件
-    const used = new Set<string>();
-    const taken = (file: string) => used.has(file.toLowerCase());
-    for (const s of pack.scripts) {
-      let file = prevFiles.get(s.id);
-      if (!file || taken(file)) {
-        const name = scriptFileName(s.name, s.id);
-        file = `${SCRIPTS_DIR}/${name}`;
-        for (let n = 2; taken(file); n++) file = `${SCRIPTS_DIR}/${name.replace(/\.js$/, '')}-${n}.js`;
-      }
-      used.add(file.toLowerCase());
-      files.set(s.id, file);
-    }
+    const { files, onDisk } = layout(pack, this.local.get(pack.id)?.files ?? new Map<string, string>());
+    const kept = new Set([...files.values()].map((f) => f.toLowerCase()));
     this.writing++;
     this.writes++;
     try {
       await mkdir(join(folder, SCRIPTS_DIR), { recursive: true });
       for (const s of pack.scripts) await writeFile(join(folder, files.get(s.id)!), s.code);
       for (const f of await readdir(join(folder, SCRIPTS_DIR))) {
-        if (f.endsWith('.js') && !taken(`${SCRIPTS_DIR}/${f}`)) await rm(join(folder, SCRIPTS_DIR, f));
+        if (f.endsWith('.js') && !kept.has(`${SCRIPTS_DIR}/${f}`.toLowerCase())) await rm(join(folder, SCRIPTS_DIR, f));
       }
-      const onDisk = { ...pack, scripts: pack.scripts.map(({ code: _code, ...s }) => ({ ...s, file: files.get(s.id) })) };
       await writeJsonAtomic(join(folder, PACK_FILE), onDisk);
     } finally {
       this.writing--;

@@ -1,7 +1,7 @@
 /**
  * 包相关的界面小件：包名标记、只读包裹、按变量类型输入取值、给包变量设值。
  */
-import { AlertTriangle, Copy, Download, FolderOpen, Package, Plus, Trash2, X } from 'lucide-react';
+import { AlertTriangle, Archive, Copy, Download, FileArchive, FolderOpen, Package, Plus, Trash2, X } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { t } from '../../shared/i18n';
 import type { PackIssue } from '../../shared/packs';
@@ -258,6 +258,9 @@ export function PacksManager({ onEdit }: { onEdit(): void }) {
             <IconButton title={t('打开包的文件夹（直接改文件，保存后自动重新读入）', 'Open the pack folder (edit files directly; reloaded automatically on save)')} onClick={() => void run(() => api().openPackFolder(p.pack.id))}>
               <FolderOpen size={14} />
             </IconButton>
+            <IconButton title={t('导出为 zip（连同它需要的包），发给别人在“从 zip 导入”里导入', 'Export as zip (with the packs it requires) to share; others import it with "Import from zip"')} disabled={busy} onClick={() => void run(() => api().exportPack(p.pack.id))}>
+              <Archive size={14} />
+            </IconButton>
             <IconButton title={t('复制（当前方案引用着它时改为引用副本）', 'Duplicate (if this scheme uses it, it switches to the copy)')} disabled={busy} onClick={() => void copy(p)}>
               <Copy size={14} />
             </IconButton>
@@ -318,6 +321,18 @@ export function PacksManager({ onEdit }: { onEdit(): void }) {
             <Download size={14} />
             {t('安装', 'Install')}
           </Button>
+        </div>
+        <div className="flex items-center gap-2">
+          <Button className="shrink-0" disabled={busy} onClick={() => void run(() => api().importPacksFromZip())}>
+            <FileArchive size={14} />
+            {t('从 zip 导入', 'Import from zip')}
+          </Button>
+          <span className="text-[11px] text-slate-500">
+            {t(
+              '不用装 git：导出的包、GitHub 上的 Download ZIP 都可以。没有“更新”，要换新版本就导入新的 zip（覆盖前会列出版本变化）。',
+              'No git needed: exported packs and GitHub\'s Download ZIP both work. There\'s no "Update"; import a newer zip to replace it (version changes are listed before replacing).',
+            )}
+          </span>
         </div>
       </div>
     </div>

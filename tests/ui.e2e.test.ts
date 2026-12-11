@@ -6,6 +6,7 @@ import { mkdir, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import electronPath from 'electron';
+import { strToU8, unzipSync, zipSync } from 'fflate';
 import { _electron, type ElectronApplication, type Page } from 'playwright-core';
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
 import type { AppConfig } from '../shared/types';
@@ -516,6 +517,52 @@ it('包：从 git 仓库安装（确认代码后装上，显示版本与来源�
   await ui.getByRole('button', { name: '更新', exact: true }).click();
   await ui.getByText('包「商城」已从 1.0.0 更新到 1.1.0').waitFor();
   await ui.getByText('1.1.0', { exact: true }).waitFor();
+  await ui.keyboard.press('Escape');
+}, 30_000);
+
+it('包：从 zip 导入（导入新的 zip 即覆盖，列出版本变化），导出为 zip；从 git 装的不覆盖', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'test-pack-zip-'));
+  const make = async (name: string, packs: { id: string; name: string; version: string }[]) => {
+    const file = join(dir, name);
+    const tree = Object.fromEntries(packs.map((p) => [`${p.id}/pack.json`, strToU8(JSON.stringify({ ...p, scripts: [{ id: 'k', name: '库', timing: 'library', code: `return '${p.version}';` }] }))]));
+    await writeFile(file, zipSync(tree));
+    return file;
+  };
+  const choose = (file: string, response = 0) =>
+    app.evaluate(({ dialog }, { file, response }) => {
+      const g = globalThis as { asked?: string[] };
+      g.asked = [];
+      dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [file] })) as unknown as typeof dialog.showOpenDialog;
+      dialog.showSaveDialog = (async () => ({ canceled: false, filePath: file })) as unknown as typeof dialog.showSaveDialog;
+      dialog.showMessageBox = (async (_w: unknown, o: { message: string }) => (g.asked!.push(o.message), { response, checkboxChecked: false })) as unknown as typeof dialog.showMessageBox;
+    }, { file, response });
+  const asked = () => app.evaluate(() => (globalThis as { asked?: string[] }).asked);
+
+  await ui.getByRole('button', { name: '管理' }).click();
+  await choose(await make('v1.zip', [{ id: 'zip-tools', name: '工具', version: '1.0.0' }]));
+  await ui.getByRole('button', { name: '从 zip 导入', exact: true }).click();
+  await ui.getByText('已从 v1.zip 导入包「工具」1.0.0').waitFor();
+  expect(await asked()).toEqual(['仓库里的包里有会执行的代码']);
+
+  // 新版本：确认代码后列出版本变化，覆盖
+  await choose(await make('v2.zip', [{ id: 'zip-tools', name: '工具', version: '2.0.0' }]));
+  await ui.getByRole('button', { name: '从 zip 导入', exact: true }).click();
+  await ui.getByText('已从 v2.zip 导入包「工具」1.0.0 → 2.0.0').waitFor();
+  expect(await asked()).toEqual(['仓库里的包里有会执行的代码', '本机已有这些包，换成压缩包里的？']);
+  await ui.getByText('2.0.0', { exact: true }).waitFor();
+
+  // 导出
+  const out = join(dir, 'out.zip');
+  await choose(out);
+  await ui.getByTitle(/^导出为 zip/).first().click();
+  await ui.getByText(new RegExp(`已导出包「.+」.* 到 ${out.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`)).waitFor();
+  expect(Object.keys(unzipSync(await readFile(out))).some((f) => f.endsWith('/pack.json'))).toBe(true);
+
+  // 从 git 安装的包不被 zip 覆盖
+  await choose(await make('shop.zip', [{ id: 'git-shop', name: '商城', version: '9.0.0' }]));
+  await ui.getByRole('button', { name: '从 zip 导入', exact: true }).click();
+  await ui.getByText(/本机的包 git-shop 是从 git 安装的/).first().waitFor();
+  expect(await asked()).toEqual([]);
   await ui.keyboard.press('Escape');
 }, 30_000);
 

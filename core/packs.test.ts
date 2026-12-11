@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
+import { strToU8, unzipSync, zipSync } from 'fflate';
 import { afterEach, describe, expect, it } from 'vitest';
 import { PackSchema } from '../shared/types';
 import { parseGitSpec, PackStore } from './packs';
@@ -258,5 +259,70 @@ describe('从 git 安装包', () => {
     expect(() => parseGitSpec('--upload-pack=x')).toThrow('仓库地址写法不对');
     expect(() => parseGitSpec('https://h/p.git#-x')).toThrow('仓库地址写法不对');
     expect(parseGitSpec(' https://h/p.git#v2 ')).toEqual({ url: 'https://h/p.git', ref: 'v2' });
+  });
+});
+
+describe('zip 导入导出', () => {
+  const zipFile = async (tree: Record<string, string>) => {
+    const file = join(await tempDir(), 'packs.zip');
+    await writeFile(file, zipSync(Object.fromEntries(Object.entries(tree).map(([k, v]) => [k, strToU8(v)]))));
+    return file;
+  };
+  const packJson = (id: string, extra: object = {}) => JSON.stringify({ id, name: id.toUpperCase(), ...extra });
+
+  it('导出带上 requires 的包（脚本是文件）；导入另一台的数据目录后内容一致', async () => {
+    const { store } = await open(await tempDir());
+    await store.create('base', '基础');
+    await store.save({ id: 'base', name: '基础', version: '1.2.0', scripts: [script('s1', '公用', 'return 1;')] });
+    await store.create('game', '游戏');
+    await store.save({ id: 'game', name: '游戏', version: '0.3.0', requires: { base: '^1.0.0' }, scripts: [script('s2', '判定', 'return 2;')] });
+    const { zip, ids } = store.exportZip('game');
+    expect(ids).toEqual(['game', 'base']);
+    const names = Object.keys(unzipSync(zip)).sort();
+    expect(names).toEqual(['base/pack.json', 'base/scripts/公用.js', 'game/pack.json', 'game/scripts/判定.js']);
+
+    const file = join(await tempDir(), 'game.zip');
+    await writeFile(file, zip);
+    const other = (await open(await tempDir())).store;
+    const packs = await other.readZip(file);
+    expect(packs.map((p) => p.id).sort()).toEqual(['base', 'game']);
+    for (const p of packs) {
+      expect(p).toEqual(store.get(p.id)!.pack);
+      await other.install(p, true);
+    }
+    expect(other.get('game')?.pack.scripts[0]?.code).toBe('return 2;');
+    expect(other.get('game')?.source).toBeUndefined();
+    expect(() => store.exportZip('nope')).toThrow('不存在');
+  });
+
+  it('GitHub 的 Download ZIP：外面多一层文件夹、带 README 和 macOS 附带文件也能读出集合', async () => {
+    const file = await zipFile({
+      'my-packs-main/README.md': '说明',
+      'my-packs-main/a/pack.json': packJson('a'),
+      'my-packs-main/b/pack.json': packJson('b', { scripts: [{ id: 'k', name: 'k', timing: 'library', file: 'scripts/k.js' }] }),
+      'my-packs-main/b/scripts/k.js': 'return "b";',
+      '__MACOSX/my-packs-main/._a': 'x',
+      'my-packs-main/.DS_Store': 'x',
+    });
+    const dir = await tempDir();
+    const { store } = await open(dir);
+    const packs = await store.readZip(file);
+    expect(packs.map((p) => [p.id, p.scripts.map((s) => s.code)])).toEqual([['a', []], ['b', ['return "b";']]]);
+    // 单个包放在根上也行
+    expect((await store.readZip(await zipFile({ 'pack.json': packJson('solo') }))).map((p) => p.id)).toEqual(['solo']);
+    expect((await readdir(join(dir, 'packs'))).filter((f) => f.startsWith('.zip-import'))).toEqual([]);
+  });
+
+  it('没有包、路径跳出、重复 id、不是 zip 时报错，不留临时文件夹', async () => {
+    const dir = await tempDir();
+    const { store } = await open(dir);
+    await expect(store.readZip(await zipFile({ 'notes/readme.md': 'x' }))).rejects.toThrow('压缩包里没有包');
+    await expect(store.readZip(await zipFile({ '../evil.js': 'x', 'pack.json': packJson('a') }))).rejects.toThrow('路径不安全');
+    await expect(store.readZip(await zipFile({ 'x/pack.json': packJson('a'), 'y/pack.json': packJson('a') }))).rejects.toThrow('两个 id 都是「a」');
+    await expect(store.readZip(await zipFile({ 'a/pack.json': '{坏' }))).rejects.toThrow('读不了');
+    const bad = join(await tempDir(), 'bad.zip');
+    await writeFile(bad, 'not a zip');
+    await expect(store.readZip(bad)).rejects.toThrow('不是有效的 zip 文件');
+    expect((await readdir(join(dir, 'packs'))).filter((f) => f.startsWith('.zip-import'))).toEqual([]);
   });
 });
