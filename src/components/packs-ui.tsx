@@ -1,7 +1,7 @@
 /**
  * 包相关的界面小件：包名标记、只读包裹、按变量类型输入取值、给包变量设值。
  */
-import { AlertTriangle, Copy, FolderOpen, Package, Plus, Trash2, X } from 'lucide-react';
+import { AlertTriangle, Copy, Download, FolderOpen, Package, Plus, Trash2, X } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import type { PackIssue } from '../../shared/packs';
 import { PACK_ID, type AppConfig, type PackInfo, type Variable } from '../../shared/types';
@@ -132,6 +132,7 @@ export function PacksManager({ onEdit }: { onEdit(): void }) {
   const { config, packs, update, editPack, flush, applyScheme, run, runner, editingPack } = useStore();
   const [newId, setNewId] = useState('');
   const [newName, setNewName] = useState('');
+  const [gitSpec, setGitSpec] = useState('');
   const busy = runner.status !== 'idle';
   const byId = new Map(packs.map((p) => [p.pack.id, p]));
   const name = (id: string) => byId.get(id)?.pack.name || id;
@@ -203,8 +204,18 @@ export function PacksManager({ onEdit }: { onEdit(): void }) {
                 <span className="font-mono">{p.pack.id}</span>
                 {p.pack.description && ` · ${p.pack.description}`}
               </div>
+              {p.source && (
+                <div className="truncate font-mono text-[11px] text-slate-500" title={p.source}>
+                  {p.source}
+                </div>
+              )}
             </div>
-            <Badge tone="green">第 {p.revision} 版</Badge>
+            <Badge tone="green">{p.pack.version}</Badge>
+            {p.source && (
+              <Button className="h-7 px-2" disabled={busy} title="从仓库拉取当前分支的新提交" onClick={() => void run(() => api().updatePack(p.pack.id))}>
+                更新
+              </Button>
+            )}
             <Button
               className="h-7 px-2"
               disabled={busy}
@@ -251,6 +262,21 @@ export function PacksManager({ onEdit }: { onEdit(): void }) {
           >
             <Plus size={14} />
             新建包
+          </Button>
+        </div>
+        <div className="flex items-start gap-2">
+          <Field label="从 git 安装" hint="仓库根目录要有 pack.json。可在地址后加 #标签 固定版本（固定后不能“更新”，换版本要重新安装）；私有仓库要先在系统里配好 git 凭据。">
+            <Input aria-label="包的 git 仓库地址" className="font-mono" placeholder="https://github.com/someone/pack.git#v1.0.0" value={gitSpec} onChange={(e) => setGitSpec(e.target.value)} />
+          </Field>
+          <Button
+            className="mt-5 shrink-0"
+            disabled={!gitSpec.trim() || busy}
+            onClick={async () => {
+              if (await run(() => api().installPackFromGit(gitSpec.trim()))) setGitSpec('');
+            }}
+          >
+            <Download size={14} />
+            安装
           </Button>
         </div>
       </div>

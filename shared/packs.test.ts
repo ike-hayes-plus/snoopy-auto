@@ -60,7 +60,7 @@ const scheme = (input: Record<string, unknown> = {}): AppConfig => AppConfigSche
 const vendor = pack({
   id: 'db',
   name: '示例供应方',
-  requires: ['bac'],
+  requires: { bac: '*' },
   variables: [{ id: 'v1', name: '桌号', value: '1' }, { id: 'v2', name: '空值' }],
   scripts: [
     { id: 's1', name: 'DB 台桌数据', timing: 'beforeLoad', scope: 'top', code: '' },
@@ -158,6 +158,21 @@ describe('composeConfig', () => {
       ]),
     );
     expect(blockingIssues({ issues }, [])).toHaveLength(errors.length);
+  });
+
+  it('requires 的版本范围：本机的版本不在范围内报错；编辑时保留范围，新加的依赖不限版本', () => {
+    const lib = pack({ id: 'lib', version: '1.4.0' });
+    const user = (range: string) => pack({ id: 'u', requires: { lib: range } });
+    const errors = (range: string) => composeConfig(scheme({ packs: [{ id: 'lib' }, { id: 'u' }] }), [lib, user(range)]).issues.map((i) => i.message);
+    expect(errors('^1.2.0')).toEqual([]);
+    expect(errors('*')).toEqual([]);
+    expect(errors('^2.0.0')).toEqual([expect.stringContaining('需要包「lib」^2.0.0，本机的是 1.4.0')]);
+
+    const edited = packToConfig(user('^1.0.0').pack, scheme());
+    edited.packs.push({ id: 'other', framePath: [] });
+    expect(configToPack(edited, user('^1.0.0').pack).requires).toEqual({ lib: '^1.0.0', other: '*' });
+    expect(PackSchema.safeParse({ id: 'v', version: '1.0' }).success).toBe(false);
+    expect(PackSchema.safeParse({ id: 'v', requires: { lib: 'latest' } }).success).toBe(false);
   });
 
   it('同名：库、组件与区域、数据集', () => {

@@ -10,11 +10,14 @@
  * - 应用保存时先写脚本文件再原子写 pack.json，删掉不再引用的脚本文件；脚本文件名沿用上次的，git 里看得清改动。
  * - 删除包把文件夹改名为 <id>.deleted-<时间>；导入方案覆盖时旧文件夹改名为 <id>.replaced-<时间>（名字带点，不会被当成包读入）。
  * - version 在任何包变化时递增，供有效配置的缓存判断。
+ * - 从 git 安装：浅克隆到 packs 下的隐藏临时文件夹，读出包、确认可信后改名放进来；文件夹就是 git 仓库，
+ *   更新即在里面 pull（只快进）。仓库地址从 .git/config 读，界面据此显示来源和“更新”。
  */
+import { execFile } from 'node:child_process';
 import { watch, type FSWatcher } from 'node:fs';
 import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join, relative, resolve, sep } from 'node:path';
-import { isDeepStrictEqual } from 'node:util';
+import { isDeepStrictEqual, promisify } from 'node:util';
 import { z } from 'zod';
 import { PACK_ID, PackSchema, type Pack, type PackInfo } from '../shared/types';
 import { writeJsonAtomic } from './config-store';
@@ -31,8 +34,38 @@ function scriptFileName(name: string, id: string): string {
   return `${base || id}.js`;
 }
 
+/** 跑 git（不弹凭据输入：私有仓库要先在系统里配好凭据）；没装 git 时给出说明 */
+async function git(args: string[], cwd?: string): Promise<string> {
+  try {
+    const { stdout } = await promisify(execFile)('git', args, { cwd, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }, timeout: 120_000 });
+    return stdout.trim();
+  } catch (e) {
+    const err = e as NodeJS.ErrnoException & { stderr?: string };
+    if (err.code === 'ENOENT') throw new Error('没有找到 git：从 git 安装、更新包需要先安装 git');
+    throw new Error(`git ${args[0]} 失败：${(err.stderr || err.message).trim()}`);
+  }
+}
+
+/** 「仓库地址#分支或标签」拆开；地址和分支都不能以 - 开头（免得被 git 当成选项） */
+export function parseGitSpec(spec: string): { url: string; ref?: string } {
+  const s = spec.trim();
+  const i = s.lastIndexOf('#');
+  const url = (i < 0 ? s : s.slice(0, i)).trim();
+  const ref = i < 0 ? undefined : s.slice(i + 1).trim() || undefined;
+  if (!url || url.startsWith('-') || ref?.startsWith('-')) throw new Error('仓库地址写法不对，如 https://github.com/someone/pack.git 或 …pack.git#v1.0.0');
+  return { url, ref };
+}
+
+/** 包文件夹是 git 仓库时 origin 的地址 */
+async function gitSource(folder: string): Promise<string | undefined> {
+  const config = await readFile(join(folder, '.git', 'config'), 'utf8').catch(() => '');
+  return /\[remote "origin"\][^[]*?^\s*url\s*=\s*(.+)$/m.exec(config)?.[1]?.trim();
+}
+
+type Read = { pack: Pack; files: Map<string, string>; source?: string } | { problem: string };
+
 /** 读一个包文件夹；problem 为读不了的原因 */
-export async function readPackFolder(folder: string): Promise<{ pack: Pack; files: Map<string, string> } | { problem: string }> {
+export async function readPackFolder(folder: string): Promise<Read> {
   let raw: unknown;
   try {
     raw = JSON.parse(await readFile(join(folder, PACK_FILE), 'utf8'));
@@ -58,11 +91,11 @@ export async function readPackFolder(folder: string): Promise<{ pack: Pack; file
   }
   const parsed = PackSchema.safeParse(raw);
   if (!parsed.success) return { problem: z.prettifyError(parsed.error) };
-  return { pack: parsed.data, files };
+  return { pack: parsed.data, files, source: await gitSource(folder) };
 }
 
 export class PackStore {
-  private local = new Map<string, { pack: Pack; revision: number; files: Map<string, string> }>();
+  private local = new Map<string, { pack: Pack; revision: number; files: Map<string, string>; source?: string }>();
   private changes = 0;
   /** 每个包上次的问题，同一问题只提示一次 */
   private problems = new Map<string, string>();
@@ -111,12 +144,12 @@ export class PackStore {
   }
 
   list(): PackInfo[] {
-    return [...this.local.values()].sort((a, b) => a.pack.id.localeCompare(b.pack.id)).map((l) => ({ pack: l.pack, revision: l.revision }));
+    return [...this.local.keys()].sort().map((id) => this.get(id)!);
   }
 
   get(id: string): PackInfo | undefined {
     const l = this.local.get(id);
-    return l && { pack: l.pack, revision: l.revision };
+    return l && { pack: l.pack, revision: l.revision, ...(l.source && { source: l.source }) };
   }
 
   /** 保存已有的包 */
@@ -160,6 +193,55 @@ export class PackStore {
       this.local.delete(pack.id);
     }
     await this.write(pack, prev ? prev.revision + 1 : 1);
+  }
+
+  /**
+   * 从 git 仓库安装包（spec 为「地址」或「地址#分支或标签」）。读出包后先交给 confirm（确认来源可信），
+   * 不同意返回 null；本机已有同 id 的包时报错。
+   */
+  async installFromGit(spec: string, confirm: (pack: Pack) => Promise<boolean>): Promise<PackInfo | null> {
+    const { url, ref } = parseGitSpec(spec);
+    const tmp = join(this.dir, `.git-install-${stamp()}`);
+    try {
+      await git(['clone', '--depth', '1', ...(ref ? ['--branch', ref] : []), '--', url, tmp]);
+      const r = await readPackFolder(tmp);
+      if ('problem' in r) throw new Error(`仓库里的包读不了（${r.problem}）`);
+      const { id } = r.pack;
+      const taken = () => {
+        if (this.get(id)) throw new Error(`本机已有包「${id}」${this.get(id)!.source ? '，要换新版本请点“更新”' : '：先删除本机的再安装'}`);
+        return this.checkNewId(id);
+      };
+      await taken();
+      if (!(await confirm(r.pack))) return null;
+      await taken();
+      this.writing++;
+      this.writes++;
+      try {
+        await rename(tmp, this.folder(id));
+      } finally {
+        this.writing--;
+      }
+      this.local.set(id, { pack: r.pack, revision: 1, files: r.files, source: r.source });
+      this.problems.delete(id);
+      this.changed();
+      return this.get(id)!;
+    } finally {
+      await rm(tmp, { recursive: true, force: true });
+    }
+  }
+
+  /** 更新从 git 安装的包：拉取当前分支（只快进）后重新读入 */
+  async updateFromGit(id: string): Promise<PackInfo> {
+    if (!this.get(id)?.source) throw new Error(`包「${id}」不是从 git 安装的`);
+    const folder = this.folder(id);
+    if ((await git(['rev-parse', '--abbrev-ref', 'HEAD'], folder)) === 'HEAD') {
+      throw new Error(`包「${id}」装的是固定的标签或提交，不能更新；要换版本，删除后按新的标签重新安装`);
+    }
+    await git(['pull', '--ff-only'], folder);
+    await this.reload();
+    const problem = this.problems.get(id);
+    if (problem) throw new Error(`更新后的包读不了（${problem}），继续用更新前读到的版本`);
+    return this.get(id)!;
   }
 
   async remove(id: string): Promise<void> {
@@ -219,15 +301,15 @@ export class PackStore {
     } finally {
       this.writing--;
     }
-    this.local.set(pack.id, { pack, revision, files });
+    this.local.set(pack.id, { pack, revision, files, source: this.local.get(pack.id)?.source });
     this.problems.delete(pack.id);
     this.changed();
     return { pack, revision };
   }
 
   /** 读一遍 packs 目录里的每个包文件夹（只读，不改内存） */
-  private async read(): Promise<Map<string, Awaited<ReturnType<typeof readPackFolder>>>> {
-    const out = new Map<string, Awaited<ReturnType<typeof readPackFolder>>>();
+  private async read(): Promise<Map<string, Read>> {
+    const out = new Map<string, Read>();
     const entries = await readdir(this.dir, { withFileTypes: true }).catch(() => []);
     for (const e of entries) {
       if (e.isDirectory() && PACK_ID.test(e.name)) out.set(e.name, await readPackFolder(join(this.dir, e.name)));
@@ -236,7 +318,7 @@ export class PackStore {
   }
 
   /** 把读到的结果与内存比对、更新；返回新出现的问题 */
-  private apply(read: Map<string, Awaited<ReturnType<typeof readPackFolder>>>): string[] {
+  private apply(read: Map<string, Read>): string[] {
     const issues: string[] = [];
     let changed = false;
     const seen = new Set(read.keys());
@@ -249,12 +331,12 @@ export class PackStore {
         continue;
       }
       this.problems.delete(id);
-      const ok = r as { pack: Pack; files: Map<string, string> };
-      if (prev && isDeepStrictEqual(prev.pack, ok.pack)) {
+      const ok = r as Exclude<Read, { problem: string }>;
+      if (prev && isDeepStrictEqual(prev.pack, ok.pack) && prev.source === ok.source) {
         prev.files = ok.files;
         continue;
       }
-      this.local.set(id, { pack: ok.pack, revision: (prev?.revision ?? 0) + 1, files: ok.files });
+      this.local.set(id, { pack: ok.pack, revision: (prev?.revision ?? 0) + 1, files: ok.files, source: ok.source });
       changed = true;
     }
     for (const id of [...this.local.keys()]) {
@@ -291,12 +373,21 @@ export class PackStore {
         .then((read) => {
           // 读的过程中应用自己写过：读到的可能是写之前的，丢掉重读
           if (this.writes !== writes || this.writing) return this.scheduleReload();
-          const before = this.changes;
-          for (const m of this.apply(read)) this.onIssue(m);
-          if (this.changes !== before) this.onChange();
+          this.take(read);
         })
         .catch(() => undefined);
     }, RELOAD_DEBOUNCE_MS);
+  }
+
+  /** 立即重新读入（文件是应用以外的程序改的，如 git pull） */
+  private async reload(): Promise<void> {
+    this.take(await this.read());
+  }
+
+  private take(read: Map<string, Read>): void {
+    const before = this.changes;
+    for (const m of this.apply(read)) this.onIssue(m);
+    if (this.changes !== before) this.onChange();
   }
 
   private changed(): void {

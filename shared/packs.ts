@@ -9,6 +9,7 @@
  * - 按名称查找的东西（库名、组件名、数据集名）跨来源同名时列为问题，用到时仍按原规则报错。
  * - 没有引用包时原样返回方案配置（同一个对象）。
  */
+import semver from 'semver';
 import { walk } from './schema-walk';
 import {
   CanvasRegionSchema,
@@ -70,8 +71,12 @@ export function composeConfig(scheme: AppConfig, available: readonly PackInfo[])
   }
   const referenced = new Set(used.map((u) => u.pack.id));
   for (const { pack } of used) {
-    for (const r of pack.requires) {
-      if (!referenced.has(r)) issues.push({ level: 'error', message: `包「${packName(pack)}」需要包「${byId.get(r) ? packName(byId.get(r)!.pack) : r}」，方案没有引用它` });
+    for (const [r, range] of Object.entries(pack.requires)) {
+      const dep = byId.get(r)?.pack;
+      if (!referenced.has(r)) issues.push({ level: 'error', message: `包「${packName(pack)}」需要包「${dep ? packName(dep) : r}」，方案没有引用它` });
+      else if (dep && !semver.satisfies(dep.version, range)) {
+        issues.push({ level: 'error', message: `包「${packName(pack)}」需要包「${packName(dep)}」${range}，本机的是 ${dep.version}` });
+      }
     }
   }
   checkSchemeIds(scheme, referenced, issues);
@@ -121,7 +126,7 @@ function transformPack(used: UsedPack, issues: PackIssue[]): Part {
     ref: (_kind: RefKind, id: string) => {
       const p = packOf(id);
       if (!p) return own(id);
-      if (p !== pack.id && !pack.requires.includes(p) && !reported.has(p)) {
+      if (p !== pack.id && !Object.hasOwn(pack.requires, p) && !reported.has(p)) {
         reported.add(p);
         issues.push({ level: 'error', message: `包「${packName(pack)}」引用了包「${p}」的条目，但没有在 requires 里声明` });
       }
@@ -280,11 +285,11 @@ export function packToConfig(pack: Pack, base: AppConfig): AppConfig {
     accounts: [],
     activeAccountId: undefined,
     activeFlowId: pack.flows.some((f) => f.id === base.activeFlowId) ? base.activeFlowId : pack.flows[0]?.id,
-    packs: pack.requires.map((id) => ({ id, framePath: [] })),
+    packs: Object.keys(pack.requires).map((id) => ({ id, framePath: [] })),
   };
 }
 
-/** 编辑后的配置写回包（只取包有的部分） */
+/** 编辑后的配置写回包（只取包有的部分）；界面里新加的依赖不限版本，原有的保留版本范围 */
 export function configToPack(config: AppConfig, pack: Pack): Pack {
   return {
     ...pack,
@@ -294,6 +299,6 @@ export function configToPack(config: AppConfig, pack: Pack): Pack {
     canvasRegions: config.canvasRegions,
     popupRules: config.popup.rules,
     flows: config.flows,
-    requires: config.packs.map((p) => p.id),
+    requires: Object.fromEntries(config.packs.map((p) => [p.id, pack.requires[p.id] ?? '*'])),
   };
 }

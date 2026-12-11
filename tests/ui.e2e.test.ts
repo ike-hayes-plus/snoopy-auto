@@ -1,6 +1,7 @@
 /**
  * 界面端到端：预置配置启动应用，经界面打开内置浏览器、运行流程、采集回填。需先 pnpm build。
  */
+import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -484,6 +485,37 @@ it('方案：新建空白方案并切换，切回后配置还在；重命名、�
   expect(await nameInputs.count()).toBe(4);
   await ui.keyboard.press('Escape');
 }, 60_000);
+
+it('包：从 git 仓库安装（确认代码后装上，显示版本与来源），“更新”拉取新版本', async () => {
+  const src = await mkdtemp(join(tmpdir(), 'test-pack-repo-'));
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: src, stdio: 'pipe' });
+  const publish = async (version: string) => {
+    await writeFile(join(src, 'pack.json'), JSON.stringify({ id: 'git-shop', name: '商城', version, scripts: [{ id: 'k', name: '库', timing: 'library', code: 'return 1;' }] }));
+    git('add', '-A');
+    git('commit', '-q', '-m', version);
+  };
+  git('init', '-q', '-b', 'main');
+  await publish('1.0.0');
+  await app.evaluate(({ dialog }) => {
+    const g = globalThis as { asked?: string[] };
+    g.asked = [];
+    dialog.showMessageBox = (async (_w: unknown, o: { message: string }) => (g.asked!.push(o.message), { response: 0, checkboxChecked: false })) as unknown as typeof dialog.showMessageBox;
+  });
+
+  await ui.getByRole('button', { name: '管理' }).click();
+  await ui.getByLabel('包的 git 仓库地址').fill(src);
+  await ui.getByRole('button', { name: '安装', exact: true }).click();
+  await ui.getByText(`已从 ${src} 安装包「商城」1.0.0`).waitFor();
+  expect(await app.evaluate(() => (globalThis as { asked?: string[] }).asked)).toEqual(['仓库里的包里有会执行的代码']);
+  expect(await ui.getByLabel('包的 git 仓库地址').inputValue()).toBe('');
+  await ui.getByTitle(src).waitFor();
+
+  await publish('1.1.0');
+  await ui.getByRole('button', { name: '更新', exact: true }).click();
+  await ui.getByText('包「商城」已从 1.0.0 更新到 1.1.0').waitFor();
+  await ui.getByText('1.1.0', { exact: true }).waitFor();
+  await ui.keyboard.press('Escape');
+}, 30_000);
 
 // 放在最后：会关闭应用
 it('清空变量名：就地提示，不影响保存其他修改', async () => {

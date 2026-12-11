@@ -1,9 +1,10 @@
+import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { PackSchema } from '../shared/types';
-import { PackStore } from './packs';
+import { parseGitSpec, PackStore } from './packs';
 
 const tempDir = () => mkdtemp(join(tmpdir(), 'test-packs-'));
 const stores: PackStore[] = [];
@@ -138,5 +139,74 @@ describe('包的存储', () => {
     for (const p of incoming) await store.install(p, true);
     expect(store.get('mine')).toMatchObject({ revision: 2, pack: { name: '导入的' } });
     expect((await readdir(join(dir, 'packs'))).filter((f) => f.startsWith('mine.replaced-'))).toHaveLength(1);
+  });
+});
+
+describe('从 git 安装包', () => {
+  const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, stdio: 'pipe' }).toString();
+  /** 本地的包仓库：pack.json + 脚本文件 */
+  async function repo(version: string, code = 'return 1;') {
+    const dir = await tempDir();
+    git(dir, 'init', '-q', '-b', 'main');
+    await publish(dir, version, code);
+    return dir;
+  }
+  async function publish(dir: string, version: string, code: string) {
+    await mkdir(join(dir, 'scripts'), { recursive: true });
+    await writeFile(join(dir, 'scripts', 'k.js'), code);
+    await writeFile(join(dir, 'pack.json'), JSON.stringify({ id: 'shop', name: '商城', version, scripts: [{ id: 'k', name: 'k', timing: 'library', file: 'scripts/k.js' }] }));
+    git(dir, 'add', '-A');
+    git(dir, 'commit', '-q', '-m', version);
+  }
+
+  it('确认后装上（文件夹是 git 仓库，显示来源）；取消不留痕迹；已有同 id 报错', async () => {
+    const src = await repo('1.0.0');
+    const dir = await tempDir();
+    const { store } = await open(dir);
+    const asked: string[] = [];
+
+    expect(await store.installFromGit(src, async (p) => (asked.push(p.id), false))).toBeNull();
+    expect(store.list()).toEqual([]);
+    expect(await readdir(join(dir, 'packs'))).toEqual([]);
+
+    const info = await store.installFromGit(src, async (p) => (asked.push(p.id), true));
+    expect(asked).toEqual(['shop', 'shop']);
+    expect(info).toMatchObject({ source: src, pack: { id: 'shop', version: '1.0.0', scripts: [{ code: 'return 1;' }] } });
+    expect(await readdir(join(dir, 'packs'))).toEqual(['shop']);
+    await expect(store.installFromGit(src, async () => true)).rejects.toThrow('本机已有包「shop」，要换新版本请点“更新”');
+
+    // 重新打开仍知道来源
+    store.close();
+    expect((await open(dir)).store.get('shop')?.source).toBe(src);
+  });
+
+  it('更新：拉取新提交后重新读入；固定在标签上的不能更新', async () => {
+    const src = await repo('1.0.0');
+    git(src, 'tag', 'v1.0.0');
+    const dir = await tempDir();
+    const { store } = await open(dir);
+    await store.installFromGit(src, async () => true);
+    await publish(src, '1.1.0', 'return 2;');
+    expect(await store.updateFromGit('shop')).toMatchObject({ revision: 2, pack: { version: '1.1.0', scripts: [{ code: 'return 2;' }] } });
+    expect((await store.updateFromGit('shop')).revision).toBe(2);
+
+    const pinned = await tempDir();
+    const other = (await open(pinned)).store;
+    expect((await other.installFromGit(`${src}#v1.0.0`, async () => true))?.pack.version).toBe('1.0.0');
+    await expect(other.updateFromGit('shop')).rejects.toThrow('固定的标签或提交');
+  });
+
+  it('仓库里没有包、地址写法不对时报错，不留临时文件夹', async () => {
+    const empty = await tempDir();
+    git(empty, 'init', '-q');
+    git(empty, 'commit', '-q', '--allow-empty', '-m', 'x');
+    const dir = await tempDir();
+    const { store } = await open(dir);
+    await expect(store.installFromGit(empty, async () => true)).rejects.toThrow('仓库里的包读不了（没有 pack.json）');
+    await expect(store.installFromGit(join(dir, 'nope'), async () => true)).rejects.toThrow('git clone 失败');
+    expect(await readdir(join(dir, 'packs'))).toEqual([]);
+    expect(() => parseGitSpec('--upload-pack=x')).toThrow('仓库地址写法不对');
+    expect(() => parseGitSpec('https://h/p.git#-x')).toThrow('仓库地址写法不对');
+    expect(parseGitSpec(' https://h/p.git#v2 ')).toEqual({ url: 'https://h/p.git', ref: 'v2' });
   });
 });

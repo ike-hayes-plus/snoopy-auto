@@ -5,6 +5,7 @@
  * 并负责补齐缺省字段（旧配置文件缺字段时 parse 即补全）。
  * 嵌套对象的缺省用 `.prefault({})`，这样内部字段的 default 仍会生效。
  */
+import semver from 'semver';
 import { z } from 'zod';
 import { DATA_OPS } from './data-match';
 
@@ -622,7 +623,12 @@ export const PackSchema = z.object({
   id: z.string().regex(PACK_ID, '包 id 只能含小写字母、数字和横线'),
   name: z.string().default(''),
   description: z.string().default(''),
-  requires: z.array(z.string()).default([]),
+  /** 版本号（语义化版本，如 1.2.0）：别的包在 requires 里按它限定范围 */
+  version: z.string().refine((v) => semver.valid(v) === v, '版本号要写成 1.2.0 这样').default('0.0.0'),
+  /** 需要的包：包 id → 版本范围（如 "^1.2.0"，"*" 为不限） */
+  requires: z
+    .record(z.string().regex(PACK_ID, '包 id 只能含小写字母、数字和横线'), z.string().refine((r) => semver.validRange(r) !== null, '版本范围写法不对，如 ^1.2.0、>=1.0.0、*'))
+    .default({}),
   variables: z.array(VariableSchema).default([]),
   scripts: z.array(UserScriptSchema).default([]),
   domComponents: z.array(DomComponentSchema).default([]),
@@ -635,10 +641,11 @@ export const PackSchema = z.object({
 });
 export type Pack = z.infer<typeof PackSchema>;
 
-/** 界面与合成用的包：内容 + 版本（每次保存递增） */
+/** 界面与合成用的包：内容 + 修订号（每次内容变化递增，判断缓存用）；source 为从 git 安装时的仓库地址 */
 export interface PackInfo {
   pack: Pack;
   revision: number;
+  source?: string;
 }
 
 export function createDefaultConfig(): AppConfig {

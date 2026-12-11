@@ -73,6 +73,8 @@ export function registerIpc(win: BrowserWindow, ctl: AppController, updater: Upd
   handle(IPC.savePack, (pack: unknown) => ctl.savePack(pack));
   handle(IPC.createPack, (id: unknown, name: unknown) => ctl.createPack(PackId.parse(id), z.string().max(40).parse(name)));
   handle(IPC.deletePack, (id: unknown) => ctl.deletePack(PackId.parse(id)));
+  handle(IPC.installPackFromGit, (spec: unknown) => ctl.installPackFromGit(z.string().min(1).max(2000).parse(spec)));
+  handle(IPC.updatePack, (id: unknown) => ctl.updatePack(PackId.parse(id)));
   handle(IPC.copyPack, (from: unknown, id: unknown, name: unknown) => ctl.copyPack(PackId.parse(from), PackId.parse(id), z.string().max(40).optional().parse(name)));
   handle(IPC.showFile, (path: unknown) => ctl.showFile(z.string().min(1).parse(path)));
   handle(IPC.getUpdateState, () => updater.view);

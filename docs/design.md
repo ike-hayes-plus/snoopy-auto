@@ -269,24 +269,25 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
 
 工具是通用的，场景能复用的东西打成包，被多个方案引用。工具代码里不出现任何场景字样，“游戏包”“厂商包”只是用法上的约定。
 
-**不做**：版本锁定与依赖区间、在线包仓库、方案覆盖包里的个别条目（要改就“复制为本地包”）、从方案提取为包的界面、包的导入导出、代码插件和包自带网页面板。
+**不做**：依赖自动安装与锁文件、在线包仓库、方案覆盖包里的个别条目（要改就“复制为本地包”）、从方案提取为包的界面、包的导入导出、代码插件和包自带网页面板。
 
 ### 11.1 包与引用
 
 ```
-包 = { id, name, description, requires: [包 id],
+包 = { id, name, description, version, requires: { 包 id: 版本范围 },
        variables, scripts, domComponents, canvasRegions, popupRules, flows,   // 沿用方案里的 schema
        datasets: [数据集名],  panel? }
 方案.packs = [{ id, framePath }]
 ```
 
-- 包 id 只含小写字母、数字和横线（`PACK_ID`）。`requires` 只用来校验和提示。
+- 包 id 只含小写字母、数字和横线（`PACK_ID`）。`version` 是语义化版本（默认 0.0.0），`requires` 的范围用 `semver` 的写法（`*` 不限）；两者只用来校验和提示，不会自动装缺的包。界面里给包新加的依赖不限版本，原有的范围保留，要改范围直接改 `pack.json`。
 - **存储**（`core/packs.ts`）：应用本身不带包，包由用户新建、复制、随方案导入，或直接放进文件夹。每个包是 `packs/<id>/`：`pack.json` 里脚本只记元数据和 `file`（相对路径，必须在包文件夹内；也可以直接写 `code`），代码在 `scripts/*.js`。
   - 保存：先写脚本文件（沿用上次的文件名，git 里看得清改动）、删掉不再引用的，再原子写 `pack.json`；每次保存递增版本号。
   - 监听：`fs.watch` 递归监听 `packs/`（忽略 `.git`），防抖 300ms 重读；内容真变了才递增版本、通知界面。应用自己写的过程中不读。
   - 读不了的包（JSON 坏、格式不符、文件夹名与 id 不一致）只提示（同一问题一次），不改名，继续用上次读到的版本。
   - 删除把文件夹改名为 `<id>.deleted-<时间>`；导入覆盖时旧文件夹改名为 `<id>.replaced-<时间>`（带点的名字不当成包）。
-- **导入确认**：`shared/scheme-file.ts` 的 `codeInScheme` 列出方案文件（含包）里有代码的脚本和条件里的页面表达式，有就弹窗请用户确认来源可信。
+  - 从 git 安装：`git clone --depth 1 [--branch 标签]` 到 `packs/.git-install-<时间>`（带点，不当成包），读出包、本机没有同 id、确认可信后改名为 `packs/<id>`。文件夹就是 git 仓库：来源从 `.git/config` 的 origin 读出来给界面显示；“更新”在里面 `git pull --ff-only` 再立即重读，固定在标签（HEAD 游离）时不能更新。不弹凭据输入（`GIT_TERMINAL_PROMPT=0`），地址和标签不能以 `-` 开头（免得被当成 git 选项）。更新不再确认代码：来源已经信任过。
+- **导入确认**：`shared/scheme-file.ts` 的 `codeInScheme` 列出方案文件（含包）里有代码的脚本和条件里的页面表达式，有就弹窗请用户确认来源可信；从 git 安装包时同样确认。
 - `core/packs.ts` 的 `PackStore` 统一读取，经 IPC 发给界面，有改动时推送。“复制”换 id 时用 `retargetPack` 改写包里所有带前缀的引用；当前方案引用着原包时一并改为引用副本。
 - 引用的先后顺序没有优先级，同名冲突一律列为问题。
 
@@ -304,7 +305,7 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
    - 打开网址作用于顶层，入口框架不为空时包里的流程不能用，列为问题。不指定容器的滚动滚动入口框架。
    - 编辑本地包时在界面上采集组件：采到的 `framePath` 减去入口前缀，绑定不填网址；入口框架之外的元素拒绝采集。
 5. **变量**：包声明名称、类型和默认值，合并后用带前缀的 id，账号覆盖值也按这个 id 存。方案里同名的变量只提供取值，不出现在列表里；面板上改一个方案里还没有的包变量时，在方案里新建同名变量存值。两个包声明同名变量列为问题。
-6. **缺包**：引用的包不存在，或 `requires` 的包没被引用，列为问题。
+6. **缺包**：引用的包不存在，`requires` 的包没被引用，或本机那个包的版本不在 `requires` 的范围内，列为问题。
 
 **运行前校验**（`runProblem`）：调用链（`callTree`）出错，或问题清单里有本次运行会用到的条目（`blockingIssues`），就不启动。
 

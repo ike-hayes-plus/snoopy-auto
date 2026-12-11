@@ -217,6 +217,10 @@ export interface AppApi {
   savePack(pack: unknown): Promise<PackInfo>;
   createPack(id: string, name: string): Promise<PackInfo>;
   deletePack(id: string): Promise<void>;
+  /** 从 git 仓库安装包（「地址」或「地址#分支或标签」）；包里有代码时先确认，取消返回 null */
+  installPackFromGit(spec: string): Promise<PackInfo | null>;
+  /** 更新从 git 安装的包（拉取当前分支） */
+  updatePack(id: string): Promise<PackInfo>;
   copyPack(fromId: string, id: string, name?: string): Promise<AppConfig | null>;
   onPacks(cb: (list: PackInfo[]) => void): () => void;
   /** 自动更新：当前状态、手动检查、重启并安装已下载的新版本、打开下载页、状态推送 */
@@ -282,6 +286,8 @@ export const IPC = {
   savePack: 'pack:save',
   createPack: 'pack:create',
   deletePack: 'pack:delete',
+  installPackFromGit: 'pack:install-git',
+  updatePack: 'pack:update',
   copyPack: 'pack:copy',
   evPacks: 'event:packs',
   getUpdateState: 'update:state',

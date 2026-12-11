@@ -370,6 +370,21 @@ export class AppController {
     return this.packs.create(id, name);
   }
 
+  /** 从 git 仓库安装包；包里有代码时先确认来源可信，取消返回 null */
+  async installPackFromGit(spec: string): Promise<PackInfo | null> {
+    const info = await this.packs.installFromGit(spec, (pack) => this.confirmCode(codeInScheme(createDefaultConfig(), [pack]), '仓库里的包'));
+    if (info) this.log('info', `已从 ${info.source} 安装包「${info.pack.name || info.pack.id}」${info.pack.version}`);
+    return info;
+  }
+
+  async updatePack(id: string): Promise<PackInfo> {
+    const before = this.packs.get(id)?.pack.version;
+    const info = await this.packs.updateFromGit(id);
+    const name = info.pack.name || id;
+    this.log('info', before === info.pack.version ? `包「${name}」已是最新（${before}）` : `包「${name}」已从 ${before} 更新到 ${info.pack.version}`);
+    return info;
+  }
+
   async deletePack(id: string): Promise<void> {
     await this.packs.remove(id);
     this.log('info', `已删除包「${id}」（文件改名保留在 packs 目录）`);
@@ -452,7 +467,7 @@ export class AppController {
     const path = r.filePaths[0];
     if (r.canceled || !path) return null;
     const file = await readSchemeFile(path);
-    if (!(await this.confirmCode(codeInScheme(file.config, file.packs)))) return null;
+    if (!(await this.confirmCode(codeInScheme(file.config, file.packs), '方案文件'))) return null;
     const conflicts = this.packs.conflicts(file.packs);
     let replace = false;
     if (conflicts.length) {
@@ -477,8 +492,8 @@ export class AppController {
     return this.ws.state();
   }
 
-  /** 导入的方案文件里有会执行的代码时请用户确认来源可信；没有代码直接通过 */
-  private async confirmCode(code: CodeSummary): Promise<boolean> {
+  /** 导入的方案文件、安装的包里有会执行的代码时请用户确认来源可信；没有代码直接通过 */
+  private async confirmCode(code: CodeSummary, what: '方案文件' | '仓库里的包'): Promise<boolean> {
     if (!code.scripts.length && !code.expressions) return true;
     const MAX = 10;
     const lines = code.scripts.slice(0, MAX).map((s) => `· ${s}`);
@@ -486,9 +501,9 @@ export class AppController {
     if (code.expressions) lines.push(`· 条件里的页面表达式 ${code.expressions} 处`);
     const answer = await dialog.showMessageBox(this.win, {
       type: 'warning',
-      message: '方案文件里有会执行的代码',
-      detail: `${lines.join('\n')}\n\n页面脚本和表达式在被测页面里运行，能读写页面、以你的登录身份发请求；计算脚本在后台运行。只导入你信任来源的文件。`,
-      buttons: ['信任并导入', '取消'],
+      message: `${what}里有会执行的代码`,
+      detail: `${lines.join('\n')}\n\n页面脚本和表达式在被测页面里运行，能读写页面、以你的登录身份发请求；计算脚本在后台运行。只${what === '方案文件' ? '导入你信任来源的文件' : '安装你信任来源的包'}。`,
+      buttons: [what === '方案文件' ? '信任并导入' : '信任并安装', '取消'],
       defaultId: 1,
       cancelId: 1,
     });
