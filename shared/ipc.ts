@@ -86,7 +86,7 @@ export interface DatasetRow {
 }
 
 /** 统计时附在每条记录上的来源方案名（可按它筛选、分组） */
-export const DATASET_SRC_FIELD = '_来源方案';
+export const DATASET_SRC_FIELD = '_scheme';
 
 export interface BrowserState {
   open: boolean;
