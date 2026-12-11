@@ -170,17 +170,17 @@ describe('录制', () => {
     ]);
     expect(overlay.pickMode).toBe('record');
 
-    // 刷新页面后，新文档也在录制
+    // 刷新页面后，新文档也在录制（点输入框：点“登录”会弹出盖住整页的广告，机器慢时挡住后面的点击）
     events = [];
     await page().reload();
-    await page().locator('#submit').waitFor();
+    await page().locator('#user').waitFor();
     await expect
       .poll(async () => {
-        await page().locator('#submit').click();
+        await page().locator('#user').click();
         return recorded().length;
       })
       .toBeGreaterThan(0);
-    expect(recorded()[0]).toMatchObject({ action: 'click', selector: '#submit' });
+    expect(recorded()[0]).toMatchObject({ action: 'click', selector: '#user' });
 
     // 停止后不再记
     await overlay.setMode('idle');
