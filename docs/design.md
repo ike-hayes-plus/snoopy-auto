@@ -30,16 +30,17 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
   - CDP 输入坐标按缩放后的视图像素解释，点击时乘以显示缩放比。
   - 关闭后台节流：窗口被遮挡或最小化时，页面定时器照常运行。
   - 存储分区按方案隔离（`persist:snoopy-<方案id>`）。
-- **外部 Chrome**：Playwright 以 `channel: 'chrome'` 启动本机已安装的 Chrome，独立窗口，每次打开都是全新的上下文。Playwright 默认已关闭后台节流。
+- **外部 Chrome**：自己启动本机已安装的 Chrome（`chrome-process.ts`：临时用户目录、沿用 Playwright 对 Chrome 的默认参数，含关闭后台节流；调试端口由 Chrome 自选，地址从启动输出读），独立窗口，每次打开都是全新的上下文。代理设在浏览器上下文上，认证由 Playwright 应答。不用 Playwright 的 `launch`：它经管道直连，没法插入下面的转发。
+- **调试连接转发**：两种浏览器都由 Playwright 经 `WorkerMask`（`worker-mask.ts`）连接：本机 WebSocket 服务，消息原样转发（只按开头的 `id` / `method` 判断，截图等大消息不解析），只拦下 Worker 的附加通知（见下文反检测）。
 - **点击方式**：H5 模式发送触摸点按（浏览器随后合成 click），Web 模式发送鼠标点击。坐标统一为顶层视口 CSS 像素。
-- **已知风险**：远程调试端口（启动时随机分配）只监听本机，但本机其他程序可连上并操控内置浏览器中的页面，也能连到应用自己的界面窗口、经预加载接口读到解密后的配置。与“能读数据目录就能解密密码”是同一信任边界：本机以用户身份运行的程序。README 的「安全说明」写给用户。
+- **已知风险**：远程调试端口（启动时随机分配；外部 Chrome 同样开着）只监听本机，但本机其他程序可连上并操控浏览器中的页面，也能连到应用自己的界面窗口、经预加载接口读到解密后的配置。与“能读数据目录就能解密密码”是同一信任边界：本机以用户身份运行的程序。README 的「安全说明」写给用户。
 - **反检测**（`browser.antiDetect`，按方案，默认关）：开启时在页面代码之前注入 `core/browser/fingerprint-mask.ts`：
   - `navigator.webdriver` 报 false（开了调试端口 Chromium 会置为 true）；WebGL / WebGPU 报机型对应的固定显卡；Canvas / Audio 读数加按账号固定的噪声。
   - 机型的核数与内存（`shared/devices.ts` 的 `hardware`：iPhone / iPad 按 Safari 报 4 核、没有 `deviceMemory`，Android 8 核 8GB），屏幕报机型尺寸（自定义 / 自适应视口时不等于视口）；Safari 身份去掉 `window.chrome` 和 `navigator.userAgentData`；Android 身份 `speechSynthesis.getVoices()` 报空（本机语音一看就不是手机，Android Chrome 语音常为空或稍后才加载）。
   - 改写过的函数是 Proxy：`toString` 显示 `[native code]`，原生抛错时栈不露注入脚本；别的 iframe 的 `toString` 交回函数所属 realm 处理，也看不出来。
   - 收起注入留下的痕迹，见 4.1。
   - 拟人输入（`core/runner/humanize.ts`）：执行器的点击 / 输入 / 按键 / 滚动换成真人的方式——落点在目标中间一带正态随机（Canvas 区域按点击点离边距离收窄），触摸按住 60–140ms 带半径与力度（Apple 身份力度 0），鼠标沿贝塞尔曲线移动后按下松开，逐字键入带间隔、清空用全选退格，滚动用 `Input.synthesizeScrollGesture`（滚轮或手指，不带惯性）。鼠标移动要几百毫秒，Web 模式先移到目标再重新定位（重查遮挡、关弹窗）才点。
-  关闭时页面不注入；Worker 仍由 `WorkerMask` 注入同一段脚本以保持与页面一致的机型身份（UA、Client Hints），反检测部分在调用时按当前配置放行。Worker 附加时处于“等待调试器”状态，`WorkerMask` 设好“脚本执行前”断点再放行，停在第一行前注入；Playwright 自己的连接也附加着同一个 Worker，对共享 Worker 会立刻放行，任何一方放行就开跑，所以断点命令最先发（抢在 Playwright 前面），同一 Worker 经两条路径附加时后到的会话等先到的注入完再放行。极端繁忙时仍可能抢输，那个 Worker 就露出真实身份。切换后浏览器重开生效。
+  关闭时页面不注入；Worker 仍由 `WorkerMask` 注入同一段脚本以保持与页面一致的机型身份（UA、Client Hints），反检测部分在调用时按当前配置放行。Worker 附加时处于“等待调试器”状态，`WorkerMask` 设好“脚本执行前”断点再放行，停在第一行前注入。Playwright 收到 Worker 会立即放行（断开会话前也先放行），任何一个会话放行 Worker 就开跑，所以 Worker 的附加通知不转给 Playwright，由 `WorkerMask` 在那个会话上注入后放行，不存在竞争（本项目不用 Playwright 的 Worker 接口与网络事件）。同一 Worker 经浏览器级与页面级两条路径附加时，后到的会话直接断开（断开不放行）。Service Worker 的会话与断点常驻：重启时浏览器发 `Inspector.targetReloadedAfterCrash`、Worker 又在等调试器，放行后停在第一行前重新注入。内置浏览器只接管本视图存储分区里的 Worker，首次应用视口模拟之前启动的 Worker 原样放行。切换后浏览器重开生效。
 - **已知限制**（README「反检测的已知限制」）：Playwright 必然开启 CDP 的 Runtime 等域，有公开的检测手法（不换打补丁的自动化库就改不掉，不做）；Electron 内核与同版本 Chrome 有少量接口差异；字体、iPhone 身份的语音是本机的；TLS / HTTP2 指纹是 Chromium 的。
 - **反检测自检**（`core/browser/self-check.ts`，「更多」菜单）：在当前页面打开本机 127.0.0.1 的检测页，查自动化痕迹（webdriver、全局变量、页面元素、关键函数是否像原生、出错栈）和身份自洽（UA / platform / Client Hints / `window.chrome` / 显卡 / 核数内存 / 屏幕 / 触摸，页面、iframe、Worker 一致）。结果显示在页面上并写日志。
 

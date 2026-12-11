@@ -3,7 +3,9 @@
  *
  * - builtin：页面内嵌在 Electron 窗口中央的 WebContentsView，Playwright 通过本进程的
  *   远程调试端口（仅 127.0.0.1）连接；H5 模式经 CDP 模拟移动设备并按比例缩放显示。
- * - chrome：Playwright 以 channel 'chrome' 启动本机已安装的 Chrome，独立窗口。
+ * - chrome：启动本机已安装的 Chrome（独立窗口），Playwright 经调试端口连接。
+ *
+ * 两种都经 WorkerMask 转发 Playwright 的调试连接，由它在 Worker 启动前改写身份。
  *
  * Playwright 的 Page 一旦崩溃就永久不可用（reload / goto 都会失败），恢复时换成新的 Page：
  * 外部 Chrome 在同一上下文新开页面（保留登录状态）；内嵌视图重新加载后重新连接。
@@ -12,10 +14,10 @@ import { chromium, type Browser, type BrowserContext, type CDPSession, type Disp
 import { desktopIdentity, mobileProfile, type BrowserIdentity, type DesktopOs } from '../../shared/devices';
 import { acceptLanguage, type ProxyConfig, type Region } from '../../shared/network';
 import type { BrowserSettings } from '../../shared/types';
-import { createServer } from 'node:net';
 import { fingerprintSeed, maskFingerprint, type FingerprintMask } from './fingerprint-mask';
 import { BRIDGE_MASK } from './page-bridge';
-import { WorkerMask, type WorkerIdentity } from './worker-mask';
+import { startChrome, type ChromeProcess } from './chrome-process';
+import { WorkerMask } from './worker-mask';
 
 /** 反检测改写；方案未开启时为 undefined */
 function stealthMask(settings: BrowserSettings, identity: BrowserIdentity, seed: string): FingerprintMask {
@@ -109,44 +111,41 @@ async function gotoIfNeeded(page: Page, url: string): Promise<void> {
 // ───────────────────────── 外部 Chrome ─────────────────────────
 
 /**
- * Playwright 启动 Chrome 时默认已关闭后台定时器节流与遮挡降频。
- * seed 为指纹噪声种子的来源（按账号固定）。
- *
- * 另开本机调试端口供 WorkerMask 接管 Worker（Playwright 的 CDP 会话不能向扁平模式的子会话发命令）。
- * 端口只监听 127.0.0.1、没有认证，与内置浏览器的调试端口一样，本机其他程序可以连上；浏览器关闭即释放。
- * 取空闲端口到 Chrome 监听之间端口可能被占（Chrome 不报错，只是不监听），连不上时换端口重试。
+ * 自己启动本机 Chrome（见 chrome-process.ts），Playwright 经 WorkerMask 的转发连接，Worker 的身份由它在启动前改写。
+ * seed 为指纹噪声种子的来源（按账号固定）。代理设在浏览器上下文上，认证由 Playwright 应答。
  */
 export async function launchChrome(
   settings: BrowserSettings,
   opts: { headless?: boolean; seed?: string; proxy?: ProxyConfig | null; region?: Region } = {},
 ): Promise<BrowserSession> {
   const proxy = opts.proxy;
-  for (let attempt = 1; ; attempt++) {
-    const port = await freePort();
-    const browser = await chromium.launch({
-      channel: 'chrome',
-      headless: opts.headless ?? false,
-      args: [
-        `--remote-debugging-port=${port}`,
-        ...(proxy ? [`--webrtc-ip-handling-policy=${WEBRTC_PROXY_ONLY}`] : []),
-      ],
-      // 代理认证由 Playwright 应答；代理连不上时请求失败，不会改用直连
-      proxy: proxy
-        ? { server: proxy.server, bypass: proxy.bypass || undefined, username: proxy.username || undefined, password: proxy.password || undefined }
-        : undefined,
-    });
-    const endpoint = `http://127.0.0.1:${port}`;
-    if (attempt >= 3 || (await fetch(`${endpoint}/json/version`).then((r) => r.ok, () => false))) {
-      return openChrome(browser, endpoint, settings, opts.seed ?? '', opts.region ?? {}).catch(async (e: unknown) => {
-        await browser.close().catch(() => undefined);
-        throw e;
-      });
-    }
-    await browser.close().catch(() => undefined);
+  const chrome = await startChrome({
+    headless: opts.headless ?? false,
+    args: proxy ? [`--webrtc-ip-handling-policy=${WEBRTC_PROXY_ONLY}`] : [],
+  });
+  let workers: WorkerMask | undefined;
+  let browser: Browser | undefined;
+  try {
+    workers = await WorkerMask.start(chrome.wsEndpoint);
+    browser = await chromium.connectOverCDP(workers.endpoint);
+    return await openChrome(chrome, browser, workers, settings, opts.seed ?? '', opts.region ?? {}, proxy ?? null);
+  } catch (e) {
+    await browser?.close().catch(() => undefined);
+    workers?.close();
+    await chrome.close();
+    throw e;
   }
 }
 
-async function openChrome(browser: Browser, endpoint: string, settings: BrowserSettings, seed: string, region: Region): Promise<BrowserSession> {
+async function openChrome(
+  chrome: ChromeProcess,
+  browser: Browser,
+  workers: WorkerMask,
+  settings: BrowserSettings,
+  seed: string,
+  region: Region,
+  proxy: ProxyConfig | null,
+): Promise<BrowserSession> {
   const h5 = settings.pageMode === 'h5';
   // 外部 Chrome 不支持自适应，按固定视口选机型；Web 模式沿用 Chrome 自己的 UA，系统版本与显卡报固定值
   const device = h5 ? mobileProfile({ ...settings, responsive: false }, browser.version()) : null;
@@ -159,23 +158,15 @@ async function openChrome(browser: Browser, endpoint: string, settings: BrowserS
     deviceScaleFactor: device?.deviceScaleFactor ?? 1,
     // 反检测时 screen 报机型的屏幕（默认与视口相同，视口不是整屏时露馅）
     screen: settings.antiDetect && device ? device.screen : undefined,
+    // 代理连不上时请求失败，不会改用直连
+    proxy: proxy
+      ? { server: proxy.server, bypass: proxy.bypass || undefined, username: proxy.username || undefined, password: proxy.password || undefined }
+      : undefined,
   });
   const mask = stealthMask(settings, identity, seed);
   if (mask.stealth) await context.addInitScript(maskFingerprint, mask);
-  const workers = await WorkerMask.connect(endpoint, () => true, { identity, mask, region });
-  return ChromeSession.open(browser, workers, context, identity, mask, h5, region);
-}
-
-/** 取一个本机空闲端口 */
-function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const srv = createServer();
-    srv.once('error', reject);
-    srv.listen(0, '127.0.0.1', () => {
-      const { port } = srv.address() as { port: number };
-      srv.close(() => resolve(port));
-    });
-  });
+  workers.activate(() => true, { identity, mask, region });
+  return ChromeSession.open(chrome, browser, workers, context, identity, mask, h5, region);
 }
 
 async function browserUserAgent(browser: Browser): Promise<string> {
@@ -195,6 +186,7 @@ class ChromeSession implements BrowserSession {
   private readonly prepared = new WeakMap<Page, Promise<CDPSession>>();
 
   private constructor(
+    private readonly chrome: ChromeProcess,
     private readonly browser: Browser,
     private readonly workers: WorkerMask,
     private readonly identity: BrowserIdentity,
@@ -207,6 +199,7 @@ class ChromeSession implements BrowserSession {
   }
 
   static async open(
+    chrome: ChromeProcess,
     browser: Browser,
     workers: WorkerMask,
     context: BrowserContext,
@@ -216,7 +209,7 @@ class ChromeSession implements BrowserSession {
     region: Region,
   ): Promise<ChromeSession> {
     const page = await context.newPage();
-    const session = new ChromeSession(browser, workers, identity, mask, mobile, region, page);
+    const session = new ChromeSession(chrome, browser, workers, identity, mask, mobile, region, page);
     // 被测页 window.open 打开的新页面同样要模拟
     context.on('page', (p) => void session.prepare(p).catch(() => undefined));
     await session.prepare(page);
@@ -240,7 +233,7 @@ class ChromeSession implements BrowserSession {
 
   async setRegion(region: Region): Promise<void> {
     this.region = region;
-    this.workers.update({ ...this.workers.current, region });
+    this.workers.update({ identity: this.identity, mask: this.mask, region });
     for (const page of this.page.context().pages()) {
       const cdp = await this.prepare(page);
       await setIdentity(cdp, this.identity, region);
@@ -275,9 +268,10 @@ class ChromeSession implements BrowserSession {
     await sealPage(this.page, this.mask);
   }
 
-  close(): Promise<void> {
+  async close(): Promise<void> {
+    await this.browser.close().catch(() => undefined);
     this.workers.close();
-    return this.browser.close();
+    await this.chrome.close();
   }
 }
 
@@ -304,18 +298,31 @@ interface Connection {
   browser: Browser;
   page: Page;
   cdp: CDPSession;
+  /** Playwright 经它连接；Worker 的身份在首次 emulate 时设置 */
+  workers: WorkerMask;
+  /** 本视图的存储分区（浏览器上下文）：只接管其中的 Worker，应用自己的界面与计算窗口不受影响 */
+  contextId: string | undefined;
 }
 
 async function connectTarget(target: EmbeddedTarget): Promise<Connection> {
-  const browser = await chromium.connectOverCDP(target.cdpEndpoint);
+  const workers = await WorkerMask.start(target.cdpEndpoint);
+  let browser: Browser | undefined;
   try {
+    browser = await chromium.connectOverCDP(workers.endpoint);
     const page = await findPage(browser, target.targetId);
     const cdp = await page.context().newCDPSession(page);
-    return { browser, page, cdp };
+    const { targetInfo } = await cdp.send('Target.getTargetInfo');
+    return { browser, page, cdp, workers, contextId: targetInfo.browserContextId };
   } catch (e) {
-    await browser.close().catch(() => undefined);
+    await browser?.close().catch(() => undefined);
+    workers.close();
     throw e;
   }
+}
+
+async function closeConnection(conn: Connection): Promise<void> {
+  await conn.browser.close().catch(() => undefined);
+  conn.workers.close();
 }
 
 export class EmbeddedSession implements BrowserSession {
@@ -333,8 +340,6 @@ export class EmbeddedSession implements BrowserSession {
   /** seal 之后收起页面通道的注入；指纹配置变化时随之替换。页面换掉（恢复）后要重新 seal */
   private sealed: { mask: FingerprintMask; handle: Promise<Disposable | null> } | null = null;
   private wantSeal = false;
-  /** Worker 的身份与指纹，首次 emulate 时连接 */
-  private workers: Promise<WorkerMask> | null = null;
   /** 报给页面的时区与语言 */
   private region: Region = {};
 
@@ -379,7 +384,7 @@ export class EmbeddedSession implements BrowserSession {
     this.wantSeal = false;
     this.crashed = false;
     this.watch();
-    await old.browser.close().catch(() => undefined);
+    await closeConnection(old);
     if (this.emulation) await this.emulate(this.emulation.settings, this.emulation.scale);
     await gotoIfNeeded(this.page, url);
   }
@@ -432,8 +437,8 @@ export class EmbeddedSession implements BrowserSession {
       await this.fingerprint.handle;
     }
     if (this.wantSeal) await this.reseal(mask);
-    this.workers ??= this.connectWorkers({ identity, mask, region });
-    (await this.workers).update({ identity, mask, region });
+    const { contextId } = this.conn;
+    this.conn.workers.activate((t) => t.browserContextId === contextId, { identity, mask, region });
   }
 
   async seal(): Promise<void> {
@@ -474,16 +479,6 @@ export class EmbeddedSession implements BrowserSession {
     if (this.emulation) await this.emulate(this.emulation.settings, this.emulation.scale);
   }
 
-  /** 只接管本视图存储分区（浏览器上下文）里的 Worker，应用自己的界面与计算窗口不受影响 */
-  private async connectWorkers(worker: WorkerIdentity): Promise<WorkerMask> {
-    const { targetInfo } = await this.cdp.send('Target.getTargetInfo');
-    const contextId = targetInfo.browserContextId;
-    return WorkerMask.connect(this.target.cdpEndpoint, (t) => t.browserContextId === contextId, worker).catch((e: unknown) => {
-      this.workers = null;
-      throw e;
-    });
-  }
-
   /** H5 模式下是否把用户的鼠标操作模拟成触摸；采集/编辑标记时需关闭 */
   async setMouseAsTouch(enabled: boolean): Promise<void> {
     this.mouseAsTouch = enabled;
@@ -496,9 +491,8 @@ export class EmbeddedSession implements BrowserSession {
 
   /** 只断开 Playwright 连接；内嵌视图由主进程销毁 */
   async close(): Promise<void> {
-    void this.workers?.then((w) => w.close()).catch(() => undefined);
     await this.cdp.detach().catch(() => undefined);
-    await this.conn.browser.close().catch(() => undefined);
+    await closeConnection(this.conn);
   }
 }
 
