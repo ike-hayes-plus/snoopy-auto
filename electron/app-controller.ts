@@ -1034,7 +1034,7 @@ export class AppController {
     const name = script.name.trim();
     if (script.timing === 'library' && !name) throw new Error(t('库脚本需要名称，其他脚本用 lib(名称) 引用', 'A library needs a name; other scripts reference it with lib(name)'));
     const code = script.timing === 'library' ? `const m = lib(${JSON.stringify(name)}); return m && typeof m === 'object' ? Object.keys(m) : typeof m;` : script.code;
-    const value = await this.tryHost.run({ ...computeJob({ config: cfg, data: this.runtimeData }, { name: script.name, code }), account: this.account?.name ?? '' }, timeoutMs, signal);
+    const value = await this.tryHost.run({ ...computeJob({ config: cfg, data: this.runtimeData, observing: () => cfg.observeMode }, { name: script.name, code }), account: this.account?.name ?? '' }, timeoutMs, signal);
     if (script.timing === 'library') this.log('info', t(
         `库「${name}」可用，导出：${Array.isArray(value) ? value.join('、') || '（无）' : String(value)}`,
         `Library "${name}" is ready, exports: ${Array.isArray(value) ? value.join(', ') || '(none)' : String(value)}`,

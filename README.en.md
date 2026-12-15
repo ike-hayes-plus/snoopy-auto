@@ -155,7 +155,7 @@ Each step can have a timeout and a failure policy (Abort flow / Skip and continu
 
 Each step also has run controls (in the gray box when the step is expanded):
 - **Run condition**: checked before the step starts; if it doesn't hold, the step is skipped. For example, "only place the order if `bet` in runtime data `decision` equals true".
-- **Controlled by observe mode**: when "Observe mode" is on in the top bar, these steps are only logged, not performed; other steps run as usual. Use it for critical actions such as real orders or submissions: observe for a while, confirm the flow and its decisions are right, then let it act for real. The log only says "requirements met but not executed" when the run condition holds, so it matches what a real run would do. Toggling it during a run takes effect immediately.
+- **Controlled by observe mode**: when "Observe mode" is on in the top bar, these steps are only logged, not performed; other steps run as usual. Use it for critical actions such as real orders or submissions: observe for a while, confirm the flow and its decisions are right, then let it act for real. The log only says "requirements met but not executed" when the run condition holds, so it matches what a real run would do. Toggling it during a run takes effect immediately: if you turn it on partway through a click plan, the remaining clicks are not made, but clicks already made are not undone.
 - **Run once per key**: enter a key such as `{{data.round.id}}`; if a step has already succeeded for that key in this run, it is skipped. Even after recovery or a rerun, the same round is never acted on twice.
 
 A flow can run once, a fixed number of times, or loop forever, with an interval between rounds, a stop condition and a **loop start**: the first round runs every step, and later rounds start from the loop start. For example, log in and open the page only once, then loop from "wait for round to start".
@@ -263,7 +263,7 @@ Click "Test run" to run it once with the current runtime data (empty when the br
 **Run click plan**: reads runtime data (`decision.plan` by default) and clicks components by name (the name of a DOM component or Canvas region) in order; `times` is the number of clicks and `delayMs` the wait before clicking.
 - Nothing is clicked when the result is `skip(…)` or the plan is empty.
 - The whole plan is validated first. If a name is missing or duplicated, or a count is invalid (1–50 per item, at most 200 in total), the step fails right away instead of stopping halfway through.
-- New click plan steps have "Controlled by observe mode" checked by default. In observe mode, the log shows what would have been clicked.
+- New click plan steps have "Controlled by observe mode" checked by default. In observe mode, the log shows what would have been clicked. A decision made with `decide()` while observing is never clicked, even if you turn observe mode off afterwards; real execution starts with the next decision.
 
 ## Dataset stats
 

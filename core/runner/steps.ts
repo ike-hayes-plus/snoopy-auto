@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { getPath, preview } from '../../shared/data-match';
 import type { Step, Target } from '../../shared/types';
 import type { DataEntry } from '../runtime-data';
-import { fail, ok, poll, sleep, type Probe, type RunContext, type StepComputeJob } from './context';
+import { fail, ObserveStop, ok, poll, sleep, type Probe, type RunContext, type StepComputeJob } from './context';
 import { PopupGuard, popupEnabled } from './popup-guard';
 import { humanized, humanMove, humanPress, humanScroll, humanType } from './humanize';
 import { checkCondition, checkDataValue, clickAt, domLocator, findDom, findRegion, locateTarget, readRegionText, resolveFrame, resolveText, scrollPoint } from './targets';
@@ -33,7 +33,7 @@ export function sleepDuration(step: { durationMs: number; maxDurationMs: number 
 }
 
 /** 计算任务：脚本代码、全部库脚本、运行数据快照、当前变量 */
-export function computeJob(ctx: Pick<RunContext, 'config' | 'data'>, script: { name: string; code: string }): StepComputeJob {
+export function computeJob(ctx: Pick<RunContext, 'config' | 'data' | 'observing'>, script: { name: string; code: string }): StepComputeJob {
   const libs: Record<string, string> = {};
   for (const s of ctx.config.scripts) {
     const name = s.name.trim();
@@ -47,7 +47,7 @@ export function computeJob(ctx: Pick<RunContext, 'config' | 'data'>, script: { n
     libs,
     data: ctx.data?.values() ?? {},
     vars: Object.fromEntries(ctx.config.variables.filter((v) => v.name.trim()).map((v) => [v.name.trim(), v.value])),
-    observing: ctx.config.observeMode,
+    observing: ctx.observing(),
   };
 }
 
@@ -123,14 +123,19 @@ export async function executeStep(ctx: RunContext, step: Step, guard: PopupGuard
       await sweep();
       return locateTarget(ctx, target);
     });
+  /** 定位要花时间，期间可能开启了观察模式：受它控制的步骤在真正点下去之前再查一次 */
+  const checkObserve = (detail = '') => {
+    if (step.observed && ctx.observing()) throw new ObserveStop(t(`已开启观察模式，不再点击${detail}`, `observe mode was turned on; no more clicks${detail}`));
+  };
   /** 定位后点击。拟人的鼠标移动要几百毫秒，期间可能弹出遮挡：先移过去，再重新定位（重查遮挡、关弹窗）后点 */
-  const locateAndClick = async (target: Target) => {
+  const locateAndClick = async (target: Target, detail?: string) => {
     let point = await locate(target);
     if (humanized(ctx.config) && ctx.config.browser.pageMode !== 'h5') {
       const k = ctx.pointerScale();
       await humanMove(ctx, point.x * k, point.y * k);
       point = await locate(target);
     }
+    checkObserve(detail);
     await clickAt(ctx, point);
   };
 
@@ -293,6 +298,13 @@ export async function executeStep(ctx: RunContext, step: Step, guard: PopupGuard
         ctx.log('info', plan);
         return;
       }
+      // 观察模式下做的决策只供记录（可能用了真实执行时不允许的规则），之后关掉观察模式也不能照它点
+      if (step.observed && (requireData(ctx).get(step.key.trim())?.value as { observing?: unknown } | null)?.observing === true) {
+        ctx.log('warn', t('这个决策是在观察模式下做的，不点击；下一次决策起生效', 'This decision was made in observe mode, so nothing is clicked; real execution starts with the next decision'));
+        return;
+      }
+      const total = plan.reduce((n, p) => n + p.times, 0);
+      let clicked = 0;
       const list = plan.map((p) => `${p.name}${p.times > 1 ? ` ×${p.times}` : ''}`).join(' → ');
       ctx.log('info', t(`点击计划：${list}`, `Click plan: ${list}`));
       // 看门狗按进展看守本步骤：等待切成小段并报告进展
@@ -308,7 +320,8 @@ export async function executeStep(ctx: RunContext, step: Step, guard: PopupGuard
         for (let n = 0; n < item.times; n++) {
           if (!first) await pause(step.intervalMs);
           first = false;
-          await locateAndClick(item.target);
+          await locateAndClick(item.target, t(`（共 ${total} 次，已点 ${clicked} 次）`, ` (${clicked} of ${total} done)`));
+          clicked++;
           ctx.progress?.();
         }
       }

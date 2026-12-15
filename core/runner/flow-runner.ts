@@ -27,7 +27,7 @@ import type { DialogGuard } from '../browser/dialogs';
 import type { ScriptHost } from '../browser/scripts';
 import type { BrowserSession } from '../browser/sessions';
 import type { RuntimeData } from '../runtime-data';
-import { sleep, StopError, type RunContext, type StepComputeJob } from './context';
+import { ObserveStop, sleep, StopError, type RunContext, type StepComputeJob } from './context';
 import { PopupGuard } from './popup-guard';
 import { describeCondition, describeStep } from '../../shared/describe';
 import { MAX_FLOW_DEPTH } from '../../shared/packs';
@@ -222,6 +222,7 @@ export class FlowRunner {
         return deps.getData?.() ?? null;
       },
       config,
+      observing: () => deps.getConfig().observeMode,
       screenshotDir: this.deps.screenshotDir,
       signal: this.abort.signal,
       log: (level, message) => this.log(level, message),
@@ -518,8 +519,10 @@ export class FlowRunner {
       this.report(level, step, step.name || describeStep(ctx.config, step), startedAt, attempt + 1, outcome, extra);
 
     for (let attempt = 0; ; attempt++) {
+      let key: string | null = null;
       try {
         const gate = await this.gate(ctx, step);
+        key = gate.key;
         if (gate.skip !== null) {
           if (gate.key !== null) this.remember(step.id, gate.key);
           this.setStepStatus(step.id, 'skipped');
@@ -538,6 +541,13 @@ export class FlowRunner {
         return;
       } catch (e) {
         if (e instanceof StopError || ctx.signal.aborted) throw new StopError();
+        if (e instanceof ObserveStop) {
+          if (key !== null) this.remember(step.id, key); // 可能已经点了一部分，同一个键不再执行
+          this.setStepStatus(step.id, 'skipped');
+          this.log('warn', t(`${label} 中途停止：${e.message}`, `${label} stopped midway: ${e.message}`));
+          report(attempt, 'skipped', { reason: e.message });
+          return;
+        }
         if (e instanceof RecoveryNeeded) {
           this.setStepStatus(step.id, 'skipped');
           this.log('warn', t(`${label} 已中断：${e.message}`, `${label} interrupted: ${e.message}`));
@@ -678,7 +688,7 @@ export class FlowRunner {
       const r = await checkCondition(ctx, step.runIf);
       if (!r.ok) return { skip: t(`执行条件不成立（${r.reason}）`, `Run condition not met (${r.reason})`), key: null };
     }
-    if (step.observed && this.deps.getConfig().observeMode) {
+    if (step.observed && ctx.observing()) {
       // 点击计划：说明本来要点什么（计划有误时照常报错）
       let what = '';
       if (step.type === 'clickPlan') {

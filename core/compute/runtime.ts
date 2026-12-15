@@ -106,7 +106,8 @@ function installRuntime(): void {
       warn,
       dataset,
       set: (key: string, value: unknown, opts?: { ttl?: number }) => host('set', { key, value, ttl: opts?.ttl }),
-      decide: (o: Record<string, unknown> = {}) => ({ ...o, act: true }),
+      // 带上观察模式标记：观察时做的决策，之后关掉观察模式也不会被点击（见步骤“执行点击计划”）
+      decide: (o: Record<string, unknown> = {}) => ({ ...o, act: true, ...(job.observing ? { observing: true } : {}) }),
       skip: (reason = '') => ({ act: false, reason }),
     };
     try {

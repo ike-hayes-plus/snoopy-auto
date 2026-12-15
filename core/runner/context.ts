@@ -13,6 +13,8 @@ export interface RunContext {
   pointerScale(): number;
   /** 配置快照：每轮开始时更新为最新配置，一轮之内不变 */
   config: AppConfig;
+  /** 现在是否观察模式：读最新配置，不用 config 快照（一轮可能很久，中途切换要立即生效） */
+  observing(): boolean;
   /** 用户脚本注入；未接入时为 null */
   scripts: ScriptHost | null;
   /** 运行数据（随浏览器存在）；未接入时为 null */
@@ -39,6 +41,9 @@ export class StopError extends Error {
     super(t('已停止', 'Stopped'));
   }
 }
+
+/** 受观察模式控制的步骤执行到一半时开启了观察模式：还没点的不再点，步骤按跳过处理 */
+export class ObserveStop extends Error {}
 
 /** 可暂停、可停止的延时（暂停期间不计时）；返回期间累计暂停时长 */
 export async function sleep(ctx: RunContext, ms: number): Promise<number> {

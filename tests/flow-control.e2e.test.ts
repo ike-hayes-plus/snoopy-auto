@@ -210,3 +210,60 @@ return decide({ plan: [{ click: '账号框', times: lib('工具').times(data.rou
     await h.close();
   }
 }, 30_000);
+
+it('运行中切换观察模式：观察时做的决策不会被点击；点到一半开启，剩下的不再点；决策按当时的开关算', async () => {
+  const h = await harness({
+    observeMode: true,
+    browser: { humanize: false },
+    domComponents: [{ id: 'user', name: '账号框', selector: '#user' }],
+    scripts: [{ id: 'calc', name: '决策', timing: 'compute', code: "return decide({ plan: [{ click: '账号框', times: 5 }] });" }],
+    flows: [
+      {
+        id: 'f',
+        steps: [
+          { id: 'w1', type: 'wait', timeoutMs: 0, pollIntervalMs: 50, condition: { kind: 'data', key: 'a', path: '', op: 'equals', value: '1' } },
+          { id: 'c', type: 'compute', scriptId: 'calc', saveAs: 'decision' },
+          { id: 'w2', type: 'wait', timeoutMs: 0, pollIntervalMs: 50, condition: { kind: 'data', key: 'b', path: '', op: 'equals', value: '1' } },
+          { id: 'p', type: 'clickPlan', name: '下单', observed: true, intervalMs: 400 },
+        ],
+      },
+    ],
+  });
+  const clicks = () => h.session.page.evaluate("window.events.filter((e) => e.startsWith('click@')).length") as Promise<number>;
+  const observe = (on: boolean) => h.setConfig((c) => void (c.observeMode = on));
+  const decided = () => (h.data.get('decision')?.value as { observing?: boolean } | undefined)?.observing;
+  try {
+    // 观察时决策，点击之前关掉观察模式
+    h.data.set('a', 1);
+    let run = h.runner.start('f');
+    await expect.poll(decided).toBe(true);
+    observe(false);
+    h.data.set('b', 1);
+    await run;
+    expect(await clicks()).toBe(0);
+    expect(h.text()).toContain('这个决策是在观察模式下做的，不点击');
+
+    // 点到一半开启
+    run = h.runner.start('f');
+    await expect.poll(clicks).toBeGreaterThan(0);
+    observe(true);
+    await run;
+    const done = await clicks();
+    expect(done).toBeLessThan(5);
+    expect(h.text()).toContain(`已开启观察模式，不再点击（共 5 次，已点 ${done} 次）`);
+
+    // 本轮开始后、决策之前开启：决策就按观察模式算
+    observe(false);
+    h.data.delete('a');
+    h.data.delete('decision');
+    run = h.runner.start('f');
+    await new Promise((r) => setTimeout(r, 200));
+    observe(true);
+    h.data.set('a', 1);
+    await run;
+    expect(decided()).toBe(true);
+    expect(await clicks()).toBe(done);
+  } finally {
+    await h.close();
+  }
+}, 30_000);
