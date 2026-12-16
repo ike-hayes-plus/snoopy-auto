@@ -1,7 +1,7 @@
 /**
  * 顶部栏：浏览器 / H5 / 分辨率 / 网址 / 开关 / 运行控制与状态。
  */
-import { Eraser, Eye, Fingerprint, UserRound, FileCode2, FolderOpen, Globe, Languages, Layers, Monitor, Pause, Play, Power, ScanSearch, ShieldCheck, Square, StepForward, X, ZoomIn } from 'lucide-react';
+import { ArrowLeft, Eraser, Eye, Fingerprint, UserRound, FileCode2, FolderOpen, Globe, Languages, Layers, Monitor, Pause, Play, Power, ScanSearch, ShieldCheck, Square, StepForward, X, ZoomIn } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { lang, t } from '../../shared/i18n';
 import { DEVICE_PRESETS } from '../../shared/devices';
@@ -15,7 +15,7 @@ import { useStore, type PickTarget } from '../store';
 import { NetworkDialog } from './NetworkDialog';
 import { MoreMenu } from './MoreMenu';
 import { UpdateNotice, updateMenuItems, useUpdateState } from './Update';
-import { Button, cx, Input, NumberInput, Segmented, Select, Toggle } from './ui';
+import { Button, cx, IconButton, Input, NumberInput, Segmented, Select, Toggle } from './ui';
 
 function pickHint(): Record<Exclude<PickTarget['kind'], 'record'>, string> {
   return {
@@ -43,7 +43,7 @@ function readZoom(): ViewZoom {
 
 export function TopBar() {
   const store = useStore();
-  const { config, update, flush, browser, runner, run, saveError, statuses, pick, cancelPick } = store;
+  const { config, update, flush, setObserve, browser, runner, run, saveError, statuses, pick, cancelPick } = store;
   const updateState = useUpdateState();
   const [zoom, setZoom] = useState<ViewZoom>(readZoom);
   useEffect(() => {
@@ -220,13 +220,20 @@ export function TopBar() {
             </div>
           )}
         </div>
-        <Input
-          className="min-w-[200px] flex-1 font-mono text-[12px]"
-          value={settings.url}
-          placeholder={t('目标网址，回车打开；支持 {{变量}}', 'Target URL, press Enter to open; supports {{variable}}')}
-          onChange={(e) => update((d) => void (d.browser.url = e.target.value))}
-          onKeyDown={(e) => e.key === 'Enter' && void openOrNavigate()}
-        />
+        <div className="relative min-w-[200px] flex-1">
+          {embedded && (
+            <IconButton className="absolute top-0.5 left-0.5" title={t('返回上一页', 'Go back')} disabled={!idle || !browser.canGoBack} onClick={() => void run(() => api().goBack())}>
+              <ArrowLeft size={15} />
+            </IconButton>
+          )}
+          <Input
+            className={cx('font-mono text-[12px]', embedded && 'pl-8')}
+            value={settings.url}
+            placeholder={t('目标网址，回车打开；支持 {{变量}}', 'Target URL, press Enter to open; supports {{variable}}')}
+            onChange={(e) => update((d) => void (d.browser.url = e.target.value))}
+            onKeyDown={(e) => e.key === 'Enter' && void openOrNavigate()}
+          />
+        </div>
         <Button
           title={browser.open ? t('关闭浏览器', 'Close browser') : t('打开浏览器', 'Open browser')}
           disabled={!idle}
@@ -366,7 +373,7 @@ export function TopBar() {
         >
           <Eye size={14} className={config.observeMode ? 'text-amber-300' : 'text-slate-400'} />
           {t('观察模式', 'Observe mode')}
-          <Toggle color="blue" checked={config.observeMode} label={t('观察模式', 'Observe mode')} onChange={(v) => update((d) => void (d.observeMode = v))} />
+          <Toggle color="blue" checked={config.observeMode} label={t('观察模式', 'Observe mode')} onChange={setObserve} />
         </label>
         <span className="h-4 w-px bg-line" />
         <Button className="h-7 px-2.5" onClick={() => store.openScripts()}>

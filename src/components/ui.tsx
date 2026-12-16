@@ -2,6 +2,7 @@
  * 基础控件（深色开发者工具风格）。
  */
 import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes, TextareaHTMLAttributes } from 'react';
+import { useState } from 'react';
 import { twMerge } from 'tailwind-merge';
 import type { ComponentStatus } from '../../shared/overlay';
 import { t } from '../../shared/i18n';
@@ -62,14 +63,21 @@ export function NumberInput({
   className,
   ...p
 }: Omit<InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange'> & { value: number; onValue(v: number): void }) {
+  // 输入途中可以是空的（删光旧数字再输新的）：照原样显示，不是数字就不提交，离开时还空着则恢复原值
+  const [typing, setTyping] = useState<string | null>(null);
   return (
     <input
       type="number"
       {...p}
-      value={Number.isFinite(value) ? value : ''}
+      value={typing ?? (Number.isFinite(value) ? value : '')}
       onChange={(e) => {
+        setTyping(e.target.value);
         const v = e.target.valueAsNumber;
         if (Number.isFinite(v)) onValue(v);
+      }}
+      onBlur={(e) => {
+        setTyping(null);
+        p.onBlur?.(e);
       }}
       className={cx(FIELD, 'px-1.5 tabular-nums', className)}
     />

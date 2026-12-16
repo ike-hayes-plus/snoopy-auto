@@ -5,7 +5,8 @@
  *   其他数据集按方案存在 datasets/<方案id>/。页面脚本、计算脚本、界面共用这一个路由。
  * - 每个数据集一个 JSONL 文件 <名称>.jsonl，每行一条完整记录 { id, at, up, src, row }（src 为首次写入的方案 id）；
  *   新增和修改都追加一行（同步写入，崩溃不丢已确认的写入），读取时同一 id 以最后一行为准、保持首次出现的顺序。
- * - 冗余行过多或超过条数上限时整体重写（先写临时文件再改名），超出上限丢弃最早的记录。
+ * - 冗余行过多时整体重写（先写临时文件再改名）。超过条数上限时，最早的一成移到 archive/<名称>.jsonl：
+ *   不再读入内存，也不参与列表、统计和导出，但不会丢。
  * - 首次访问时才读入内存；单条大小、条数、数据集个数都有上限，防止页面脚本写爆磁盘和内存。
  */
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -23,10 +24,10 @@ export interface Datasets {
   clear(name: string): void;
 }
 
-export const MAX_DATASET_ROWS = 10_000;
+export const MAX_DATASET_ROWS = 100_000;
 export const MAX_ROW_BYTES = 16 * 1024;
 export const MAX_DATASETS = 50;
-/** 脚本与界面单次读取的条数上限 */
+/** 页面脚本与界面单次读取的条数上限 */
 export const MAX_LIST = 5000;
 /** 数据集名：同运行数据名，另外不能含文件名非法字符 */
 const NAME = /^[^\s.{}/\\:*?"<>|]{1,64}$/;
@@ -53,6 +54,7 @@ export class DatasetStore {
     /** 数据集有变化（新增、修改、清空） */
     private readonly onChange: (name: string) => void = () => undefined,
     private readonly now: () => number = Date.now,
+    private readonly maxRows = MAX_DATASET_ROWS,
   ) {}
 
   list(): DatasetInfo[] {
@@ -98,6 +100,7 @@ export class DatasetStore {
 
   clear(name: string): void {
     rmSync(this.file(datasetName(name)), { force: true });
+    rmSync(this.archive(name), { force: true });
     this.tables.delete(name);
     this.onChange(name);
   }
@@ -109,16 +112,18 @@ export class DatasetStore {
     appendFileSync(this.file(name), `${line}\n`);
     table.rows.set(rec.id, rec);
     table.lines++;
-    if (table.rows.size > MAX_DATASET_ROWS || table.lines > table.rows.size * 2 + 100) this.compact(name, table);
+    if (table.rows.size > this.maxRows || table.lines > table.rows.size * 2 + 100) this.compact(name, table);
     this.onChange(name);
     return rec;
   }
 
-  /** 丢弃超出上限的最早记录与被覆盖的旧行，整体重写 */
+  /** 去掉被覆盖的旧行，整体重写；超过上限时先把最早的一成移到归档（成批移，不用每次新增都重写） */
   private compact(name: string, table: Table): void {
-    for (const id of table.rows.keys()) {
-      if (table.rows.size <= MAX_DATASET_ROWS) break;
-      table.rows.delete(id);
+    if (table.rows.size > this.maxRows) {
+      const old = [...table.rows.values()].slice(0, table.rows.size - Math.floor(this.maxRows * 0.9));
+      mkdirSync(join(this.dir, 'archive'), { recursive: true });
+      appendFileSync(this.archive(name), old.map((r) => `${JSON.stringify(r)}\n`).join(''));
+      for (const r of old) table.rows.delete(r.id);
     }
     const file = this.file(name);
     const tmp = `${file}.tmp`;
@@ -152,6 +157,10 @@ export class DatasetStore {
 
   private file(name: string): string {
     return join(this.dir, `${name}.jsonl`);
+  }
+
+  private archive(name: string): string {
+    return join(this.dir, 'archive', `${name}.jsonl`);
   }
 
   private nextId(): string {

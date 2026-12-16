@@ -5,6 +5,7 @@ import { Database, Download, Trash2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { DatasetRow } from '../../shared/ipc';
 import { api } from '../lib/api';
+import { useHidePage } from '../lib/hide-page';
 import { useStore } from '../store';
 import { DatasetStatsView } from './DatasetStatsView';
 import { Button, IconButton, Segmented } from './ui';
@@ -17,6 +18,7 @@ const stamp = (ms: number) => new Date(ms).toLocaleString(lang() === 'en' ? 'en-
 const cell = (v: unknown) => (v === undefined || v === null ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v));
 
 export function DatasetDialog({ name }: { name: string }) {
+  useHidePage();
   const { datasets, setDatasetDialog, run } = useStore();
   // 方案里被包接管的同名数据集也在列表里，读写都去包里，这里取包的那一份
   const info = datasets.find((d) => d.name === name && !d.shadowedBy);

@@ -1,5 +1,8 @@
 /**
- * Worker 里的身份与指纹，兼作 Playwright 与浏览器之间的调试协议转发。
+ * Worker、新窗口与跨域 iframe 里的身份与指纹，兼作 Playwright 与浏览器之间的调试协议转发。
+ *
+ * 跨域 iframe（另一个进程）与弹出的新窗口不跟随页面的模拟：里面报的是浏览器本来的 UA、没有触摸，
+ * 网站外层当手机、里层当电脑，就会打不开或点不动。它们同样在启动时暂停，在放行前设好。
  *
  * addInitScript 只覆盖页面与 iframe；Worker 里 OffscreenCanvas、WebGL 仍是真实值，
  * 专用 Worker 的 navigator.platform、共享 Worker 与 Service Worker 的 UA 也不跟随页面的模拟。
@@ -30,6 +33,8 @@ export interface WorkerIdentity {
   mask: FingerprintMask;
   /** 语言随 UA 覆盖一起设置；时区与 Intl 语言由页面上的覆盖带到同进程的 Worker */
   region: Region;
+  /** 触摸点数，0 为没有触摸屏 */
+  touchPoints: number;
 }
 
 interface Message {
@@ -70,6 +75,8 @@ export class WorkerMask {
   private inScope: (target: TargetInfo) => boolean = () => true;
   /** 拦下的 Worker 会话：sessionId → 接管信息；只放行或断开的为 null */
   private readonly hidden = new Map<string, WorkerSession | null>();
+  /** 跨域 iframe 的会话：身份变化时一起换 */
+  private readonly frames = new Set<string>();
   /** 已接管的 Worker：targetId → 负责它的会话 */
   private readonly ownerByTarget = new Map<string, string>();
   private upstream: WebSocket | null = null;
@@ -119,6 +126,7 @@ export class WorkerMask {
     this.worker = worker;
     this.script = workerScript(worker);
     for (const [sessionId, w] of this.hidden) if (w?.persistent) void this.setWorkerIdentity(sessionId);
+    for (const sessionId of this.frames) void this.setFrameIdentity(sessionId);
   }
 
   close(): void {
@@ -137,7 +145,7 @@ export class WorkerMask {
     this.upstream = upstream;
     const queued: string[] = [];
     client.on('message', (data) => {
-      const text = data.toString();
+      const text = this.fixTouchPoints(data.toString());
       if (upstream.readyState === WebSocket.OPEN) upstream.send(text);
       else queued.push(text);
     });
@@ -154,6 +162,14 @@ export class WorkerMask {
       ws.on('close', shut);
       ws.on('error', shut);
     }
+  }
+
+  /** Playwright 给每个页面与跨域 iframe 打开触摸时不带点数，浏览器按 1 点算：补成机型的点数 */
+  private fixTouchPoints(text: string): string {
+    if (!this.worker?.touchPoints || !text.includes('"Emulation.setTouchEmulationEnabled"')) return text;
+    const m = JSON.parse(text) as Message;
+    if (m.method !== 'Emulation.setTouchEmulationEnabled' || !m.params?.enabled || m.params.maxTouchPoints) return text;
+    return JSON.stringify({ ...m, params: { ...m.params, maxTouchPoints: this.worker.touchPoints } });
   }
 
   private onUpstream(data: RawData): void {
@@ -183,12 +199,20 @@ export class WorkerMask {
   private onEvent(m: Message): boolean {
     if (m.method === 'Target.attachedToTarget') {
       const { sessionId, targetInfo, waitingForDebugger } = m.params as { sessionId: string; targetInfo: TargetInfo; waitingForDebugger: boolean };
+      // 跨域 iframe、弹出的新窗口：赶在转给 Playwright（它随即放行）之前设好身份。放行后再设就晚了，
+      // 第一个请求会带着 Chrome 本来的 UA，网站按电脑版返回网页，脚本里看到的却是手机
+      if (targetInfo.type === 'page' && waitingForDebugger && this.worker && this.inScope(targetInfo)) void this.overrideIdentity('Emulation.setUserAgentOverride', sessionId);
+      if (targetInfo.type === 'iframe' && (!this.worker || this.inScope(targetInfo))) {
+        this.frames.add(sessionId);
+        void this.setFrameIdentity(sessionId);
+      }
       if (!WORKER_TYPES.has(targetInfo.type)) return false;
       void this.onWorker(sessionId, targetInfo, waitingForDebugger, m.sessionId);
       return true;
     }
     if (m.method === 'Target.detachedFromTarget') {
       const { sessionId } = m.params as { sessionId: string };
+      this.frames.delete(sessionId);
       if (!this.hidden.has(sessionId)) return false;
       const worker = this.hidden.get(sessionId);
       this.hidden.delete(sessionId);
@@ -255,11 +279,27 @@ export class WorkerMask {
 
   /** 不支持的目标（个别 Worker 没有 Network 域）忽略 */
   private setWorkerIdentity(sessionId: string): Promise<unknown> {
+    return this.overrideIdentity('Network.setUserAgentOverride', sessionId);
+  }
+
+  private async setFrameIdentity(sessionId: string): Promise<void> {
+    if (!this.worker) return;
+    const { region, touchPoints } = this.worker;
+    const send = (method: string, params: object) => this.send(method, params, sessionId).catch(() => undefined);
+    await Promise.all([
+      this.overrideIdentity('Emulation.setUserAgentOverride', sessionId),
+      send('Emulation.setTouchEmulationEnabled', { enabled: touchPoints > 0, maxTouchPoints: touchPoints || undefined }),
+      send('Emulation.setTimezoneOverride', { timezoneId: region.timezone ?? '' }),
+      send('Emulation.setLocaleOverride', region.locale ? { locale: region.locale } : {}),
+    ]);
+  }
+
+  private overrideIdentity(method: string, sessionId: string): Promise<unknown> {
     if (!this.worker) return Promise.resolve();
     const { userAgent, platform, userAgentMetadata } = this.worker.identity;
     const { locale } = this.worker.region;
     const params = { userAgent, platform, userAgentMetadata, acceptLanguage: locale ? acceptLanguage(locale) : undefined };
-    return this.send('Network.setUserAgentOverride', params, sessionId).catch(() => undefined);
+    return this.send(method, params, sessionId).catch(() => undefined);
   }
 
   /** 停在第一行脚本前：注入后继续；其他原因（页面里的 debugger 语句等）直接继续 */

@@ -22,6 +22,7 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
 - **主界面来源校验**：调用必须来自主窗口的顶层页面，而且页面地址是应用自己的界面。
 - **禁止主窗口跳转**：Electron 默认会打开拖进窗口的文件或链接，预加载脚本会对新页面同样生效，所以必须禁止主窗口跳到别处。
 - **日志**：主进程合并后每 100ms 批量推送界面，同时同步写入 `logs/YYYY-MM-DD.log`。只保留 14 天；单日超过 100MB 后当天不再写入文件；写入失败只提示一次，不影响运行。执行器只依赖 Playwright `Page`，两种浏览器共用同一套执行逻辑。
+- **外部 Chrome 的窗口**（`core/browser/page-watch.ts`）：弹出的新窗口、它的去向（只记主机与路径）和网页卡住写进日志。网页卡住又注册了 `beforeunload` 时，挂着调试连接的 Chrome 会一直等它答复，点 ✕ 关不掉；「关闭浏览器」由浏览器进程关，不受影响。
 
 ## 2. 浏览器
 
@@ -31,10 +32,10 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
   - 关闭后台节流：窗口被遮挡或最小化时，页面定时器照常运行。
   - 存储分区按方案隔离（`persist:scheme-<方案id>`）。
 - **外部 Chrome**：自己启动本机已安装的 Chrome（`chrome-process.ts`：临时用户目录、沿用 Playwright 对 Chrome 的默认参数，含关闭后台节流；调试端口由 Chrome 自选，地址从启动输出读），独立窗口，每次打开都是全新的上下文。代理设在浏览器上下文上，认证由 Playwright 应答。不用 Playwright 的 `launch`：它经管道直连，没法插入下面的转发。
-- **调试连接转发**：两种浏览器都由 Playwright 经 `WorkerMask`（`worker-mask.ts`）连接：本机 WebSocket 服务，消息原样转发（只按开头的 `id` / `method` 判断，截图等大消息不解析），只拦下 Worker 的附加通知（见下文反检测）。
+- **调试连接转发**：两种浏览器都由 Playwright 经 `WorkerMask`（`worker-mask.ts`）连接：本机 WebSocket 服务，消息原样转发（只按开头的 `id` / `method` 判断，截图等大消息不解析），只拦下 Worker 的附加通知（见下文反检测）。跨域 iframe（另一个进程）和弹出的新窗口不跟随页面的模拟，也在这里赶在放行前设好 UA、触摸、时区与语言；Playwright 随后打开触摸时不带点数，转发时补上机型的点数。
 - **点击方式**：H5 模式发送触摸点按（浏览器随后合成 click），Web 模式发送鼠标点击。坐标统一为顶层视口 CSS 像素。
 - **已知风险**：远程调试端口（启动时随机分配；外部 Chrome 同样开着）只监听本机，但本机其他程序可连上并操控浏览器中的页面，也能连到应用自己的界面窗口、经预加载接口读到解密后的配置。与“能读数据目录就能解密密码”是同一信任边界：本机以用户身份运行的程序。README 的「安全说明」写给用户。
-- **反检测**（`browser.antiDetect`，按方案，默认关）：开启时在页面代码之前注入 `core/browser/fingerprint-mask.ts`：
+- **反检测**（`browser.antiDetect`，按方案，默认开）：开启时在页面代码之前注入 `core/browser/fingerprint-mask.ts`：
   - `navigator.webdriver` 报 false（开了调试端口 Chromium 会置为 true）；WebGL / WebGPU 报机型对应的固定显卡；Canvas / Audio 读数加按账号固定的噪声。
   - 机型的核数与内存（`shared/devices.ts` 的 `hardware`：iPhone / iPad 按 Safari 报 4 核、没有 `deviceMemory`，Android 8 核 8GB），屏幕报机型尺寸（自定义 / 自适应视口时不等于视口）；Safari 身份去掉 `window.chrome` 和 `navigator.userAgentData`；Android 身份 `speechSynthesis.getVoices()` 报空（本机语音一看就不是手机，Android Chrome 语音常为空或稍后才加载）。
   - 改写过的函数是 Proxy：`toString` 显示 `[native code]`，原生抛错时栈不露注入脚本；别的 iframe 的 `toString` 交回函数所属 realm 处理，也看不出来。
@@ -56,6 +57,7 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
 
 ## 3. 定位、iframe 与坐标
 
+- 外部 Chrome 在 H5 模式下加 `--disable-site-isolation-trials`，让跨站 iframe 与页面同进程：否则 Chrome 会对另一个进程里的 iframe 多除一次像素比，里面的尺寸变成三分之一，触摸也点偏。
 - DOM 组件、Canvas 区域、脚本条件都可配置 `framePath`（从外到内每层 iframe 的选择器），支持多层、跨域 iframe。
 - 不使用 Playwright `boundingBox`：它对 iframe 内元素漏算了 iframe 的边框与内边距。改为逐层累加 iframe 内容区原点。
 - 遮挡检测从顶层文档逐层向内做命中测试，外层弹窗盖住 iframe 也能识别。
@@ -84,7 +86,7 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
 - 每个页面只暴露一个 binding `__pageBridge`，消息 `{ ch, id, payload }` 按 `ch`（log / data / dataset / dialog / overlay）分发；`id` 非 0 时主进程算完用 `frame.evaluate` 交回结果，不用 Playwright 自带的返回值。
 - 各段注入代码共用的状态放在 kit 的 `store` 里（标记层接口、对话框策略与原函数、脚本防重复标记、待返回的调用）。
 - 没开反检测：kit 是不可枚举的全局 `__pageKit`。
-- 开了反检测：`attachPage` 挂完所有 binding 与注入后调用 `session.seal()`，带 `bridge` 配置再注入一次指纹脚本（排在最后）。它把 `__pageBridge`、`__pageKit` 和 Playwright 的 `__playwright__binding__` / `__playwright__binding__controller__` 收进闭包并从 window 删掉；kit 只能经改写后的 `Function.prototype.toString` 带每次启动随机生成的暗号取到。Playwright 每次调用都按名字找这些全局，`send` 时同步放回、调完立即删掉，并清掉控制器里等不到结果的回调。已替换的 `alert / confirm / prompt` 在这时伪装成原生（之后再替换的直接伪装）。
+- 开了反检测：`attachPage` 挂完所有 binding 与注入后调用 `session.seal()`，带 `bridge` 配置再注入一次指纹脚本（排在最后）。它把 `__pageBridge`、`__pageKit` 和 Playwright 的 `__playwright__binding__` / `__playwright__binding__controller__` 收进闭包并从 window 删掉；kit 只能把每次启动随机生成的暗号当作 this 调用改写后的 `navigator.webdriver` getter 取到（不用 `Function.prototype.toString`：core-js 等会把它换成不转交参数的实现）。Playwright 每次调用都按名字找这些全局，`send` 时同步放回、调完立即删掉，并清掉控制器里等不到结果的回调。已替换的 `alert / confirm / prompt` 在这时伪装成原生（之后再替换的直接伪装）。
 - 内嵌视图的 `seal` 在首次 emulate 之后才注入；指纹配置变化时连同收起的注入一起替换；恢复页面后重新 `seal`。
 
 ## 5. 流程执行器
@@ -115,6 +117,7 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
     - 检测出错（如页面正在跳转）视为仍未处理；不计入连续恢复次数；
     - 等待超过 `humanWaitMs`（0 为一直等）时按 `onHumanTimeout` 处理：中止，或当作重新执行 / 换号走普通恢复（计入连续恢复次数）。
     - 工具不会自动完成验证码，只负责暂停、提醒和接着跑。
+- **多个流程**：一个方案可以放多个流程，一次跑一个。界面上直接运行的流程各占一个页签；被别的流程调用的、包里带的收进「子流程」下拉。公共步骤（如登录）拆成子流程，各流程都调用它。
 - **调用子流程**（`runFlow`）：执行器是一个调用栈 `levels`，每层各有自己的流程、位置、轮次和恢复计数，`RunnerState.stack` 把它推给界面。
   - 子流程用自己的轮次循环，跑完自己设定的轮次后本步骤完成；无限循环时一直执行到停止或恢复。本步骤不受超时和看门狗约束，子流程的每一步照常受约束。
   - 每层在自己的每轮开始时刷新配置，外层流程对象同步换成最新版本（按步骤 id 保持当前位置）。否则调用无限循环子流程的外层永远进不了下一轮，改的变量一直不生效。
@@ -136,7 +139,7 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
 
 - `config.accounts`：每个账号是一组按变量 id 的取值覆盖（非空才覆盖）。主进程用 `effectiveConfig()` 生成覆盖后的配置，交给执行器、标记层、会话保持和打开网址使用；配置与账号不变时返回同一对象，执行器不会误判为“配置已更新”。
 - 当前账号：浏览器开着时为会话所属账号；打开时还没有账号则为空，沿用默认变量和按方案的登录状态。浏览器关着时为界面选择的账号（`activeAccountId`）。
-- 会话隔离：内置浏览器的分区为 `persist:scheme-<方案id>-<账号id>`，未配置账号时为 `persist:scheme-<方案id>`。外部 Chrome 每次都是新上下文。
+- 会话隔离：内置浏览器的分区为 `persist:scheme-<方案id>-<账号id>`，未配置账号时为 `persist:scheme-<方案id>`。会话 Cookie 与主页面的 sessionStorage 不随分区落盘，由 `LoginState` 跟着记、加密存到 `logins/`，打开时放回（每个来源只放一次，网站退出登录后刷新不会又被放回）；删除方案、清除网站数据时一并删除。外部 Chrome 每次都是新上下文。
 - 换会话（`replaceSession`）：手动切换和自动换号共用。先停会话保持、卸下页面级功能、清空运行数据、关闭旧会话，再用新账号的分区打开，并打开起始网址。不停止执行器；期间页面关闭事件不触发“浏览器已关闭”。执行器的 `ctx.page / scripts / data` 都是取值函数，自动指向新会话。
 - 自动换号（`unattended.autoSwitchAccount`，默认关）：规则动作为 `nextAccount` 时，当前账号加入本次运行的“用尽”集合，按配置顺序找下一个启用且未用尽的账号，调用 `switchAccount`，随后把 `ctx.config` 换成新账号的配置，从恢复起点继续。连续恢复计数清零；都用尽则中止。未开启时这类规则按 `restart` 处理，并提示一次。
 
@@ -178,7 +181,8 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
   - 同一文档内用通道 kit 里的标记防止重复执行（不留全局）。
 - **立即执行一次**：用 `evaluate`，返回值写日志或存为运行数据，出错则步骤失败。
 - **作用范围**：仅顶层页面，或包括所有 iframe。
-- 编辑弹窗期间隐藏内嵌页面视图，因为原生视图总在界面之上，会挡住弹窗。
+- 弹窗、菜单打开期间隐藏内嵌页面视图，因为原生视图总在界面之上，会挡住它们。隐藏前先截下画面垫在原位置（`src/lib/hide-page.ts`），看起来页面一直都在。
+- 循环的一轮至少 100 毫秒：一轮里的步骤可能全都立即完成或跳过，不隔开会让主进程空转，界面卡死。
 
 ## 7.1 计算脚本
 
@@ -190,7 +194,9 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
   - 库用 `new Function(module, exports, lib, log, warn)` 同步求值，同一次运行内缓存，并检测循环引用。
   - 计算脚本用 AsyncFunction 执行。返回值做 JSON 转换后以 `{ ok, value | error }` 交回，因为 Electron 的 `executeJavaScript` 会丢掉异常详情。
   - 测试在 Node vm 中安装同一段代码（`tests/helpers/compute-vm.ts`）。
-- **宿主调用**（`host-calls.ts`）：`log / set / list / get / add / update`。参数用 zod 校验，复用运行数据与数据集的限制；出错时记警告并把原因交回脚本。
+- **宿主调用**（`host-calls.ts`）：`log / set / highlight / list / get / add / update`。参数用 zod 校验，复用运行数据与数据集的限制；出错时记警告并把原因交回脚本。
+- **随数据自动运行**（`auto-compute.ts`，脚本的 `onData`）：所列运行数据路径的值有变化就运行，不需要流程在运行，用来做不能漏的记录。应用与命令行都支持，各用单独的宿主。每次触发取当时的数据快照，排队逐个执行，同一次写入触发多个时按脚本列表的顺序；`observing` 恒为 true；限时 30 秒，出错只记日志。
+- **短暂高亮**（`highlight`）：经 `OverlayController.highlight` 画在标记层里，前三分之二时间停留、后三分之一渐隐，新的替换旧的。按名称找组件或区域，页面上没有的不显示。只画线框，文字在框内左上角。不挡点击，遮挡检测与截图识别都忽略标记层；用户点击页面时立即消失（流程运行中的点击来自程序，不算）。命令行没有标记层，不显示。
 - **超时与停止**：`forcefullyCrashRenderer` 后销毁窗口，下次使用时重建。步骤超时为 0 时不限时。
 - **任务内容**（`computeJob`）：脚本代码、全部库脚本（名称 → 代码）、运行数据快照（`RuntimeData.values()`）、按当前账号取值的变量、观察模式（当时的最新值，不用每轮的配置快照）。账号名由控制器补上。
 - **点击计划**（`readPlan`）：先整体校验（名称唯一匹配 DOM 组件或 Canvas 区域，次数 1–50，合计 ≤ 200），再逐项定位、点击。看门狗按进展看守，等待切成 1 秒一段并报告进展。观察模式跳过时，日志写出本应点击的内容。观察时 `decide()` 的结果带 `observing: true`，受观察模式控制的点击计划遇到它不点击：观察时做的决策，之后关掉观察模式也不会被执行。
@@ -209,7 +215,7 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
 
 ## 7.3 数据集统计
 
-- `shared/dataset-stats.ts` 是纯函数，在主进程对数据集全部记录（最多 1 万条）计算，界面只拿结果。
+- `shared/dataset-stats.ts` 是纯函数，在主进程对数据集全部记录（最多 10 万条，不含归档）计算，界面只拿结果。
 - 字段：所有非空值都是数字的为数值字段；不同取值不超过 50 个的可用于筛选。
 - 取值统一写法 `valueKey`：空为空串，字符串原样，其他为 JSON。
 - 曲线从 0 开始累加，按记录顺序。最多抽样 400 个点；最终值、最高点、最大回撤都按全部记录计算。
@@ -236,8 +242,8 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
 - `core/datasets.ts` 的 `DatasetStore`，一个目录一个仓库，每个数据集一个 JSONL 文件。每行是一条完整记录 `{ id, at, up, src, row }`，`src` 是首次写入这条记录的方案 id。
 - `DatasetRouter` 按名称分发：被引用的包声明了这个名称，就进 `datasets/pack-<包id>/`；否则进 `datasets/<方案id>/`。页面脚本、计算脚本、界面共用这一个路由。方案目录里已有同名数据集时由包接管，界面标“已由包接管”。统计时 `src` 显示为“来源方案”字段，可以筛选。
 - 新增和修改都同步追加一行，应用崩溃也不会丢失已返回的写入。读取时同一 id 以最后一行为准，顺序按首次出现。断电留下的半行会被忽略。
-- 冗余行超过“记录数 × 2 + 100”，或记录数超过上限时，整体重写（先写临时文件再改名），超出上限丢弃最早的记录。
-- 上限：每个数据集 10000 条，单条 16KB，每个方案 50 个数据集，脚本和界面单次最多读 5000 条。名称不能含空白、点、花括号和文件名非法字符。
+- 冗余行超过“记录数 × 2 + 100”时整体重写（先写临时文件再改名）。记录数超过上限时，最早的一成移到同目录的 `archive/<名称>.jsonl`：不再读入内存，也不参与列表、统计和导出，但不会丢；清空数据集时一并删除。
+- 上限：每个数据集 10 万条，单条 16KB，每个方案 50 个数据集，页面脚本和界面单次最多读 5000 条。计算脚本的 `list` 可读全部，记录多时用 `where`（字段相等）和 `fields`（只取部分字段）缩小。名称不能含空白、点、花括号和文件名非法字符。
 - 页面脚本经页面通道（`dataset`）调用，参数用 zod 校验；出错时 Promise 失败，日志提示（同一错误 5 秒一次）。
 - 首次访问时才读入内存；切换方案后指向新方案的目录；变化合并后每 200ms 推送界面。删除方案不删除数据集目录。清空包的数据集要二次确认（所有引用这个包的方案共用）。
 

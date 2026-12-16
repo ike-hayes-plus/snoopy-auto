@@ -365,7 +365,10 @@ async function findRegionImage(env: Env, r: CanvasRegion, box: Box): Promise<Pro
 export async function scrollPoint(ctx: RunContext, container: DomComponent | null, framePath: readonly string[]): Promise<HitPoint> {
   let box: { x: number; y: number; w: number; h: number };
   if (container) {
-    box = await pageBox(ctx.page, container.framePath, domLocator(ctx, container));
+    const loc = domLocator(ctx, container);
+    // 手势落在屏幕外浏览器会报错；真人也得先把它滚进来
+    await loc.scrollIntoViewIfNeeded(QUICK).catch(() => undefined);
+    box = await pageBox(ctx.page, container.framePath, loc);
   } else if (framePath.length) {
     let scope: Scope = ctx.page;
     for (const sel of framePath.slice(0, -1)) scope = scope.locator(sel).first().contentFrame();

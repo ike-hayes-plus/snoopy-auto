@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import { t } from '../../shared/i18n';
 import type { SchemeMeta } from '../../shared/ipc';
 import { api } from '../lib/api';
+import { useHidePage } from '../lib/hide-page';
 import { useStore } from '../store';
 import { Badge, Button, cx, IconButton, Input } from './ui';
 import { PacksManager } from './packs-ui';
@@ -80,6 +81,7 @@ function SchemeRow({ scheme }: { scheme: SchemeMeta }) {
 }
 
 export function SchemeDialog() {
+  useHidePage();
   const { workspace, setWorkspace, applyScheme, setSchemeDialog, runner, run } = useStore();
   const [newName, setNewName] = useState('');
   const busy = runner.status !== 'idle';

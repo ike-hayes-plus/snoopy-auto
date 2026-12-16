@@ -52,6 +52,7 @@ export function registerIpc(win: BrowserWindow, ctl: AppController, updater: Upd
   handle(IPC.openBrowser, () => ctl.openBrowser());
   handle(IPC.closeBrowser, () => ctl.closeBrowser());
   handle(IPC.navigate, (url: unknown) => ctl.navigate(Url.parse(url)));
+  handle(IPC.goBack, () => ctl.goBack());
   handle(IPC.getBrowserState, () => ctl.browserState());
   handle(IPC.runScript, (id: unknown, timeoutMs: unknown) => ctl.runScript(z.string().min(1).parse(id), z.number().int().min(1000).max(3_600_000).optional().parse(timeoutMs)));
   handle(IPC.stopScript, () => ctl.stopScript());
@@ -86,6 +87,7 @@ export function registerIpc(win: BrowserWindow, ctl: AppController, updater: Upd
   handle(IPC.checkForUpdates, () => updater.check(true));
   handle(IPC.installUpdate, () => updater.install());
   handle(IPC.openDownloadPage, () => updater.openDownloadPage());
+  handle(IPC.captureView, () => ctl.captureView());
   ipcMain.on(IPC.setViewHidden, (e, hidden: unknown) => {
     if (fromUi(e)) ctl.setViewHidden(z.boolean().parse(hidden));
   });

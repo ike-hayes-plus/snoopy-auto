@@ -543,7 +543,16 @@ function FlowSection() {
   const [renaming, setRenaming] = useState(false);
   const [dragFrom, setDragFrom] = useState<number | null>(null);
   const [dragOver, setDragOver] = useState<number | null>(null);
+  // 页签只放直接运行的流程；被别的流程调用的、包里带的收进「子流程」下拉，不占地方
+  const called = new Set(view.flows.flatMap((f) => f.steps.flatMap((s) => (s.type === 'runFlow' && s.flowId !== f.id ? [s.flowId] : []))));
+  const isSub = (f: Flow) => !!packLabel(f.id) || called.has(f.id);
+  const tabs = view.flows.filter((f) => !isSub(f));
+  const subFlows = view.flows.filter(isSub);
   const idle = runner.status === 'idle';
+  const select = (id: string) => {
+    setRenaming(false);
+    update((d) => void (d.activeFlowId = id));
+  };
   const statuses = flow && runner.stack.some((f) => f.flowId === runtimeId(flow.id)) ? runner.stepStatuses : {};
 
   const setFlow = (mut: (f: Flow) => void) => update((d) => mut(d.flows[flowIndex]!));
@@ -608,13 +617,35 @@ function FlowSection() {
         </Select>
       </div>
 
-      <div className="flex items-center gap-1.5 px-4 pb-2.5">
+      {tabs.length > 0 && (
+        <div role="tablist" aria-label={t('流程', 'Flows')} className="flex flex-wrap gap-1.5 px-4 pb-2">
+          {tabs.map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              role="tab"
+              aria-selected={f.id === flow?.id}
+              disabled={!idle && f.id !== flow?.id}
+              title={idle ? t('选中后，「运行流程」跑的就是它', 'Run starts the selected flow') : t('流程运行中，不能切换', "Can't switch while a flow is running")}
+              onClick={() => select(f.id)}
+              className={cx(
+                'max-w-full truncate rounded-md border px-2.5 py-1 text-[12.5px] transition-colors disabled:cursor-not-allowed disabled:opacity-40',
+                f.id === flow?.id ? 'border-blue-500/60 bg-blue-500/15 text-blue-100' : 'border-line text-slate-400 hover:text-slate-200',
+              )}
+            >
+              {f.name || t('未命名流程', 'Untitled flow')}
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div className="flex items-center justify-end gap-1.5 px-4 pb-2.5">
         {renaming && flow ? (
-          <Input autoFocus value={flow.name} onChange={(e) => setFlow((f) => void (f.name = e.target.value))} onBlur={() => setRenaming(false)} onKeyDown={(e) => e.key === 'Enter' && setRenaming(false)} />
-        ) : (
-          <Select value={flow?.id ?? ''} disabled={!idle} onChange={(e) => update((d) => void (d.activeFlowId = e.target.value))}>
-            {!flow && <option value="">{t('（暂无流程）', '(No flows)')}</option>}
-            {view.flows.map((f) => (
+          <Input aria-label={t('流程名称', 'Flow name')} autoFocus value={flow.name} onChange={(e) => setFlow((f) => void (f.name = e.target.value))} onBlur={() => setRenaming(false)} onKeyDown={(e) => e.key === 'Enter' && setRenaming(false)} />
+        ) : subFlows.length > 0 && (
+          <Select aria-label={t('查看子流程', 'View sub-flow')} value={flow && isSub(flow) ? flow.id : ''} disabled={!idle} onChange={(e) => e.target.value && select(e.target.value)}>
+            <option value="">{t(`子流程（${subFlows.length} 个）…`, `Sub-flows (${subFlows.length})…`)}</option>
+            {subFlows.map((f) => (
               <option key={f.id} value={f.id}>
                 {f.name || t('未命名流程', 'Untitled flow')}
                 {t(`（${f.steps.length} 步）`, ` (${f.steps.length} step${f.steps.length === 1 ? '' : 's'})`)}
@@ -811,7 +842,7 @@ function DataList() {
               <Trash2 size={12} />
             </IconButton>
           </div>
-          <div className="mt-0.5 font-mono text-[11.5px] break-all text-slate-300 select-text" title={d.preview}>
+          <div className="mt-0.5 line-clamp-6 font-mono text-[11.5px] break-all text-slate-300 select-text" title={d.preview}>
             {d.preview}
           </div>
         </div>

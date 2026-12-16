@@ -64,12 +64,21 @@ export type ComponentStatus = 'ready' | 'notFound' | 'otherPage';
 
 export type ComponentStatuses = Record<string, ComponentStatus>;
 
+/** 短暂高亮：在某个标记的位置显示文字，停留后渐隐 */
+export interface FlashMark {
+  id: string;
+  text: string;
+  color: string;
+}
+
 /** 注入脚本的接口，记在页面通道 kit 的 store.overlay 上 */
 export interface InjectApi {
   /** drawHint：画框模式下画布上的提示文字（注入脚本里用不了 t()，由主进程按当前语言传入） */
   setMode(mode: PickMode, drawHint?: string): void;
   /** 更新本 frame 的标记，返回各标记目标是否就绪（元素存在且尺寸非 0） */
   setMarkers(markers: FrameMarkers): Record<string, boolean>;
+  /** 高亮本 frame 里的这些标记（不管标记平时显不显示），ms 为总时长；替换上一次的高亮。没有位置的不画。dismissible：点击页面就立即消失 */
+  flash(marks: FlashMark[], ms: number, dismissible: boolean): void;
   selectorFor(el: Element): string;
 }
 

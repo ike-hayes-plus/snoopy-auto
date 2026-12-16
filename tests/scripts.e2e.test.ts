@@ -91,7 +91,7 @@ it('重复执行流程不叠加拦截；修改脚本后替换旧版本', async (
 });
 
 it('立即执行脚本出错时步骤失败', async () => {
-  config = { ...config, scripts: [...config.scripts, { id: 'bad', name: '坏脚本', timing: 'now', scope: 'top', framePath: [], autoInject: false, code: 'throw new Error("boom")' }] };
+  config = { ...config, scripts: [...config.scripts, { id: 'bad', name: '坏脚本', timing: 'now', scope: 'top', framePath: [], autoInject: false, onData: '', code: 'throw new Error("boom")' }] };
   config.flows[0]!.steps = [config.flows[0]!.steps[1]!, StepSchema.parse({ id: 'x', type: 'injectScript', scriptId: 'bad' })];
   await expect(runner.start('f')).rejects.toThrow(/boom/);
 });
@@ -102,8 +102,8 @@ it('脚本里自己声明 auto、bridge 时遮住接口对象，不报重复声�
     ...config,
     scripts: [
       ...config.scripts,
-      { id: 'now', name: '立即', timing: 'now', scope: 'top', framePath: [], autoInject: false, code },
-      { id: 'load', name: '加载前', timing: 'beforeLoad', scope: 'top', framePath: [], autoInject: false, code },
+      { id: 'now', name: '立即', timing: 'now', scope: 'top', framePath: [], autoInject: false, onData: '', code },
+      { id: 'load', name: '加载前', timing: 'beforeLoad', scope: 'top', framePath: [], autoInject: false, onData: '', code },
     ],
   };
   config.flows[0]!.steps = [

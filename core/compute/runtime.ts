@@ -3,11 +3,12 @@
  * 测试中可在 Node 的 vm 里安装同一段代码，行为一致。
  *
  * 计算脚本可用：
- * - data：本步骤开始时运行数据的快照；vars：按当前账号取值的变量；account：当前账号名；observing：是否观察模式
+ * - data：开始时运行数据的快照；vars：按当前账号取值的变量；account：当前账号名；observing：是否观察模式
  * - lib(名称)：引用库脚本（同步求值，同一次运行内缓存；检测循环引用）。库脚本用 exports.x = … 或 return { … } 导出
  * - log / warn(...)：写执行日志
  * - set(数据名, 值, { ttl })：写运行数据
- * - dataset(名称).list({ limit }) / get(id) / add(row) / update(id, patch)：读写持久数据集（返回 Promise）
+ * - highlight([{ name, text, color }], { ms })：在页面上短暂高亮组件，停留后渐隐（默认共 3 秒）；页面上没有的不显示
+ * - dataset(名称).list({ limit, where: { 字段: 值 }, fields: [字段] }) / get(id) / add(row) / update(id, patch)：读写持久数据集（返回 Promise）
  * - decide({ plan, reason, ... }) → { act: true, ... }；skip(reason) → { act: false, reason }
  * 返回值经 JSON 转换后交回主进程；出错时返回错误信息（Electron 的 executeJavaScript 会丢掉异常详情）。
  */
@@ -32,7 +33,7 @@ export interface ComputeJob {
 export type ComputeOutcome = { ok: true; value: unknown } | { ok: false; error: string };
 
 /** 宿主调用：运行时经 globalThis.__computeHost(jobId, op, args) 回到主进程 */
-export type HostOp = 'log' | 'set' | 'list' | 'get' | 'add' | 'update';
+export type HostOp = 'log' | 'set' | 'highlight' | 'list' | 'get' | 'add' | 'update';
 
 /* 注意：此函数会被转成源码字符串在另一个环境执行，不能引用外部变量 */
 function installRuntime(): void {
@@ -91,7 +92,7 @@ function installRuntime(): void {
       }
     };
     const dataset = (name: string) => ({
-      list: (opts?: { limit?: number }) => host('list', { name, limit: opts?.limit }),
+      list: (opts?: { limit?: number; where?: Record<string, unknown>; fields?: string[] }) => host('list', { name, limit: opts?.limit, where: opts?.where, fields: opts?.fields }),
       get: (id: unknown) => host('get', { name, id }),
       add: (row: unknown) => host('add', { name, row }),
       update: (id: unknown, patch: unknown) => host('update', { name, id, patch }),
@@ -106,6 +107,7 @@ function installRuntime(): void {
       warn,
       dataset,
       set: (key: string, value: unknown, opts?: { ttl?: number }) => host('set', { key, value, ttl: opts?.ttl }),
+      highlight: (items: unknown, opts?: { ms?: number }) => host('highlight', { items, ms: opts?.ms }),
       // 带上观察模式标记：观察时做的决策，之后关掉观察模式也不会被点击（见步骤“执行点击计划”）
       decide: (o: Record<string, unknown> = {}) => ({ ...o, act: true, ...(job.observing ? { observing: true } : {}) }),
       skip: (reason = '') => ({ act: false, reason }),

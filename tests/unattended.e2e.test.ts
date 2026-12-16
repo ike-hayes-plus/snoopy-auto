@@ -241,8 +241,13 @@ describe('等人工处理', () => {
 });
 
 describe('滚动', () => {
-  it('滚动页面直到条件成立；滚动指定容器', async () => {
+  // 拟人滚动（反检测）要先把滚到屏幕外的容器滚进来，页面位置会变；手势的距离有几像素误差
+  it.each<[boolean, [number, number]]>([
+    [false, [1600, 120]],
+    [true, [0, 120]],
+  ])('滚动页面直到条件成立；滚动指定容器（反检测 %s）', async (antiDetect, position) => {
     const h = await harness({
+      browser: { antiDetect },
       domComponents: [{ id: 'box', name: '列表', selector: '#box' }],
       flows: [
         {
@@ -258,7 +263,9 @@ describe('滚动', () => {
     try {
       await h.session.page.setContent('<div id="box" style="height:100px;overflow:auto"><div style="height:1000px"></div></div><div style="height:5000px"></div>');
       await h.runner.start('f');
-      expect(await h.session.page.evaluate('[window.scrollY, document.getElementById("box").scrollTop]')).toEqual([1600, 120]);
+      const [y, top] = (await h.session.page.evaluate('[window.scrollY, document.getElementById("box").scrollTop]')) as [number, number];
+      expect(y).toBe(position[0]);
+      expect(Math.abs(top - position[1])).toBeLessThanOrEqual(antiDetect ? 5 : 0);
       expect(h.text()).toContain('滚动 4 次后条件成立');
       await expect(h.runner.start('never')).rejects.toThrow(/滚动 2 次后条件仍未满足/);
     } finally {

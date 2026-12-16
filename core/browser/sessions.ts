@@ -122,7 +122,12 @@ export async function launchChrome(
   const proxy = opts.proxy;
   const chrome = await startChrome({
     headless: opts.headless ?? false,
-    args: proxy ? [`--webrtc-ip-handling-policy=${WEBRTC_PROXY_ONLY}`] : [],
+    args: [
+      ...(proxy ? [`--webrtc-ip-handling-policy=${WEBRTC_PROXY_ONLY}`] : []),
+      // 模拟手机的像素比时，Chrome 对另一个进程里的跨站 iframe 多除一次：里面以为自己只有三分之一大，触摸也点偏。
+      // 让 iframe 与页面同进程就没有这个问题；Web 模式像素比为 1，不受影响
+      ...(settings.pageMode === 'h5' ? ['--disable-site-isolation-trials'] : []),
+    ],
   });
   let workers: WorkerMask | undefined;
   let browser: Browser | undefined;
@@ -166,7 +171,7 @@ async function openChrome(
   });
   const mask = stealthMask(settings, identity, seed);
   if (mask.stealth) await context.addInitScript(maskFingerprint, mask);
-  workers.activate(() => true, { identity, mask, region });
+  workers.activate(() => true, { identity, mask, region, touchPoints: h5 ? MOBILE_TOUCH_POINTS : 0 });
   return ChromeSession.open(chrome, browser, workers, context, identity, mask, h5, region);
 }
 
@@ -234,7 +239,7 @@ class ChromeSession implements BrowserSession {
 
   async setRegion(region: Region): Promise<void> {
     this.region = region;
-    this.workers.update({ identity: this.identity, mask: this.mask, region });
+    this.workers.update({ identity: this.identity, mask: this.mask, region, touchPoints: this.mobile ? MOBILE_TOUCH_POINTS : 0 });
     for (const page of this.page.context().pages()) {
       const cdp = await this.prepare(page);
       await setIdentity(cdp, this.identity, region);
@@ -355,7 +360,8 @@ export class EmbeddedSession implements BrowserSession {
     return this.conn.page;
   }
 
-  private get cdp(): CDPSession {
+  /** 其他功能要用调试协议时也用这一条：同一页面另开调试会话，navigator.platform 的覆盖会失效 */
+  get cdp(): CDPSession {
     return this.conn.cdp;
   }
 
@@ -439,7 +445,7 @@ export class EmbeddedSession implements BrowserSession {
     }
     if (this.wantSeal) await this.reseal(mask);
     const { contextId } = this.conn;
-    this.conn.workers.activate((t) => t.browserContextId === contextId, { identity, mask, region });
+    this.conn.workers.activate((t) => t.browserContextId === contextId, { identity, mask, region, touchPoints: h5 ? MOBILE_TOUCH_POINTS : 0 });
   }
 
   async seal(): Promise<void> {

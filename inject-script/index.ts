@@ -19,6 +19,7 @@ import {
 import {
   OVERLAY_ATTR,
   type DomMarker,
+  type FlashMark,
   type FrameMarkers,
   type InjectApi,
   type InjectEvent,
@@ -56,8 +57,13 @@ const CSS_TEXT = `
 .h[data-h=sw] { left: 0; top: 100%; cursor: nesw-resize; } .h[data-h=w] { left: 0; top: 50%; cursor: ew-resize; }
 .cross { position: absolute; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%;
   border: 2px solid #fff; box-shadow: 0 0 0 1.5px var(--c); box-sizing: border-box; }
-.dom .cross, .pick .cross, .hint .cross, .drawing .cross { display: none; }
+.dom .cross, .pick .cross, .hint .cross, .drawing .cross, .flash .cross { display: none; }
 .box.dom .label, .box.dom.flip .label { left: 100%; bottom: auto; top: -2px; margin: 0 0 0 4px; font-size: 11px; opacity: .92; }
+.box.flash { border-width: 3px; border-radius: 6px; background: transparent;
+  box-shadow: 0 0 14px 1px var(--c); }
+.box.flash .label, .box.flash.flip .label { left: 0; top: 0; bottom: auto; margin: 0; padding: 0 5px; border-radius: 0 0 5px 0; font-size: 11px; font-weight: 600; }
+.flash { animation: fade var(--ms) linear forwards; }
+@keyframes fade { 0%, 66% { opacity: 1; } 100% { opacity: 0; } }
 `;
 
 function install(): InjectApi {
@@ -69,6 +75,8 @@ function install(): InjectApi {
   let root: ShadowRoot | null = null;
   const boxes = new Map<string, HTMLElement>();
   let raf = 0;
+  /** 进行中的短暂高亮 */
+  let flashes: { marks: FlashMark[]; until: number; ms: number; dismissible: boolean } | null = null;
 
   /** 取色器悬停的元素 */
   let hover: Element | null = null;
@@ -183,11 +191,43 @@ function install(): InjectApi {
     return true;
   }
 
+  /** 标记（区域或组件）现在的视口矩形；不在可视范围内的不算 */
+  function markRect(id: string): Rect | null {
+    const region = markers.regions.find((m) => m.id === id);
+    const r = readyRect(query(region?.canvasSelector ?? markers.doms.find((m) => m.id === id)?.selector ?? ''));
+    if (!r) return null;
+    const px = region ? toPixelRect(region.rect, { width: r.width, height: r.height }) : { x: 0, y: 0, w: r.width, h: r.height };
+    const box = { x: r.left + px.x, y: r.top + px.y, w: px.w, h: px.h };
+    return box.x < innerWidth && box.y < innerHeight && box.x + box.w > 0 && box.y + box.h > 0 ? box : null;
+  }
+
+  function renderFlash(used: Set<string>) {
+    if (flashes && Date.now() >= flashes.until) clearFlash();
+    for (const f of flashes?.marks ?? []) {
+      const r = markRect(f.id);
+      const box = r && boxFor(`flash:${f.id}`, 'flash');
+      if (!r || !box) continue;
+      used.add(`flash:${f.id}`);
+      box.style.setProperty('--ms', `${flashes!.ms}ms`);
+      place(box, r.x, r.y, r.w, r.h, f.text, f.color);
+    }
+  }
+
+  /** 去掉高亮框：留着的话下次高亮不会重新播放动画 */
+  function clearFlash() {
+    for (const f of flashes?.marks ?? []) {
+      boxes.get(`flash:${f.id}`)?.remove();
+      boxes.delete(`flash:${f.id}`);
+    }
+    flashes = null;
+  }
+
   function render(): Record<string, boolean> {
     const used = new Set<string>();
     const ready: Record<string, boolean> = {};
     for (const m of markers.regions) ready[m.id] = renderRegion(m, used);
     for (const m of markers.doms) ready[m.id] = renderDom(m, used);
+    renderFlash(used);
 
     if ((mode === 'pickDom' || mode === 'pickCanvas') && hover) {
       const r = readyRect(hover);
@@ -230,7 +270,7 @@ function install(): InjectApi {
 
   function loop() {
     render();
-    const active = picking() || markers.regions.some((m) => m.visible) || markers.doms.some((m) => m.visible);
+    const active = picking() || !!flashes || markers.regions.some((m) => m.visible) || markers.doms.some((m) => m.visible);
     raf = active ? requestAnimationFrame(loop) : 0;
   }
 
@@ -312,6 +352,10 @@ function install(): InjectApi {
   }
 
   function onPointerDown(e: PointerEvent) {
+    if (flashes?.dismissible) {
+      clearFlash();
+      render();
+    }
     if (mode === 'drawRegion') {
       e.stopImmediatePropagation();
       e.preventDefault();
@@ -384,6 +428,13 @@ function install(): InjectApi {
       const ready = render();
       kick();
       return ready;
+    },
+    flash(marks, ms, dismissible) {
+      clearFlash();
+      const shown = marks.filter((m) => markRect(m.id));
+      if (shown.length) flashes = { marks: shown, until: Date.now() + ms, ms, dismissible };
+      render();
+      kick();
     },
     selectorFor,
   };

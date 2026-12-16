@@ -2,7 +2,7 @@
  * 指纹改写：浏览器内核改不了的指纹，在页面代码之前注入脚本改写。
  * 页面与各层 iframe（含 JS 新建的空白 iframe）经 addInitScript 注入；Worker 由 WorkerMask 注入同一段脚本。
  *
- * 反检测（stealth）按方案开关，默认关：关闭时页面不注入；Worker 仍注入以保持与页面相同的机型身份，
+ * 反检测（stealth）按方案开关，默认开：关闭时页面不注入；Worker 仍注入以保持与页面相同的机型身份，
  * 其余改写在调用时按当前配置原样放行。开启时：
  * - 自动化痕迹：navigator.webdriver 报 false（开了调试端口 Chromium 会置为 true）；页面里本脚本最后注入，
  *   把页面通道与 Playwright 留下的全局收进闭包、从 window 删掉（见 shared/page-bridge.ts），
@@ -113,25 +113,36 @@ export function maskFingerprint(mask: FingerprintMask): void {
   let seal: (bridge: NonNullable<FingerprintMask['bridge']>) => void = () => undefined;
   /**
    * 别的 frame（realm）改写过的函数记在它自己的 WeakMap 里，用本 realm 的 toString 读会露出 Proxy
-   * （"function () { [native code] }"，没有名字）。交给函数所属 realm 的 toString：经原型找到它，不是本 realm 的才用
+   * （"function () { [native code] }"，没有名字）。交给函数所属 realm 的 toString：经原型找到它，不是本 realm 的才用。
+   * 页面自己可能换过 toString（如 core-js），换上的实现会再调到这里：本 realm 的函数不转交，转交途中再进来的也不再转交，否则无限递归
    */
+  const own = Function.prototype;
+  let asking = false;
   const foreign = (self: unknown): Any => {
-    if (typeof self !== 'function') return null;
+    if (typeof self !== 'function' || asking) return null;
     try {
       const proto = Reflect.getPrototypeOf(self);
-      const ts = proto && Reflect.getOwnPropertyDescriptor(proto, 'toString')?.value;
+      // 只认别的 realm 的 Function.prototype（原型链上再往上只剩 Object.prototype），不是子类的父类
+      const parent = proto && proto !== own ? Reflect.getPrototypeOf(proto) : null;
+      if (!proto || !parent || Reflect.getPrototypeOf(parent)) return null;
+      const ts = Reflect.getOwnPropertyDescriptor(proto, 'toString')?.value;
       return typeof ts === 'function' && ts !== patched && ts !== toString ? ts : null;
     } catch {
       return null;
     }
   };
   const patched = disguise(toString, (t, self, args) => {
-    if (kit && args[0] === token) return kit;
     if (args[0] !== MARK) {
       const real = original.get(self);
       if (real) return Reflect.apply(t, real, args);
       const other = foreign(self);
-      return Reflect.apply(other ?? t, self, args);
+      if (!other) return Reflect.apply(t, self, args);
+      asking = true;
+      try {
+        return Reflect.apply(other, self, args);
+      } finally {
+        asking = false;
+      }
     }
     if (args[1]) {
       cfg = args[1];
@@ -142,7 +153,16 @@ export function maskFingerprint(mask: FingerprintMask): void {
   Function.prototype.toString = patched;
 
   // ── 自动化标记 ──
-  patchGetter(g.Navigator?.prototype, 'webdriver', (real) => (cfg.stealth ? false : real()));
+  // 页面通道也从这里取：this 为暗号时交出 kit（见 shared/page-bridge.ts）
+  const webdriver = g.Navigator && Object.getOwnPropertyDescriptor(g.Navigator.prototype, 'webdriver');
+  if (webdriver?.get) {
+    const get = disguise(webdriver.get, (t, self) => {
+      if (kit && self === token) return kit;
+      const real = Reflect.apply(t, self, []); // this 不对时按原样报错
+      return cfg.stealth ? false : real;
+    });
+    Object.defineProperty(g.Navigator.prototype, 'webdriver', { ...webdriver, get });
+  }
 
   // ── 页面通道 ──
   // 带 bridge 的配置在页面里最后注入（见 sessions.ts 的 seal）：这时 Playwright 的 binding 与控制器、页面通道的 kit

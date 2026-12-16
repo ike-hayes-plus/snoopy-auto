@@ -1,10 +1,12 @@
 /**
  * 主进程状态中枢：配置、浏览器会话、内嵌视图布局与流程执行器。IPC 层只做参数校验后转发到这里。
  */
+import { SecretBox } from '../core/secrets';
+import { LoginState } from './login-state';
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { basename, join, relative, isAbsolute } from 'node:path';
 import { app, dialog, Notification, powerSaveBlocker, screen, session, shell, WebContentsView, type BrowserWindow } from 'electron';
-import { DATASET_SRC_FIELD, type BrowserState, type DataEntryView, type DatasetInfo, type LoadConfigResult, type LogEntry, type LogLevel, type RunnerState, type ViewArea, type ViewZoom, type WorkspaceState } from '../shared/ipc';
+import { DATASET_SRC_FIELD, type BrowserState, type DataEntryView, type DatasetInfo, type LoadConfigResult, type LogEntry, type LogLevel, type RunnerState, type ViewArea, type ViewSnapshot, type ViewZoom, type WorkspaceState } from '../shared/ipc';
 import { datasetStats, type DatasetStats, type StatsQuery } from '../shared/dataset-stats';
 import { blockingIssues, callTree, composeConfig, datasetOwners, retargetPack, type Composition } from '../shared/packs';
 import type { ComponentStatuses, OverlayEvent, PickMode } from '../shared/overlay';
@@ -15,12 +17,15 @@ import { interpolate, resolveAccount, variablesFor } from '../shared/variables';
 import { DialogGuard } from '../core/browser/dialogs';
 import { OverlayController } from '../core/browser/overlay';
 import { PageBridge } from '../core/browser/page-bridge';
+import { watchPages } from '../core/browser/page-watch';
 import { runSelfCheck, summarize } from '../core/browser/self-check';
 import { ScriptHost } from '../core/browser/scripts';
 import { EmbeddedSession, launchChrome, WEBRTC_PROXY_ONLY, type BrowserSession } from '../core/browser/sessions';
 import { checkExit } from '../core/browser/exit-check';
 import { OcrEngine } from '../core/ocr';
 import { ComputeHost } from './compute-host';
+import { AutoCompute } from '../core/compute/auto-compute';
+import type { HighlightItem } from '../core/compute/host-calls';
 import { DatasetRouter, MAX_DATASET_ROWS, toCsv, type Datasets } from '../core/datasets';
 import { PackStore } from '../core/packs';
 import { KeepAliveTimer } from '../core/keep-alive';
@@ -59,6 +64,8 @@ const hostOf = (url: string) => {
 const partitionFor = (schemeId: string, accountId: string | null) => (accountId ? `persist:scheme-${schemeId}-${accountId}` : `persist:scheme-${schemeId}`);
 
 export class AppController {
+  /** 内置浏览器的登录状态（外部 Chrome 每次都是全新会话，没有） */
+  private login: LoginState | null = null;
   private config: AppConfig = createDefaultConfig();
   private session: BrowserSession | null = null;
   private overlay: OverlayController | null = null;
@@ -71,6 +78,8 @@ export class AppController {
   /** 运行期间阻止系统休眠 */
   private sleepBlocker: number | null = null;
   private view: WebContentsView | null = null;
+  /** 界面浮层打开着：期间新开的页面（如在网络设置里重开浏览器）也先不显示 */
+  private viewHidden = false;
   /** 启动浏览器、检查出口期间的说明（优先于页面加载） */
   private busy = '';
   /** 内置浏览器的主框架正在加载的网址（空为没在加载） */
@@ -114,11 +123,12 @@ export class AppController {
   private datasetPush: ReturnType<typeof setTimeout> | null = null;
   /** 试运行中的计算脚本 */
   private tryAbort: AbortController | null = null;
-  /** 计算脚本宿主（隐藏的沙箱进程，首次使用时创建）：流程与手动试运行各用一个，试运行时间长或被停止不影响流程 */
+  /** 计算脚本宿主（隐藏的沙箱进程，首次使用时创建）：流程、手动试运行、随数据自动运行各用一个，互不影响 */
   private readonly computeHost = new ComputeHost(this.computeDeps());
   /** 文字识别：模型下载到数据目录的 ocr/ */
   private readonly ocr: OcrEngine;
   private readonly tryHost = new ComputeHost(this.computeDeps());
+  private readonly autoHost = new ComputeHost(this.computeDeps());
   private loadIssue: string | undefined;
 
   private get screenshotRoot(): string {
@@ -141,6 +151,7 @@ export class AppController {
     private readonly events: ControllerEvents,
   ) {
     const ctl = this;
+    void devToolsEndpoint().catch(() => undefined); // 趁文件还是自己写的，先读下来
     this.datasetRouter = new DatasetRouter(join(dataDir, 'datasets'), () => this.pushDatasets());
     this.ocr = new OcrEngine(join(dataDir, 'ocr'), (level, message) => this.log(level, message));
     this.runner = new FlowRunner({
@@ -243,6 +254,11 @@ export class AppController {
     const s = session.fromPartition(partitionFor(this.ws.activeId, account?.id ?? null));
     await s.clearStorageData();
     await s.clearCache();
+    // sessionStorage 跟着页面走，清分区数据清不到
+    if (this.view && this.login) {
+      await this.view.webContents.executeJavaScript('sessionStorage.clear()').catch(() => undefined);
+      this.login.clear();
+    } else await LoginState.remove(this.loginDir, partitionFor(this.ws.activeId, account?.id ?? null));
     const scheme = this.ws.state().schemes.find((x) => x.id === this.ws.activeId)?.name ?? '';
     this.log(
       'info',
@@ -498,7 +514,13 @@ export class AppController {
   async saveConfig(input: unknown, schemeId?: string): Promise<AppConfig> {
     if (schemeId !== undefined && schemeId !== this.ws.activeId) throw new Error(t('方案已切换，已忽略对原方案的保存', 'The scheme was switched; the save to the previous scheme was ignored'));
     const prev = this.config.browser;
+    const observed = this.config.observeMode;
     this.config = await this.ws.save(this.ws.activeId, input);
+    if (observed !== this.config.observeMode) {
+      this.log('info', this.config.observeMode
+        ? t('观察模式已开启，立即生效：受它控制的步骤不再执行', 'Observe mode is on, effective immediately: the steps it controls no longer run')
+        : t('观察模式已关闭：从下一次决策起，受它控制的步骤会真实执行', 'Observe mode is off: from the next decision on, the steps it controls run for real'));
+    }
     const next = this.config.browser;
     if (this.session && (prev.pageMode !== next.pageMode || prev.viewport.width !== next.viewport.width || prev.viewport.height !== next.viewport.height || prev.responsive !== next.responsive)) {
       await this.layout();
@@ -539,8 +561,13 @@ export class AppController {
     return this.ws.state();
   }
 
+  private get loginDir(): string {
+    return join(this.dataDir, 'logins');
+  }
+
   async deleteScheme(id: string): Promise<WorkspaceState> {
     await this.ws.remove(id);
+    await LoginState.removeScheme(this.loginDir, partitionFor(id, null));
     return this.ws.state();
   }
 
@@ -663,6 +690,7 @@ export class AppController {
       url: page.url(),
       scale: this.session instanceof EmbeddedSession ? this.session.pointerScale : undefined,
       viewport: this.session instanceof EmbeddedSession ? (this.viewSize ?? undefined) : undefined,
+      canGoBack: this.canGoBack(),
       network: { proxy: this.proxy?.server ?? null, name: this.proxyName || undefined, exit: this.exit ?? undefined },
       loading: this.busy || (this.pageLoading ? t(`正在加载 ${hostOf(this.pageLoading)}…`, `Loading ${hostOf(this.pageLoading)}…`) : undefined),
     };
@@ -702,13 +730,21 @@ export class AppController {
     this.proxyName = profile ? proxyLabel(profile) : '';
     this.proxyAuthTries = 0;
     this.exit = null;
-    this.runtimeData ??= new RuntimeData(() => this.pushRuntimeData());
+    if (!this.runtimeData) {
+      this.runtimeData = new RuntimeData(() => this.pushRuntimeData());
+      new AutoCompute(this.runtimeData, {
+        getConfig: () => this.effectiveConfig(),
+        run: (job, timeoutMs) => this.autoHost.run({ ...job, account: this.account?.name ?? '' }, timeoutMs),
+        log: (level, message) => this.log(level, message),
+      });
+    }
     this.busy = t('正在启动浏览器…', 'Starting the browser…');
     this.emitBrowserState();
     // 指纹噪声按方案与账号固定：同一账号每次打开结果一致，不同账号各不相同
     const seed = partitionFor(this.ws.activeId, accountId);
     this.session = settings.kind === 'chrome' ? await launchChrome(settings, { seed, proxy: plan.proxy, region }) : await this.openEmbedded(accountId, plan.proxy, region);
     await this.attachPage(this.session);
+    if (settings.kind === 'chrome') watchPages(this.session.page.context(), (level, message) => this.log(level, message));
     const size = settings.responsive && settings.kind === 'builtin' ? t('自适应', 'responsive') : `${settings.viewport.width}×${settings.viewport.height}`;
     this.log(
       'info',
@@ -763,7 +799,7 @@ export class AppController {
       this.dialogs = null;
       this.runtimeData?.clear();
       await old.close().catch(() => undefined);
-      this.destroyView();
+      await this.destroyView();
       try {
         await this.startSession(accountId);
       } catch (e) {
@@ -789,6 +825,7 @@ export class AppController {
   private async attachPage(session: BrowserSession): Promise<void> {
     this.overlay?.dispose();
     const page = session.page;
+    if (session instanceof EmbeddedSession) await this.login?.attach(session.cdp);
     const bridge = await PageBridge.attach(page);
     this.overlay = await OverlayController.attach(session, bridge, () => this.effectiveConfig(), {
       event: (e) => this.events.overlayEvent(e),
@@ -865,13 +902,14 @@ export class AppController {
   private async openEmbedded(accountId: string | null, proxy: ProxyConfig | null, region: Region): Promise<EmbeddedSession> {
     // 代理按存储分区设置（分区在应用运行期间一直存在，不开代理时也要设回直连）；断开旧连接、清掉记住的代理认证，
     // 之后的请求按新设置走（否则改了代理密码仍沿用旧的）
-    const ses = session.fromPartition(partitionFor(this.ws.activeId, accountId));
+    const partition = partitionFor(this.ws.activeId, accountId);
+    const ses = session.fromPartition(partition);
     await ses.setProxy(proxy ? { proxyRules: proxy.server, proxyBypassRules: proxy.bypass } : { mode: 'direct' });
     await ses.clearAuthCache();
     await ses.closeAllConnections();
     const view = new WebContentsView({
       // 关闭后台节流：窗口被遮挡或最小化时页面定时器照常运行，长时间循环才不会变慢超时
-      webPreferences: { sandbox: true, contextIsolation: true, partition: partitionFor(this.ws.activeId, accountId), backgroundThrottling: false },
+      webPreferences: { sandbox: true, contextIsolation: true, partition, backgroundThrottling: false },
     });
     view.setBackgroundColor('#ffffff');
     view.webContents.setWebRTCIPHandlingPolicy(proxy ? WEBRTC_PROXY_ONLY : 'default');
@@ -883,6 +921,8 @@ export class AppController {
       this.pageLoading = e.url;
       this.emitBrowserState();
     });
+    view.webContents.on('did-navigate', () => this.emitBrowserState());
+    view.webContents.on('did-navigate-in-page', () => this.emitBrowserState());
     view.webContents.on('did-stop-loading', () => {
       this.pageLoading = '';
       this.emitBrowserState();
@@ -892,6 +932,7 @@ export class AppController {
       void this.session?.page.goto(url).catch(() => undefined);
       return { action: 'deny' };
     });
+    view.setVisible(!this.viewHidden);
     this.win.contentView.addChildView(view);
     this.view = view;
     await view.webContents.loadURL('about:blank');
@@ -907,7 +948,7 @@ export class AppController {
         cdpEndpoint: await devToolsEndpoint(),
         chromeVersion: process.versions.chrome,
         userAgent: view.webContents.getUserAgent().replace(/\s*Electron\/\S+/, '').replace(new RegExp(`\\s*${APP_NAME}/\\S+`), ''),
-        seed: partitionFor(this.ws.activeId, accountId),
+        seed: partition,
         view: {
           setClientHints: (identity) => this.setClientHints(view, identity),
           reload: () =>
@@ -928,9 +969,10 @@ export class AppController {
       await session.setRegion(region); // 记下，布局时随身份一起应用
       this.session = session;
       await this.layout();
+      this.login = await LoginState.open(this.loginDir, partition, await SecretBox.open(this.dataDir), ses, (m) => this.log('warn', t(`登录状态没能保存或恢复：${m}`, `Couldn't save or restore the login state: ${m}`)));
       return session;
     } catch (e) {
-      this.destroyView();
+      await this.destroyView();
       throw e;
     }
   }
@@ -959,12 +1001,15 @@ export class AppController {
     this.runtimeData = null;
     this.pushRuntimeData();
     await session.close().catch(() => undefined);
-    this.destroyView();
+    await this.destroyView();
     this.log('info', t('浏览器已关闭', 'Browser closed'));
     this.emitBrowserState();
   }
 
-  private destroyView(): void {
+  private async destroyView(): Promise<void> {
+    const login = this.login;
+    this.login = null;
+    await login?.close();
     if (!this.view) return;
     this.win.contentView.removeChildView(this.view);
     this.view.webContents.close();
@@ -978,6 +1023,17 @@ export class AppController {
     const r = interpolate(rawUrl, this.effectiveConfig().variables);
     if (r.missing.length) throw new Error(t(`变量未定义：${r.missing.join('、')}`, `Undefined variable${r.missing.length === 1 ? '' : 's'}: ${r.missing.join(', ')}`));
     await page.goto(r.text, { waitUntil: 'domcontentloaded' });
+  }
+
+  /** 开头的空白页是打开视图时加载的，不算能返回的页面 */
+  private canGoBack(): boolean {
+    const history = this.view?.webContents.navigationHistory;
+    return !!history?.canGoBack() && history.getAllEntries().slice(0, history.getActiveIndex()).some((e) => e.url !== 'about:blank');
+  }
+
+  goBack(): void {
+    if (this.runner.getState().status !== 'idle') throw new Error(t('流程运行中，不能返回上一页', "Can't go back while a flow is running"));
+    if (this.canGoBack()) this.view!.webContents.navigationHistory.goBack();
   }
 
   async setPickMode(mode: PickMode): Promise<void> {
@@ -1020,6 +1076,7 @@ export class AppController {
       getData: () => this.runtimeData,
       getDatasets: () => this.datasets,
       log: (level: LogLevel, message: string) => this.log(level, message),
+      highlight: (items: HighlightItem[], ms: number) => void this.overlay?.highlight(items, ms).catch(() => undefined),
     };
   }
 
@@ -1048,6 +1105,7 @@ export class AppController {
     this.packStore?.close();
     this.computeHost.dispose();
     this.tryHost.dispose();
+    this.autoHost.dispose();
     await this.closeBrowser();
   }
 
@@ -1087,7 +1145,16 @@ export class AppController {
 
   /** 界面弹窗打开时隐藏原生页面视图（原生视图总在界面之上，会挡住弹窗） */
   setViewHidden(hidden: boolean): void {
+    this.viewHidden = hidden;
     this.view?.setVisible(!hidden);
+  }
+
+  async captureView(): Promise<ViewSnapshot | null> {
+    if (!this.view || this.viewHidden) return null;
+    const bounds = this.view.getBounds();
+    // 页面卡住时截不出来，不能让弹窗一直被挡着
+    const image = await Promise.race([this.view.webContents.capturePage().catch(() => null), new Promise<null>((r) => setTimeout(r, 300, null))]);
+    return image && !image.isEmpty() ? { ...bounds, image: `data:image/jpeg;base64,${image.toJPEG(85).toString('base64')}` } : null;
   }
 
   setViewZoom(zoom: ViewZoom): void {
@@ -1154,8 +1221,22 @@ export class AppController {
   }
 }
 
-/** 读取本进程远程调试端口（启动参数 --remote-debugging-port=0 时由 Chromium 写入 DevToolsActivePort） */
-async function devToolsEndpoint(): Promise<string> {
+let endpoint: Promise<string> | null = null;
+
+/**
+ * 本进程的远程调试地址。只在启动时读一次并记住：之后再开一个本应用，它发现已有一个在运行便退出，
+ * 但退出前已把自己的端口写进同一个文件，再去读就连不上了
+ */
+function devToolsEndpoint(): Promise<string> {
+  endpoint ??= readDevToolsEndpoint().catch((e: unknown) => {
+    endpoint = null;
+    throw e;
+  });
+  return endpoint;
+}
+
+/** 启动参数 --remote-debugging-port=0 时由 Chromium 把端口写入 DevToolsActivePort */
+async function readDevToolsEndpoint(): Promise<string> {
   const file = join(app.getPath('userData'), 'DevToolsActivePort');
   // 忽略上次运行残留的文件
   const startedAt = Date.now() - process.uptime() * 1000 - 2000;

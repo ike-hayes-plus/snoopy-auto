@@ -35,6 +35,9 @@ import { executeStep, readPlan } from './steps';
 import { checkCondition, ConfigError, resolveText } from './targets';
 import { t } from '../../shared/i18n';
 
+/** 循环时一轮至少这么久（毫秒） */
+const MIN_ROUND_MS = 100;
+
 export interface FlowRunnerDeps {
   getSession(): BrowserSession | null;
   getScriptHost?(): ScriptHost | null;
@@ -384,6 +387,7 @@ export class FlowRunner {
         if (configChanged) this.log('info', t('配置已更新，本轮起使用新配置', 'Configuration updated; using it from this round on'));
         this.roundActiveMs = 0;
         this.idleAlerted = false;
+        const startedAt = Date.now();
 
         try {
           await this.round(ctx, level, guard);
@@ -407,7 +411,8 @@ export class FlowRunner {
         }
 
         const more = repeat.mode === 'forever' || (repeat.mode === 'times' && i < repeat.times);
-        if (more && repeat.intervalMs > 0) await sleep(ctx, repeat.intervalMs);
+        // 一轮里的步骤可能全都立即完成或跳过：不隔开的话整个进程一直在这里空转，界面卡死、页面事件也进不来
+        if (more) await sleep(ctx, Math.max(repeat.intervalMs, MIN_ROUND_MS - (Date.now() - startedAt)));
       }
     } finally {
       this.levels.pop();

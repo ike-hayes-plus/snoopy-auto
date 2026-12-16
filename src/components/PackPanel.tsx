@@ -9,7 +9,7 @@ import type { Panel } from '../../shared/types';
 import { api } from '../lib/api';
 import { useStore } from '../store';
 import { Curve, Tile } from './DatasetStatsView';
-import { setPackVariable, VariableValue } from './packs-ui';
+import { libraryNote, setPackVariable, VariableValue } from './packs-ui';
 import { Button, cx, Toggle } from './ui';
 import { t } from '../../shared/i18n';
 
@@ -76,7 +76,7 @@ function Stats({ stats: q }: { stats: NonNullable<Panel['sections'][number]['sta
 }
 
 function PanelView({ packId, panel }: { packId: string; panel: Panel }) {
-  const { config, view, update, runtimeData, runner, flush, run, runtimeId } = useStore();
+  const { config, view, update, runtimeData, runner, flush, setObserve, run, runtimeId } = useStore();
   const idle = runner.status === 'idle';
   const flow = view.flows.find((f) => f.id === config.activeFlowId) ?? view.flows[0];
   const varByName = (name: string) => view.variables.find((v) => v.name.trim() === name.trim());
@@ -102,7 +102,8 @@ function PanelView({ packId, panel }: { packId: string; panel: Panel }) {
   /** 一个变量的控件；label 为面板上的名称（普通函数而不是组件：组件每次渲染都会重新挂载，输入框会丢焦点） */
   const control = (name: string, label: string) => {
     const v = varByName(name);
-    return (
+    const note = v?.kind === 'library' ? libraryNote(view, v.value) : '';
+    const row = (
       <div key={name} className="flex items-center gap-2" title={v?.description || undefined}>
         <span className="w-24 shrink-0 truncate text-[12.5px] text-slate-400">{label}</span>
         {v ? (
@@ -110,6 +111,13 @@ function PanelView({ packId, panel }: { packId: string; panel: Panel }) {
         ) : (
           <span className="text-[12px] text-slate-600">{t('未找到', 'Not found')}</span>
         )}
+      </div>
+    );
+    if (!note) return row;
+    return (
+      <div key={name} className="space-y-1">
+        {row}
+        <p className="text-[12px] leading-relaxed text-slate-400">{note}</p>
       </div>
     );
   };
@@ -135,7 +143,7 @@ function PanelView({ packId, panel }: { packId: string; panel: Panel }) {
           {s.observeToggle && (
             <div className="flex items-center gap-2 text-[12.5px] text-slate-400">
               <span className="w-24 shrink-0">{t('观察模式', 'Observe mode')}</span>
-              <Toggle color="blue" checked={config.observeMode} label={t('观察模式', 'Observe mode')} onChange={(v) => update((d) => void (d.observeMode = v))} />
+              <Toggle color="blue" checked={config.observeMode} label={t('观察模式', 'Observe mode')} onChange={setObserve} />
               <span className="text-[11px] text-slate-500">{t('照常决策、记录，只是不点击', 'Decides and records as usual, but does not click')}</span>
             </div>
           )}

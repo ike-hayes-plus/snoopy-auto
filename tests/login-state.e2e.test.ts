@@ -1,0 +1,54 @@
+/** 记住登录端到端：要反复启动应用，同一时间只能开一个，所以单独一个文件。需先 pnpm build。 */
+import { mkdtemp, readdir, readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import electronPath from 'electron';
+import { _electron } from 'playwright-core';
+import { afterAll, beforeAll, expect, it } from 'vitest';
+import { demoConfig } from './fixtures/demo-config';
+import { startFixtures, type FixtureServers } from './fixtures/server';
+import { appEnv } from './helpers/app-env';
+
+let fx: FixtureServers;
+beforeAll(async () => void (fx = await startFixtures()));
+afterAll(() => fx?.close());
+
+it('记住登录：会话 Cookie 与 sessionStorage 关掉应用再开还在；网站自己清掉的不会被放回；清除网站数据后没有', async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'test-data-'));
+  const base = demoConfig(fx.host);
+  const config = { ...base, browser: { ...base.browser, antiDetect: true, url: `${fx.host}/index.html` } };
+  const open = async () => {
+    const a = await _electron.launch({ executablePath: electronPath as unknown as string, args: [join(import.meta.dirname, '..')], env: appEnv({ DATA_DIR: dataDir }) });
+    const w = await a.firstWindow();
+    await w.waitForFunction(() => 'api' in window);
+    const call = (name: string, arg?: unknown) => w.evaluate(([n, x]) => (window as any).api[n as string](x), [name, arg]);
+    const page = (js: string) =>
+      a.evaluate(({ webContents }, [code, host]) => webContents.getAllWebContents().find((c) => c.getURL().startsWith(host!))!.executeJavaScript(code!), [js, fx.host]);
+    await call('saveConfig', config);
+    await call('openBrowser');
+    return { a, call, page };
+  };
+  const STATE = "[sessionStorage.getItem('token'), document.cookie]";
+
+  let s = await open();
+  await s.call('clearBrowserData'); // 分区在用户目录里，上次跑的可能还在
+  await expect.poll(() => s.page(STATE).catch(() => null)).toEqual([null, '']);
+  await s.page("sessionStorage.setItem('token', 'secret-token'); document.cookie = 'sid=secret-sid'; 1");
+  await s.call('closeBrowser');
+  const [file] = await readdir(join(dataDir, 'logins'));
+  expect(await readFile(join(dataDir, 'logins', file!), 'utf8')).toMatch(/^enc:/);
+  await s.a.close();
+
+  s = await open();
+  expect(await s.page(STATE)).toEqual(['secret-token', 'sid=secret-sid']);
+  // 网站退出登录后刷新：不放回
+  await s.page("sessionStorage.clear(); setTimeout(() => location.reload()); 1");
+  await new Promise((r) => setTimeout(r, 1000));
+  expect(await s.page(STATE)).toEqual([null, 'sid=secret-sid']);
+  await s.page("sessionStorage.setItem('token', 'again'); 1");
+  await s.call('clearBrowserData');
+  await s.call('closeBrowser');
+  await s.call('openBrowser');
+  expect(await s.page(STATE)).toEqual([null, '']);
+  await s.a.close();
+}, 90_000);

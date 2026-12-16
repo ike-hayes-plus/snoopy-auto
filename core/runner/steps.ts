@@ -4,7 +4,7 @@
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { getPath, preview } from '../../shared/data-match';
-import type { Step, Target } from '../../shared/types';
+import type { DomComponent, Step, Target } from '../../shared/types';
 import type { DataEntry } from '../runtime-data';
 import { fail, ObserveStop, ok, poll, sleep, type Probe, type RunContext, type StepComputeJob } from './context';
 import { PopupGuard, popupEnabled } from './popup-guard';
@@ -66,6 +66,10 @@ export const MAX_PLAN_CLICKS = 200;
 interface PlanItem {
   name: string;
   target: Target;
+  /** 这个 DOM 组件可见时才点 */
+  when: DomComponent | null;
+  /** 轮到它时这个 DOM 组件已经可见，就跳过这一项 */
+  unless: DomComponent | null;
   times: number;
   delayMs: number;
 }
@@ -92,7 +96,7 @@ export function readPlan(ctx: Pick<RunContext, 'config' | 'data'>, step: { key: 
   let total = 0;
   const items = raw.map((it, i): PlanItem => {
     const where = t(`第 ${i + 1} 项`, ` item ${i + 1}`);
-    const o = (typeof it === 'string' ? { click: it } : it) as { click?: unknown; times?: unknown; delayMs?: unknown } | null;
+    const o = (typeof it === 'string' ? { click: it } : it) as { click?: unknown; times?: unknown; delayMs?: unknown; when?: unknown; unless?: unknown } | null;
     if (!o || typeof o !== 'object' || typeof o.click !== 'string' || !o.click.trim()) throw new Error(t(`点击计划${where}缺少 click（组件名）`, `Click plan${where} is missing click (component name)`));
     const name = o.click.trim();
     const times = o.times === undefined ? 1 : Number(o.times);
@@ -103,8 +107,14 @@ export function readPlan(ctx: Pick<RunContext, 'config' | 'data'>, step: { key: 
     const regions = ctx.config.canvasRegions.filter((r) => r.name.trim() === name);
     if (doms.length + regions.length === 0) throw new Error(t(`点击计划${where}：找不到名为「${name}」的 DOM 组件或 Canvas 区域`, `Click plan${where}: no DOM component or Canvas region named "${name}"`));
     if (doms.length + regions.length > 1) throw new Error(t(`点击计划${where}：有多个组件名为「${name}」，请改成不重复的名称`, `Click plan${where}: multiple components are named "${name}"; give them unique names`));
+    const dom = (field: 'when' | 'unless') => {
+      if (o[field] === undefined) return null;
+      const found = ctx.config.domComponents.filter((c) => c.name.trim() === o[field]);
+      if (found.length !== 1) throw new Error(t(`点击计划${where}「${name}」的 ${field} 应为一个不重名的 DOM 组件：${String(o[field])}`, `Click plan${where} "${name}": ${field} should name exactly one DOM component: ${String(o[field])}`));
+      return found[0]!;
+    };
     total += times;
-    return { name, times, delayMs, target: doms[0] ? { kind: 'dom', componentId: doms[0].id } : { kind: 'canvas', regionId: regions[0]!.id } };
+    return { name, times, delayMs, when: dom('when'), unless: dom('unless'), target: doms[0] ? { kind: 'dom', componentId: doms[0].id } : { kind: 'canvas', regionId: regions[0]!.id } };
   });
   if (total > MAX_PLAN_CLICKS) throw new Error(t(`点击计划共 ${total} 次点击，超过上限 ${MAX_PLAN_CLICKS}`, `Click plan has ${total} clicks, over the limit of ${MAX_PLAN_CLICKS}`));
   return items;
@@ -118,9 +128,10 @@ export async function executeStep(ctx: RunContext, step: Step, guard: PopupGuard
   const sweep = async () => {
     if (guardOn) await guard.sweep();
   };
-  const locate = (target: Target) =>
+  const locate = (target: Target, when: DomComponent | null = null) =>
     poll(ctx, step.timeoutMs, ACTION_POLL_MS, async () => {
       await sweep();
+      if (when && !(await domLocator(ctx, when).isVisible().catch(() => false))) return fail(t(`「${when.name}」没有出现，不点击`, `"${when.name}" isn't visible, so nothing is clicked`));
       return locateTarget(ctx, target);
     });
   /** 定位要花时间，期间可能开启了观察模式：受它控制的步骤在真正点下去之前再查一次 */
@@ -128,12 +139,12 @@ export async function executeStep(ctx: RunContext, step: Step, guard: PopupGuard
     if (step.observed && ctx.observing()) throw new ObserveStop(t(`已开启观察模式，不再点击${detail}`, `observe mode was turned on; no more clicks${detail}`));
   };
   /** 定位后点击。拟人的鼠标移动要几百毫秒，期间可能弹出遮挡：先移过去，再重新定位（重查遮挡、关弹窗）后点 */
-  const locateAndClick = async (target: Target, detail?: string) => {
-    let point = await locate(target);
+  const locateAndClick = async (target: Target, detail?: string, when: DomComponent | null = null) => {
+    let point = await locate(target, when);
     if (humanized(ctx.config) && ctx.config.browser.pageMode !== 'h5') {
       const k = ctx.pointerScale();
       await humanMove(ctx, point.x * k, point.y * k);
-      point = await locate(target);
+      point = await locate(target, when);
     }
     checkObserve(detail);
     await clickAt(ctx, point);
@@ -317,10 +328,11 @@ export async function executeStep(ctx: RunContext, step: Step, guard: PopupGuard
       let first = true;
       for (const item of plan) {
         if (item.delayMs) await pause(item.delayMs);
+        if (item.unless && (await domLocator(ctx, item.unless).isVisible().catch(() => false))) continue;
         for (let n = 0; n < item.times; n++) {
           if (!first) await pause(step.intervalMs);
           first = false;
-          await locateAndClick(item.target, t(`（共 ${total} 次，已点 ${clicked} 次）`, ` (${clicked} of ${total} done)`));
+          await locateAndClick(item.target, t(`（共 ${total} 次，已点 ${clicked} 次）`, ` (${clicked} of ${total} done)`), item.when);
           clicked++;
           ctx.progress?.();
         }

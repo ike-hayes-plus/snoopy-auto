@@ -2,7 +2,7 @@
  * Electron 内嵌浏览器端到端：经 preload API 保存配置、打开内置浏览器、运行流程。
  * 需先 pnpm build。
  */
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { createServer, type IncomingHttpHeaders } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -201,6 +201,99 @@ it('H5 按所选机型切换 User-Agent 与像素比', async () => {
   expect(await device({ width: 768, height: 1024 })).toMatchObject({ ua: expect.stringContaining('iPad; CPU OS'), dpr: 2, w: 768 });
   // 自定义尺寸按默认 iPhone
   expect(await device({ width: 500, height: 900 })).toMatchObject({ ua: expect.stringContaining('iPhone OS'), dpr: 3, w: 500 });
+}, 60_000);
+
+it('又开了一个本应用（端口文件被它改写）后，内置浏览器照样能打开', async () => {
+  const dir = await app.evaluate(({ app: a }) => a.getPath('userData'));
+  const file = join(dir, 'DevToolsActivePort');
+  const before = await readFile(file, 'utf8');
+  await writeFile(file, '1\n/devtools/browser/x');
+  try {
+    const base = demoConfig(fx.host);
+    await ui.evaluate(async (c) => {
+      await (window as any).api.saveConfig(c);
+      await (window as any).api.openBrowser();
+    }, { ...base, browser: { ...base.browser, url: `${fx.host}/index.html` } });
+    expect((await ui.evaluate(() => (window as any).api.getBrowserState())).open).toBe(true);
+  } finally {
+    await writeFile(file, before);
+  }
+}, 60_000);
+
+it('内置浏览器：跨域 iframe 里的 UA 与触摸点数和外层页面一致', async () => {
+  const base = demoConfig(fx.host);
+  await ui.evaluate(async (c) => {
+    const s = (window as any).api;
+    await s.saveConfig(c);
+    await s.openBrowser();
+  }, { ...base, browser: { ...base.browser, url: `${fx.host}/index.html` } });
+  const src = `${fx.host.includes('127.0.0.1') ? fx.host.replace('127.0.0.1', 'localhost') : fx.host.replace('localhost', '127.0.0.1')}/text.html?cross`;
+  const [outer, inner] = await app.evaluate(async ({ BrowserWindow }, url) => {
+    const wc = (BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().startsWith('about:'))!.contentView.children[0] as Electron.WebContentsView).webContents;
+    const read = '({ ua: navigator.userAgent, platform: navigator.platform, touch: navigator.maxTouchPoints })';
+    await wc.executeJavaScript(`new Promise((r) => document.body.append(Object.assign(document.createElement('iframe'), { src: ${JSON.stringify(url)}, onload: () => r(1) })))`);
+    const frame = wc.mainFrame.framesInSubtree.find((f) => f.url === url)!;
+    return [await wc.executeJavaScript(read), await frame.executeJavaScript(read)];
+  }, src);
+  expect(outer.ua).toContain('Mobile');
+  expect(outer.touch).toBeGreaterThan(0);
+  expect(inner).toEqual(outer);
+}, 60_000);
+
+it('内置浏览器：跨域 iframe 里的尺寸正确，流程点击落在目标上', async () => {
+  const base = demoConfig(fx.host);
+  const src = `${fx.host.includes('127.0.0.1') ? fx.host.replace('127.0.0.1', 'localhost') : fx.host.replace('localhost', '127.0.0.1')}/text.html?cross`;
+  await ui.evaluate(async (c) => {
+    const s = (window as any).api;
+    await s.saveConfig(c);
+    await s.openBrowser();
+  }, {
+    ...base,
+    observeMode: false,
+    browser: { ...base.browser, url: `${fx.host}/index.html` },
+    popup: { ...base.popup, rules: [] },
+    domComponents: [{ id: 'in', name: '内层按钮', selector: '#in', framePath: ['#cross'] }],
+    flows: [{ id: 'tap', name: '点内层', steps: [{ id: 't', type: 'click', target: { kind: 'dom', componentId: 'in' }, timeoutMs: 5000 }] }],
+  });
+  const inner = (js: string) =>
+    app.evaluate(async ({ BrowserWindow }, [url, code]) => {
+      const wc = (BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().startsWith('about:'))!.contentView.children[0] as Electron.WebContentsView).webContents;
+      if (!wc.mainFrame.framesInSubtree.some((f) => f.url === url)) {
+        await wc.executeJavaScript(`document.body.innerHTML = ''; new Promise((r) => document.body.append(Object.assign(document.createElement('iframe'), { id: 'cross', src: ${JSON.stringify(url)}, style: 'position:absolute;left:30px;top:150px;width:300px;height:600px;border:0', onload: () => r(1) })))`);
+      }
+      return wc.mainFrame.framesInSubtree.find((f) => f.url === url)!.executeJavaScript(code!);
+    }, [src, js]);
+  await inner(`document.body.innerHTML = '<button id="in" style="position:absolute;left:100px;top:450px;width:20px;height:20px">b</button>'; addEventListener('click', (e) => (window.at = [e.clientX, e.clientY, e.target.id])); 1`);
+  expect(await inner('[innerWidth, innerHeight]')).toEqual([300, 600]);
+  await ui.evaluate(() => (window as any).api.runFlow('tap'));
+  await expect.poll(() => inner('window.at && window.at[2]')).toBe('in');
+  const [x, y] = (await inner('window.at')) as [number, number];
+  expect(Math.max(Math.abs(x - 110), Math.abs(y - 460))).toBeLessThanOrEqual(6);
+}, 60_000);
+
+it('「返回上一页」：第一页不能返回；站内跳转与弹窗转到当前页后都能返回', async () => {
+  const base = demoConfig(fx.host);
+  await ui.evaluate(async (c) => {
+    const s = (window as any).api;
+    await s.saveConfig(c);
+    await s.openBrowser();
+  }, { ...base, browser: { ...base.browser, url: `${fx.host}/index.html` } });
+  const page = (js: string) =>
+    app.evaluate(({ BrowserWindow }, code) => (BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().startsWith('about:'))!.contentView.children[0] as Electron.WebContentsView).webContents.executeJavaScript(code, true), js);
+  const path = () => page('location.pathname + location.hash').catch(() => '');
+  const back = ui.getByRole('button', { name: '返回上一页' });
+  await expect.poll(path).toBe('/index.html');
+  expect(await back.isDisabled()).toBe(true);
+  await page("location.hash = 'a'; 1");
+  await expect.poll(() => back.isEnabled()).toBe(true);
+  await page("void window.open('/text.html')");
+  await expect.poll(path).toBe('/text.html');
+  await back.click();
+  await expect.poll(path).toBe('/index.html#a');
+  await back.click();
+  await expect.poll(path).toBe('/index.html');
+  await expect.poll(() => back.isDisabled()).toBe(true);
+  await ui.screenshot({ path: join(tmpdir(), 'back-button.png') });
 }, 60_000);
 
 it('清除网站数据：本地存储与 Cookie 被删除并重新加载页面', async () => {

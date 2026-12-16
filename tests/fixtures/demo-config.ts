@@ -5,7 +5,7 @@ const bind = { pattern: '/index.html', matchMode: 'exact' as const };
 /** 演示配置：登录 → 自动关广告弹窗 → 等 iframe 内 canvas 倒计时结束 → 点领奖区域 */
 export function demoConfig(host: string, overrides: Partial<Record<string, unknown>> = {}): AppConfig {
   return AppConfigSchema.parse({
-    browser: { pageMode: 'h5', viewport: { width: 390, height: 844 } },
+    browser: { pageMode: 'h5', antiDetect: false, viewport: { width: 390, height: 844 } },
     variables: [
       { id: 'v1', name: 'host', value: host, kind: 'url' },
       { id: 'v2', name: '测试账号', value: 'test_user_01' },

@@ -148,7 +148,7 @@ it('初始界面展示预置配置', async () => {
   await ui.screenshot({ path: shot('ui-initial.png') });
   await expect(ui.getByText('账号框').count()).resolves.toBeGreaterThan(0);
   await expect(ui.getByText('领奖按钮').count()).resolves.toBeGreaterThan(0);
-  await expect(ui.locator('select').filter({ hasText: '登录领奖' }).count()).resolves.toBe(1);
+  await expect(ui.getByRole('tab', { name: '登录领奖' }).count()).resolves.toBe(1);
 });
 
 it('打开内置浏览器后组件状态变为已就绪', async () => {
@@ -242,14 +242,14 @@ it('脚本弹窗：打开时隐藏内嵌页面，从模板新建并在当前页�
     app.evaluate(({ BrowserWindow }) => (BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().startsWith('about:'))!.contentView.children[0] as Electron.WebContentsView).getVisible());
   await ui.getByRole('button', { name: /^脚本/ }).click();
   await ui.getByRole('heading', { name: '脚本' }).waitFor();
-  expect(await viewVisible()).toBe(false);
+  await expect.poll(viewVisible).toBe(false);
 
   await ui.locator('select').filter({ hasText: '从模板新建…' }).selectOption({ label: '读取页面状态' });
   await ui.getByRole('button', { name: '在当前页执行' }).click();
   await ui.getByText(/脚本「读取页面状态」执行完成，返回：\{"url":"http/).waitFor({ timeout: 5000 });
 
   await ui.getByRole('button', { name: '完成' }).click();
-  expect(await viewVisible()).toBe(true);
+  await expect.poll(viewVisible).toBe(true);
   await new Promise((r) => setTimeout(r, 600)); // 等自动保存
   const cfg = await savedConfig();
   expect(cfg.scripts.map((s) => s.name)).toContain('读取页面状态');
@@ -321,7 +321,16 @@ it('数据集页签与表格；观察模式开关与步骤执行控制选项保�
   await ui.keyboard.press('Escape');
   await ui.getByRole('tab', { name: '执行日志' }).click();
 
-  await ui.getByRole('switch', { name: '观察模式', exact: true }).click();
+  // 开关点了立即保存：不等防抖（300 ms），也不受正在改的别的设置拖延
+  const at = await ui.evaluate(async () => {
+    const w = window as any;
+    const start = performance.now();
+    (document.querySelector('[role="switch"][aria-label="观察模式"]') as HTMLElement).click();
+    while (!(await w.api.loadConfig()).config.observeMode) if (performance.now() - start > 3000) break;
+    return performance.now() - start;
+  });
+  expect(at).toBeLessThan(250);
+  await ui.getByText(/观察模式已开启，立即生效/).waitFor();
   await ui.locator('aside').last().getByRole('button', { name: '编辑' }).first().click();
   await ui.getByText('受观察模式控制（观察模式下只记日志、不执行）').click();
   await ui.getByLabel('每个键只执行一次').fill('{{data.round.id}}');
@@ -392,6 +401,22 @@ it('库与计算脚本：在隔离进程中试运行；死循环超时后结束�
   await ui.getByTitle('关闭（Esc）').click();
   await expect.poll(async () => (await savedConfig()).packs).toEqual([]);
 }, 60_000);
+
+it('计算脚本随运行数据自动运行：没有流程在运行也记录，按观察模式执行', async () => {
+  await ui.getByRole('button', { name: /^脚本/ }).click();
+  const dlg = ui.locator('div.fixed.inset-0');
+  await dlg.getByRole('button', { name: '新建脚本' }).click();
+  await dlg.getByRole('button', { name: '计算', exact: true }).click();
+  await dlg.getByLabel('运行数据变化时自动运行').fill('order.id');
+  await dlg.getByLabel('脚本代码').fill("await dataset('自动').add({ id: data.order.id, observing });\nconst rows = await dataset('自动').list({ where: { observing: true }, fields: ['id'] });\nlog('已记录 ' + rows.map((r) => r.id).join('、'));");
+  await expect.poll(async () => (await savedConfig()).scripts.at(-1)!.onData).toBe('order.id');
+  await dlg.getByRole('button', { name: '新建脚本' }).click();
+  await dlg.getByRole('button', { name: '立即执行一次', exact: true }).click();
+  await dlg.getByLabel('脚本代码').fill("for (const o of [{ id: 1 }, { id: 1, n: 2 }, { id: 2 }]) await auto.set('order', o);");
+  await dlg.getByRole('button', { name: '在当前页执行' }).click();
+  await ui.getByText('已记录 1、2').waitFor({ timeout: 10_000 });
+  await dlg.getByRole('button', { name: '完成' }).click();
+}, 30_000);
 
 it('网络：存多个代理，顶栏切换代理或直连，选择保存在方案里', async () => {
   // 先关掉浏览器：测试用的代理地址连不上，空闲时切换会按新设置重开
@@ -581,6 +606,25 @@ it('清空变量名：就地提示，不影响保存其他修改', async () => {
   await expect.poll(async () => (await savedConfig()).variables[0]!.name).toBe('host');
 });
 
+it('数字输入框：能删光再输入新的数字；离开时空着则恢复原值', async () => {
+  const input = ui.locator('input[type="number"]:visible:enabled').first();
+  const before = await input.inputValue();
+  await input.focus();
+  await input.press('End');
+  for (const _ of before) await input.press('Backspace');
+  expect(await input.inputValue()).toBe('');
+  await input.blur();
+  expect(Number(await input.inputValue())).toBeGreaterThan(0);
+  await input.focus();
+  await input.press('End');
+  for (let n = (await input.inputValue()).length; n > 0; n--) await input.press('Backspace');
+  await input.pressSequentially('500');
+  await input.blur();
+  expect(await input.inputValue()).toBe('500');
+  await input.fill(before);
+  await input.blur();
+});
+
 it('循环起点、无人值守失效规则与会话保持：界面编辑后保存', { timeout: 30_000 }, async () => {
   await ui.locator('select', { has: ui.locator('option[value="forever"]') }).selectOption('forever');
   const start = ui.getByLabel('循环起点', { exact: true });
@@ -677,8 +721,11 @@ it('调用子流程的「编辑」：本方案的流程直接切过去，包里�
   const scheme = ui.getByLabel('当前方案', { exact: true });
   const before = await scheme.inputValue();
   await scheme.selectOption({ label: '子流程' });
-  const flowSelect = ui.locator('aside select').filter({ has: ui.locator('option', { hasText: '主流程' }) }).first();
-  await expect.poll(() => flowSelect.locator('option:checked').textContent()).toMatch(/^主流程/);
+  // 页签只有直接运行的流程；被调用的「辅助流程」和包里的在「子流程」下拉里
+  const main = ui.getByRole('tab', { name: '主流程' });
+  const sub = ui.getByLabel('查看子流程', { exact: true });
+  await expect.poll(() => main.getAttribute('aria-selected')).toBe('true');
+  expect(await ui.getByRole('tab').filter({ hasText: '辅助流程' }).count()).toBe(0);
   const editOf = (step: string) => async () => {
     await ui.getByRole('button', { name: new RegExp(`^\\d+\\. ${step}`) }).click();
     return ui.getByLabel('子流程', { exact: true }).locator('..').getByRole('button', { name: '编辑', exact: true });
@@ -686,19 +733,56 @@ it('调用子流程的「编辑」：本方案的流程直接切过去，包里�
 
   // 本方案的流程：切到「辅助流程」
   await (await editOf('调本方案')()).click();
-  await expect.poll(() => flowSelect.locator('option:checked').textContent()).toMatch(/^辅助流程/);
+  await expect.poll(() => sub.locator('option:checked').textContent()).toMatch(/^辅助流程/);
+  expect(await main.getAttribute('aria-selected')).toBe('false');
 
   // 包：进入编辑包，打开被调用的那个流程（不是包里的第一个）
-  await flowSelect.selectOption({ label: '主流程（2 步）' });
+  await main.click();
   await (await editOf('调包')()).click();
   await ui.getByText('正在编辑包').waitFor();
-  const packFlow = ui.locator('aside select').filter({ has: ui.locator('option', { hasText: '包里的流程' }) }).first();
-  await expect.poll(() => packFlow.locator('option:checked').textContent()).toMatch(/^包里的流程/);
+  await expect.poll(() => ui.locator('aside').getByText(/^包里的流程/).first().isVisible()).toBe(true);
 
   await ui.getByRole('button', { name: '返回方案', exact: true }).click();
   await scheme.selectOption(before);
   await ui.getByText('环境与变量配置').waitFor();
 });
+
+it('「更多」菜单与网络设置打开时内嵌页面换成原位置的画面，关掉后恢复；连点不乱；期间重开浏览器也不挡住', async () => {
+  const visible = () =>
+    app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().startsWith('about:'))!.contentView.children.at(-1)!.getVisible());
+  // 上一条测试最后切了方案，浏览器可能还在打开，撞上时会报错
+  await expect.poll(() => ui.evaluate(() => window.api.openBrowser().then(() => true, () => false)), { timeout: 10_000 }).toBe(true);
+  expect(await visible()).toBe(true);
+  const more = ui.getByRole('button', { name: '更多', exact: true });
+  await more.click();
+  await expect.poll(visible).toBe(false);
+  await ui.getByText('反检测', { exact: true }).waitFor();
+  const snapshot = ui.getByAltText('页面画面（暂停显示）');
+  const bounds = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().startsWith('about:'))!.contentView.children.at(-1)!.getBounds());
+  await expect.poll(() => snapshot.boundingBox()).toEqual(bounds);
+  await ui.screenshot({ path: join(tmpdir(), 'ui-more-menu.png') });
+  await ui.keyboard.press('Escape');
+  await expect.poll(visible).toBe(true);
+  expect(await snapshot.count()).toBe(0);
+
+  // 连点：最后是关着的，页面要在；再点一次是开着的，页面要让开
+  for (let i = 0; i < 10; i++) await more.click({ delay: 0 });
+  await ui.waitForTimeout(600);
+  expect(await visible()).toBe(true);
+  expect(await snapshot.count()).toBe(0);
+  await more.click();
+  await expect.poll(visible).toBe(false);
+  await ui.keyboard.press('Escape');
+  await expect.poll(visible).toBe(true);
+
+  await ui.getByRole('button', { name: '网络', exact: true }).click();
+  await expect.poll(visible).toBe(false);
+  await ui.evaluate(() => window.api.openBrowser());
+  expect(await visible()).toBe(false);
+  await ui.keyboard.press('Escape');
+  await expect.poll(visible).toBe(true);
+  await ui.evaluate(() => window.api.closeBrowser());
+}, 60_000);
 
 it('改完立即关闭窗口，防抖中的修改也会保存', async () => {
   await ui.locator('input[value="test_user_01"]').fill('changed_user');

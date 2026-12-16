@@ -53,6 +53,22 @@ describe('反检测自检', () => {
     await expect.poll(() => logs.some((l) => l.includes('确定？'))).toBe(true);
   });
 
+  it('网页换掉 Function.prototype.toString（core-js 的做法，不转交参数）后，脚本的日志与写入照常', async () => {
+    const { session, scripts, logs } = await attach({ width: 360, height: 800 }, true);
+    await session.page.goto('about:blank');
+    await session.page.evaluate(() => {
+      const original = Function.prototype.toString;
+      Function.prototype.toString = function toString(this: unknown) {
+        return original.call(this as () => void);
+      };
+    });
+    const code = "auto.log('还在'); return await auto.dataset('d').list().catch((e) => e.message)";
+    expect(await scripts.apply(UserScriptSchema.parse({ id: 'x', name: '测试', code, timing: 'now' }), 5000)).toBe('数据集不可用');
+    await expect.poll(() => logs.some((l) => l.includes('还在'))).toBe(true);
+    // 与原生一样：this 不对时报错，不露出改写
+    expect(await session.page.evaluate(() => { try { return String(Reflect.get(Navigator.prototype, 'webdriver')); } catch (e) { return (e as Error).message; } })).toBe('Illegal invocation');
+  });
+
   it('没开反检测：查出 webdriver 与全局变量', async () => {
     const { session } = await attach({ width: 360, height: 800 }, false);
     const rows = await runSelfCheck(session.page);

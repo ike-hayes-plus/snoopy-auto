@@ -8,6 +8,7 @@ import { injectScriptPlugin } from './build/inject-plugin.ts';
 const SLOW_E2E = [
   'tests/ui.e2e.test.ts',
   'tests/electron.e2e.test.ts',
+  'tests/login-state.e2e.test.ts',
   'tests/humanize.e2e.test.ts',
   'tests/unattended.e2e.test.ts',
   'tests/proxy.e2e.test.ts',

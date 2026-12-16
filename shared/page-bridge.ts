@@ -8,7 +8,8 @@
  * kit 放在哪：
  * - 没开反检测：全局 KIT_GLOBAL（不可枚举）；
  * - 开了反检测：指纹脚本（最后注入）把 KIT_GLOBAL、Playwright 的两个全局与 binding 函数收进闭包后从 window 删掉，
- *   kit 只能经改写后的 Function.prototype.toString 带暗号取到（原生 toString 忽略参数，页面无从发现）。
+ *   kit 只能把暗号当作 this 调用改写后的 navigator.webdriver 的 getter 取到（this 不对时与原生一样报错，页面无从发现）。
+ *   不用 Function.prototype.toString 传：core-js 等会把它换成不转交参数的实现，通道就断了，写入全部悄悄丢失。
  *   Playwright 每次调用都要按名字找这些全局，所以 send 调用前同步放回、调用后立刻删掉；它的返回值要经全局才送得回来，
  *   于是结果改由主进程自己交回。
  *
@@ -44,12 +45,11 @@ export interface PageBridge {
 
 export function pageBridge(token: string): PageBridge {
   const kit = (): PageKit => {
-    const ts = Function.prototype.toString;
     let hidden: unknown;
     try {
-      hidden = Reflect.apply(ts, ts, [token]);
+      hidden = Reflect.apply(Object.getOwnPropertyDescriptor(Navigator.prototype, 'webdriver')!.get!, token, []);
     } catch {
-      // 页面改坏了 toString：按没开反检测处理
+      // 没开反检测，或还没收起：在全局上
     }
     if (hidden && typeof hidden === 'object') return hidden as PageKit;
     const g = globalThis as unknown as Record<string, unknown>;
@@ -86,10 +86,9 @@ export function pageBridge(token: string): PageBridge {
 
 /** 主进程交回结果：在发起调用的 frame 里执行（自包含） */
 export function deliverResult({ token, id, ok, value }: { token: string; id: number; ok: boolean; value: unknown }): void {
-  const ts = Function.prototype.toString;
   let k: unknown;
   try {
-    k = Reflect.apply(ts, ts, [token]);
+    k = Reflect.apply(Object.getOwnPropertyDescriptor(Navigator.prototype, 'webdriver')!.get!, token, []);
   } catch {
     // 同 pageBridge
   }

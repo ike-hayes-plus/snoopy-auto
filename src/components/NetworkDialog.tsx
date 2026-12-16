@@ -9,6 +9,7 @@ import { t } from '../../shared/i18n';
 import { proxyLabel, proxyProblem, resolveNetwork } from '../../shared/network';
 import type { ProxyProfile } from '../../shared/types';
 import { api } from '../lib/api';
+import { useHidePage } from '../lib/hide-page';
 import { newProxy } from '../lib/factory';
 import { useStore } from '../store';
 import { Button, cx, Field, IconButton, Input, Select } from './ui';
@@ -17,6 +18,7 @@ const TZ_FOLLOW = { system: '', exit: 'auto' } as const;
 const EMPTY: ProxyProfile = { id: '', name: '', proxy: '', username: '', password: '', bypass: '', expectCountry: '', timezone: '', language: '' };
 
 export function NetworkDialog({ onClose }: { onClose(): void }) {
+  useHidePage();
   const { config, update, flush, browser, runner, run } = useStore();
   const [showPass, setShowPass] = useState(false);
   const net = config.browser.network;

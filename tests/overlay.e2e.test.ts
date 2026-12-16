@@ -90,6 +90,44 @@ describe('门禁状态', () => {
   });
 });
 
+it('短暂高亮：画在组件和 iframe 里的画布区域上，到时间自己消失，不挡点击；页面上没有的不显示', async () => {
+  config = { ...config, showMarkers: false };
+  await overlay.sync();
+  const hosts = () => Promise.all(page().frames().map((f) => f.locator('page-overlay').count()));
+  expect(await hosts()).toEqual([0, 0]);
+  await overlay.highlight([{ name: '没有这个', text: '1', color: '#22c55e' }, { name: '广告弹窗', text: '1', color: '#22c55e' }], 1500);
+  expect(await hosts()).toEqual([0, 0]);
+
+  const b = (await page().locator('#submit').boundingBox())!;
+  const clip = { x: b.x - 10, y: b.y - 40, width: b.width + 20, height: b.height + 50 };
+  const before = await page().screenshot({ clip });
+  await overlay.highlight([{ name: '登录按钮', text: '意向 160', color: '#f59e0b' }, { name: '领奖按钮', text: '实盘 20', color: '#22c55e' }], 1500);
+  expect(await hosts()).toEqual([1, 1]);
+  await page().screenshot({ path: join(tmpdir(), 'page-overlay-flash.png') });
+  expect((await page().screenshot({ clip })).equals(before)).toBe(false);
+  await expect.poll(hosts, { timeout: 4000 }).toEqual([0, 0]);
+
+  // 点在高亮上：页面照常收到点击，高亮立即消失
+  const both = [{ name: '登录按钮', text: '', color: '#f59e0b' }, { name: '领奖按钮', text: '', color: '#22c55e' }];
+  const game = page().frames().find((f) => f.url().includes('/game.html'))!;
+  await game.evaluate(() => document.querySelector('canvas')!.addEventListener('pointerdown', () => ((window as { hit?: boolean }).hit = true)));
+  const c = await canvasBox();
+  const r = config.canvasRegions[0]!.rect;
+  const clickRegion = () => page().mouse.click(c.x + (r.x + r.w / 2) * 300, c.y + (r.y + r.h / 2) * 400);
+  await overlay.highlight(both, 10_000);
+  await page().mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+  expect(await page().evaluate('window.loggedIn')).not.toBeNull();
+  await clickRegion();
+  expect(await game.evaluate(() => (window as { hit?: boolean }).hit)).toBe(true);
+  expect(await hosts()).toEqual([0, 0]);
+
+  // 流程运行中是程序在点，高亮不提前消失
+  await overlay.setLocked(true);
+  await overlay.highlight(both, 10_000);
+  await clickRegion();
+  expect(await hosts()).toEqual([1, 1]);
+});
+
 describe('采集', () => {
   it('取色器：悬停高亮、点击捕获选择器，且不触发页面行为', async () => {
     await overlay.setMode('pickDom');

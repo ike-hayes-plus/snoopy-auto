@@ -10,6 +10,7 @@
 import type { Frame, Page } from 'playwright-core';
 import injectBundle from 'virtual:inject-script';
 import { z } from 'zod';
+import type { HighlightItem } from '../compute/host-calls';
 import type { ComponentStatuses, FrameMarkers, InjectApi, OverlayEvent, PickMode } from '../../shared/overlay';
 import { RatioPointSchema, RatioRectSchema, SizeSchema, type AppConfig, type UrlBinding } from '../../shared/types';
 import { matchUrl } from '../../shared/url-matcher';
@@ -46,7 +47,7 @@ const InjectEventSchema = z.union([
 ]);
 
 /** 调用 frame 内的注入接口；脚本缺失时先注入再重试。frame 已销毁时返回 undefined */
-async function callInject<K extends 'setMode' | 'setMarkers'>(
+async function callInject<K extends 'setMode' | 'setMarkers' | 'flash'>(
   frame: Frame,
   name: K,
   ...args: Parameters<InjectApi[K]>
@@ -140,6 +141,21 @@ export class OverlayController {
     await this.updatePointerMode();
     const hint = t('在画布上拖拽画框', 'Drag on the canvas to draw a box');
     await Promise.all(this.page.frames().map((f) => callInject(f, 'setMode', mode, hint)));
+  }
+
+  /**
+   * 短暂高亮：按名称找 DOM 组件或 Canvas 区域，在它的位置显示文字，停留后渐隐。页面上没有的不显示。
+   * 用户点击页面时立即消失；流程运行中的点击来自程序，照常显示到时间。
+   * 只是显示，不挡点击，也不影响流程的遮挡检测和截图识别。
+   */
+  async highlight(items: readonly HighlightItem[], ms: number): Promise<void> {
+    const cfg = this.getConfig();
+    await this.sync();
+    const marks = items.flatMap((it) => {
+      const hit = [...cfg.domComponents, ...cfg.canvasRegions].find((c) => c.name.trim() === it.name.trim());
+      return hit ? [{ id: hit.id, text: [it.name, it.text].filter(Boolean).join(' '), color: it.color }] : [];
+    });
+    await Promise.all(this.page.frames().map((f) => callInject(f, 'flash', marks, ms, !this.locked)));
   }
 
   async setEditingRegion(id: string | null): Promise<void> {

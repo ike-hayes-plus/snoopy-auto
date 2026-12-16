@@ -7,6 +7,7 @@ import { t } from '../../shared/i18n';
 import type { PackIssue } from '../../shared/packs';
 import { PACK_ID, type AppConfig, type PackInfo, type Variable } from '../../shared/types';
 import { api } from '../lib/api';
+import { useHidePage } from '../lib/hide-page';
 import { newVariable } from '../lib/factory';
 import { useStore } from '../store';
 import { Badge, Button, cx, Field, IconButton, Input, NumberInput, Select, TextArea } from './ui';
@@ -33,6 +34,18 @@ export function ReadOnly({ on, children }: { on: boolean; children: ReactNode })
 /** 从脚本库选择：名称以 prefix 开头的库 */
 export const libraryChoices = (config: AppConfig, prefix: string) =>
   [...new Set(config.scripts.filter((s) => s.timing === 'library' && s.name.trim().startsWith(prefix)).map((s) => s.name.trim()))].filter(Boolean);
+
+/** 库的说明：代码开头的注释，去掉“库「名称」：”，到空行、代码或“参数”为止；没有为空 */
+export function libraryNote(config: AppConfig, name: string): string {
+  const code = config.scripts.find((s) => s.timing === 'library' && s.name.trim() === name.trim())?.code ?? '';
+  const lines: string[] = [];
+  for (const line of code.split('\n')) {
+    const text = /^\/\/\s*(.+)$/.exec(line.trim())?.[1];
+    if (!text || /^(参数|Parameters)/.test(text)) break;
+    lines.push(text);
+  }
+  return lines.join(' ').replace(/^(库「[^」]*」：|Library "[^"]*":)\s*/, '');
+}
 
 /** 按变量类型输入取值（值一律是字符串） */
 export function VariableValue({
@@ -95,6 +108,7 @@ export function setPackVariable(draft: AppConfig, declared: Variable, value: str
 /** 合成问题清单：方案名旁边的标记，点开看详情 */
 export function IssuesButton({ issues }: { issues: readonly PackIssue[] }) {
   const [open, setOpen] = useState(false);
+  useHidePage(open && issues.length > 0);
   if (!issues.length) return null;
   const errors = issues.filter((i) => i.level === 'error').length;
   return (

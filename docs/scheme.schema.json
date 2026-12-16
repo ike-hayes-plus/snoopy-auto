@@ -135,7 +135,7 @@
               }
             },
             "antiDetect": {
-              "default": false,
+              "default": true,
               "type": "boolean"
             }
           }
@@ -2323,6 +2323,10 @@
         "autoInject": {
           "default": false,
           "type": "boolean"
+        },
+        "onData": {
+          "default": "",
+          "type": "string"
         }
       },
       "required": [

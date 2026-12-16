@@ -321,7 +321,7 @@ export const StepSchema = z.discriminatedUnion('type', [
    */
   z.object({ ...stepBase, type: z.literal('compute'), scriptId: ref('script'), saveAs: z.string().default('') }),
   /**
-   * 执行点击计划：读取运行数据 key（path 为其中的字段，默认 plan），依次点击 [{ click: 组件名, times?, delayMs? }]；
+   * 执行点击计划：读取运行数据 key（path 为其中的字段，默认 plan），依次点击 [{ click: 组件名, times?, delayMs?, when?, unless? }]（when：这个 DOM 组件可见时才点，否则等到超时失败；unless：已经可见就跳过这一项）；
    * 数据为 { act: false } 或计划为空时不点击。先校验整份计划再开始点击，避免点到一半才发现名称写错
    */
   z.object({ ...stepBase, type: z.literal('clickPlan'), key: z.string().default('decision'), path: z.string().default('plan'), intervalMs: ms(300) }),
@@ -444,7 +444,7 @@ export const UserScriptSchema = z.object({
   code: z.string().default(''),
   /**
    * beforeLoad / now：注入被测页面；library：库，供其他计算脚本用 lib(名称) 引用；
-   * compute：计算脚本，由“运行计算脚本”步骤在隔离环境中执行
+   * compute：计算脚本，在隔离环境中执行：由“运行计算脚本”步骤运行，或按 onData 自动运行
    */
   timing: z.enum(['beforeLoad', 'now', 'library', 'compute']).default('beforeLoad'),
   /** top：仅顶层页面；all：包括所有 iframe */
@@ -453,6 +453,8 @@ export const UserScriptSchema = z.object({
   framePath,
   /** 打开浏览器时自动注入（仅 beforeLoad） */
   autoInject: z.boolean().default(false),
+  /** 自动运行（仅 compute）：运行数据的路径，逗号分隔，如 order.id,order.status；任何一个的值有变化就运行，不需要流程在运行 */
+  onData: z.string().default(''),
 });
 export type UserScript = z.infer<typeof UserScriptSchema>;
 
@@ -507,8 +509,8 @@ export const BrowserSettingsSchema = z.object({
   /** 可含 {{变量}} */
   url: z.string().default(''),
   network: NetworkSettingsSchema.prefault({}),
-  /** 反检测：隐藏 navigator.webdriver、报固定显卡、Canvas / Audio 读数加噪声（按账号固定）；改了要重开浏览器 */
-  antiDetect: z.boolean().default(false),
+  /** 反检测：隐藏 navigator.webdriver、报固定显卡、Canvas / Audio 读数加噪声（按账号固定）；默认开，改了要重开浏览器 */
+  antiDetect: z.boolean().default(true),
 });
 export type BrowserSettings = z.infer<typeof BrowserSettingsSchema>;
 

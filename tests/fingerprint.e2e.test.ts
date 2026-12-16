@@ -7,7 +7,8 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { launchChrome, type BrowserSession } from '../core/browser/sessions';
-import { BrowserSettingsSchema } from '../shared/types';
+import { clickAt, locateTarget } from '../core/runner/targets';
+import { AppConfigSchema, BrowserSettingsSchema } from '../shared/types';
 import { PAGE, SW } from './fixtures/fingerprint-page';
 
 let server: Server;
@@ -15,6 +16,8 @@ let base = '';
 beforeAll(async () => {
   server = createServer((req, res) => {
     if (req.url === '/sw.js') return res.writeHead(200, { 'content-type': 'text/javascript' }).end(SW);
+    // 标题为请求带的 UA
+    if (req.url?.startsWith('/ua')) return res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(`<title>${req.headers['user-agent']}</title>`);
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(PAGE);
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
@@ -60,6 +63,103 @@ describe('外部 Chrome 指纹', () => {
       expect(r.webdriver).toBe(false);
       expect(r.native).toBe('function getParameter() { [native code] }|getParameter');
       expect(r.stackTop).toBe('probeCaller');
+    } finally {
+      await session.close();
+    }
+  }, 60_000);
+
+  it('弹出的新窗口：第一个请求就带着模拟的 UA，与脚本里看到的一致', async () => {
+    const session = await open('a');
+    try {
+      for (let i = 0; i < 5; i++) {
+        const [popup] = await Promise.all([session.page.waitForEvent('popup'), session.page.evaluate((n) => void window.open(`/ua?${n}`), i)]);
+        await popup.waitForLoadState();
+        expect(await popup.evaluate(() => document.title)).toBe(await session.page.evaluate(() => navigator.userAgent));
+        await popup.close();
+      }
+    } finally {
+      await session.close();
+    }
+  }, 60_000);
+
+  it('跨域 iframe：请求、脚本里的 UA 与触摸点数、时区都和外层页面一致', async () => {
+    const session = await open('a');
+    try {
+      await session.setRegion({ timezone: 'Asia/Tokyo' });
+      const url = base.replace('127.0.0.1', 'localhost') + 'ua';
+      const read = () => ({ ua: navigator.userAgent, platform: navigator.platform, touch: navigator.maxTouchPoints, tz: new Intl.DateTimeFormat().resolvedOptions().timeZone });
+      for (let i = 0; i < 3; i++) {
+        await session.page.goto(base);
+        await session.page.evaluate((src) => new Promise((r) => document.body.append(Object.assign(document.createElement('iframe'), { src, onload: r }))), url);
+        const frame = session.page.frames().find((f) => f.url() === url)!;
+        const outer = await session.page.evaluate(read);
+        expect(outer).toMatchObject({ ua: expect.stringContaining('Android 10; K'), tz: 'Asia/Tokyo' });
+        expect(outer.touch).toBeGreaterThan(0);
+        expect(await frame.evaluate(read)).toEqual(outer);
+        expect(await frame.title().catch(() => frame.evaluate(() => document.title))).toBe(outer.ua);
+      }
+    } finally {
+      await session.close();
+    }
+  }, 60_000);
+
+  it('跨域 iframe：里面的尺寸正确，触摸落在目标上，不按像素比缩小', async () => {
+    const session = await open('a', undefined, false);
+    const { page } = session;
+    try {
+      const url = base.replace('127.0.0.1', 'localhost') + 'ua';
+      await page.setContent(`<meta name="viewport" content="width=device-width"><iframe id="f" src="${url}" style="position:absolute;left:30px;top:150px;width:300px;height:600px;border:0"></iframe>`);
+      const frame = page.frames().find((f) => f.url() === url)!;
+      await frame.waitForLoadState();
+      await frame.evaluate(() => {
+        document.body.innerHTML = '<button id="b" style="position:absolute;left:100px;top:450px;width:40px;height:40px">b</button>';
+        addEventListener('click', (e) => ((window as any).at = [e.clientX, e.clientY, (e.target as Element).id]));
+      });
+      expect(await frame.evaluate(() => [innerWidth, innerHeight, devicePixelRatio])).toEqual([300, 600, 3]);
+      const config = AppConfigSchema.parse({ domComponents: [{ id: 'b', name: 'b', selector: '#b', framePath: ['#f'] }], browser: { pageMode: 'h5', antiDetect: false } });
+      const ctx = { page, config, pointerScale: () => 1 } as any;
+      const at = await locateTarget(ctx, { kind: 'dom', componentId: 'b' });
+      if (!at.ok) throw new Error(at.reason);
+      await clickAt(ctx, at.value);
+      await expect.poll(() => frame.evaluate(() => (window as any).at)).toEqual([120, 470, 'b']);
+    } finally {
+      await session.close();
+    }
+  }, 60_000);
+
+  it('页面自己替换了 Function.prototype.toString（core-js 的做法）：不会互相调用到栈溢出，改写过的函数仍显示原生代码', async () => {
+    const session = await open('a');
+    try {
+      const r = await session.page.evaluate(() => {
+        // 与 core-js 的 inspectSource 相同：先存下当时的 toString，替换后的实现再调它
+        const replace = (proto: Function) => {
+          const original = proto.toString;
+          proto.toString = function toString(this: unknown) {
+            return original.call(this as Function);
+          };
+        };
+        const frame = document.body.appendChild(document.createElement('iframe'));
+        const inner = frame.contentWindow as unknown as typeof globalThis;
+        replace(Function.prototype);
+        replace(inner.Function.prototype);
+        class A {
+          static toString() {
+            return 'A!';
+          }
+        }
+        class B extends A {}
+        const read = (f: Function) => Function.prototype.toString.call(f);
+        return {
+          plain: read(function plain() {}),
+          patched: read(WebGLRenderingContext.prototype.getParameter),
+          inner: read(inner.WebGLRenderingContext.prototype.getParameter),
+          classB: read(B),
+        };
+      });
+      expect(r.plain).toMatch(/^function plain\(\)/);
+      expect(r.patched).toBe('function getParameter() { [native code] }');
+      expect(r.inner).toBe('function getParameter() { [native code] }');
+      expect(r.classB).toMatch(/^class B/);
     } finally {
       await session.close();
     }

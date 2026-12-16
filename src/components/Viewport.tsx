@@ -5,12 +5,14 @@
 import { AppWindow, Globe, LoaderCircle } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { api } from '../lib/api';
+import { usePageSnapshot } from '../lib/hide-page';
 import { useStore } from '../store';
 import { Button } from './ui';
 import { t } from '../../shared/i18n';
 
 export function Viewport() {
   const { browser, run, flush } = useStore();
+  const snapshot = usePageSnapshot();
   const slot = useRef<HTMLDivElement>(null);
 
   // 上报中央区域位置，主进程据此等比缩放放置页面
@@ -44,6 +46,9 @@ export function Viewport() {
         </div>
       )}
       <div ref={slot} id="view-slot" className="relative m-4 min-h-0 flex-1">
+        {embedded && snapshot && (
+          <img alt={t('页面画面（暂停显示）', 'Page snapshot')} src={snapshot.image} className="pointer-events-none fixed" style={{ left: snapshot.x, top: snapshot.y, width: snapshot.width, height: snapshot.height }} />
+        )}
         {!embedded && (
           <div className="absolute inset-0 grid place-items-center rounded-lg border border-dashed border-line">
             <div className="text-center">

@@ -64,6 +64,27 @@ async function harness(input: unknown) {
   };
 }
 
+it('循环的每一轮都立即完成：不空转卡死，照常收到数据、满足停止条件后结束', async () => {
+  const h = await harness({
+    flows: [
+      {
+        id: 'f',
+        steps: [{ id: 's', type: 'sleep', durationMs: 1000, runIf: { kind: 'data', key: 'x', path: '', op: 'exists', value: '' } }],
+        repeat: { mode: 'forever', stopWhen: { kind: 'data', key: 'done', path: '', op: 'exists', value: '' } },
+      },
+    ],
+  });
+  try {
+    setTimeout(() => h.data.set('done', true), 1000);
+    await h.runner.start('f');
+    const rounds = h.text().match(/本轮开始/g)!.length;
+    expect(rounds).toBeGreaterThan(3);
+    expect(rounds).toBeLessThan(13);
+  } finally {
+    await h.close();
+  }
+});
+
 it('执行条件不成立时跳过；观察模式下受控步骤只记日志（与真实运行同样检查前置条件）', async () => {
   const h = await harness({
     observeMode: true,
@@ -206,6 +227,33 @@ return decide({ plan: [{ click: '账号框', times: lib('工具').times(data.rou
     // 引用计算脚本以外的脚本、计划里的组件名写错：步骤失败
     h.setConfig((c) => void (c.flows[0]!.steps[0] = { ...c.flows[0]!.steps[0]!, scriptId: 'lib' } as never));
     await expect(h.runner.start('f')).rejects.toThrow(/不是计算脚本/);
+  } finally {
+    await h.close();
+  }
+}, 30_000);
+
+it('点击计划的 when / unless：前提组件可见才点，等不到就失败，后面的也不点；已经可见就跳过；名称写错时整份不点', async () => {
+  const h = await harness({
+    browser: { humanize: false },
+    domComponents: [{ id: 'user', name: '账号框', selector: '#user' }, { id: 'ready', name: '已选好', selector: '#ready' }],
+    flows: [{ id: 'f', steps: [{ id: 'p', type: 'clickPlan', key: 'plan', path: '', intervalMs: 0, timeoutMs: 1000 }] }],
+  });
+  const clicks = () => h.session.page.evaluate("window.events.filter((e) => e.startsWith('click@')).length") as Promise<number>;
+  try {
+    h.data.set('plan', [{ click: '账号框', when: '已选好' }, { click: '账号框' }]);
+    await expect(h.runner.start('f')).rejects.toThrow(/「已选好」没有出现/);
+    expect(await clicks()).toBe(0);
+    const run = h.runner.start('f');
+    await new Promise((r) => setTimeout(r, 300));
+    await h.session.page.evaluate("document.body.insertAdjacentHTML('beforeend', '<i id=\"ready\">1</i>')");
+    await run;
+    expect(await clicks()).toBe(2);
+    h.data.set('plan', [{ click: '账号框', unless: '已选好' }]); // 已经可见：跳过
+    await h.runner.start('f');
+    expect(await clicks()).toBe(2);
+    h.data.set('plan', [{ click: '账号框' }, { click: '账号框', when: '没有' }]);
+    await expect(h.runner.start('f')).rejects.toThrow(/when 应为一个不重名的 DOM 组件/);
+    expect(await clicks()).toBe(2);
   } finally {
     await h.close();
   }

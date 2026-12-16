@@ -94,8 +94,8 @@ describe('点击计划校验', () => {
 
   it('解析组件名为 DOM 组件或 Canvas 区域；字符串项等同 { click }', () => {
     expect(plan({ act: true, plan: [{ click: '筹码10', times: 3 }, '提交按钮'] })).toEqual([
-      { name: '筹码10', times: 3, delayMs: 0, target: { kind: 'canvas', regionId: 'r1' } },
-      { name: '提交按钮', times: 1, delayMs: 0, target: { kind: 'dom', componentId: 'd1' } },
+      { name: '筹码10', times: 3, delayMs: 0, when: null, unless: null, target: { kind: 'canvas', regionId: 'r1' } },
+      { name: '提交按钮', times: 1, delayMs: 0, when: null, unless: null, target: { kind: 'dom', componentId: 'd1' } },
     ]);
     expect(plan([{ click: '提交按钮' }], '')).toHaveLength(1);
   });

@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import { t } from '../../shared/i18n';
 import type { UserScript } from '../../shared/types';
 import { api } from '../lib/api';
+import { useHidePage } from '../lib/hide-page';
 import { newScript } from '../lib/factory';
 import { SCRIPT_TEMPLATES, type ScriptTemplate } from '../lib/scriptTemplates';
 import { useStore } from '../store';
@@ -75,6 +76,7 @@ function CodeEditor({ value, onChange, readOnly }: { value: string; onChange(v: 
 }
 
 export function ScriptDialog() {
+  useHidePage();
   const { config, view, update, flush, closeScripts, scriptDialog, browser, run, packLabel, runtimeId } = useStore();
   const [selected, setSelected] = useState<string | undefined>(scriptDialog?.selectedId ?? view.scripts[0]?.id);
   // 包里的脚本列在后面，只读（可以试运行）
@@ -173,7 +175,7 @@ export function ScriptDialog() {
                   <div className="mt-0.5 flex gap-1">
                     {packLabel(s.id) && <PackBadge label={packLabel(s.id)!} />}
                     <Badge tone={timingBadge()[s.timing].tone}>{timingBadge()[s.timing].text}</Badge>
-                    {s.autoInject && s.timing === 'beforeLoad' && <Badge tone="green">{t('自动', 'Auto')}</Badge>}
+                    {((s.autoInject && s.timing === 'beforeLoad') || (s.onData.trim() && s.timing === 'compute')) && <Badge tone="green">{t('自动', 'Auto')}</Badge>}
                     {usedBy(s.id).length > 0 && (
                       <Badge>{t(`${usedBy(s.id).length} 个步骤`, `${usedBy(s.id).length} step${usedBy(s.id).length === 1 ? '' : 's'}`)}</Badge>
                     )}
@@ -229,6 +231,11 @@ export function ScriptDialog() {
                     <Check checked={script.autoInject} onChange={(v) => set((s) => void (s.autoInject = v))} label={t('打开浏览器时自动注入', 'Inject automatically when the browser opens')} />
                   </div>
                 )}
+                {script.timing === 'compute' && (
+                  <Field label={t('运行数据变化时自动运行', 'Run automatically when runtime data changes')}>
+                    <Input className="w-64" value={script.onData} placeholder={t('如 order.id,order.status；留空不自动', 'e.g. order.id,order.status; empty: off')} onChange={(e) => set((s) => void (s.onData = e.target.value))} />
+                  </Field>
+                )}
               </div>
               </ReadOnly>
               <p className="text-[12px] text-slate-500">
@@ -270,10 +277,10 @@ export function ScriptDialog() {
                 {script.timing === 'compute' && (
                   <>
                     {t(
-                      '计算：由流程中的“运行计算脚本”步骤执行，在隔离的后台进程中运行（不在被测页面里，不能访问页面和网络）。可用 ',
-                      'Compute: run by a "Run compute script" step in a flow, in an isolated background process (not in the page under test; no access to the page or network). Available: ',
+                      '计算：由流程中的“运行计算脚本”步骤执行，或填写数据路径后随数据变化自动运行（不需要流程在运行，按观察模式执行），在隔离的后台进程中运行（不在被测页面里，不能访问页面和网络）。可用 ',
+                      'Compute: run by a "Run compute script" step in a flow, or automatically when the listed data paths change (no flow needed; runs as in observe mode), in an isolated background process (not in the page under test; no access to the page or network). Available: ',
                     )}
-                    <code className="text-slate-300">data / vars / account / observing / lib / log / warn / set / dataset</code>
+                    <code className="text-slate-300">data / vars / account / observing / lib / log / warn / set / dataset / highlight</code>
                     {t('；返回 ', '. Return ')}
                     <code className="text-slate-300">decide({'{ plan, reason }'})</code>
                     {t(' 或 ', ' or ')}

@@ -59,6 +59,8 @@ interface Store {
   update(mutate: (draft: AppConfig) => void): void;
   /** 立即保存（运行流程、打开浏览器前调用） */
   flush(): Promise<void>;
+  /** 切换观察模式：不等防抖，立即保存生效 */
+  setObserve(on: boolean): void;
   saveError: string | null;
 
   browser: BrowserState;
@@ -181,6 +183,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       await saving.current;
     }
   }, [save]);
+
+  const setObserve = useCallback(
+    (on: boolean) => {
+      update((d) => void (d.observeMode = on));
+      void flush();
+    },
+    [update, flush],
+  );
 
   const run = useCallback(
     async <T,>(fn: () => Promise<T>): Promise<T | undefined> => {
@@ -395,10 +405,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const openScripts = useCallback((selectedId?: string) => setScriptDialog({ selectedId }), []);
   const closeScripts = useCallback(() => setScriptDialog(null), []);
 
-  // 界面弹窗打开期间隐藏内嵌页面视图（原生视图总在界面之上，会挡住弹窗）
-  const anyDialog = !!scriptDialog || schemeDialog || datasetDialog !== null;
-  useEffect(() => api().setViewHidden(anyDialog), [anyDialog]);
-
   const editPack = useCallback(
     async (id: string | null, flowId?: string) => {
       await flush();
@@ -486,6 +492,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         dataDir,
         update,
         flush,
+        setObserve,
         saveError,
         browser,
         runner,
@@ -509,7 +516,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         closeScripts,
         run,
       },
-    [config, composition, packs, packLabel, editingPack, editPack, runtimeId, dataDir, update, flush, saveError, browser, runner, logs, log, statuses, pick, startPick, cancelPick, editingRegionId, setEditingRegion, focusId, runtimeData, datasets, datasetDialog, scriptDialog, openScripts, closeScripts, workspace, applyScheme, schemeDialog, run],
+    [config, composition, packs, packLabel, editingPack, editPack, runtimeId, dataDir, update, flush, setObserve, saveError, browser, runner, logs, log, statuses, pick, startPick, cancelPick, editingRegionId, setEditingRegion, focusId, runtimeData, datasets, datasetDialog, scriptDialog, openScripts, closeScripts, workspace, applyScheme, schemeDialog, run],
   );
 
   if (!value) return <div className="grid h-full place-items-center text-slate-500">{t('正在加载配置…', 'Loading configuration…')}</div>;

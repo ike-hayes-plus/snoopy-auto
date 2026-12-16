@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { readdirSync } from 'node:fs';
-import { DatasetRouter, DatasetStore, MAX_DATASET_ROWS, toCsv } from './datasets';
+import { DatasetRouter, DatasetStore, toCsv } from './datasets';
 
 const store = async (onChange?: (name: string) => void) => {
   let t = 1_000;
@@ -53,12 +53,17 @@ describe('DatasetStore', () => {
     expect(again.rows('d').map((r) => r.row)).toEqual([{ id: 'a', n: 150 }]);
   });
 
-  it(`超过 ${MAX_DATASET_ROWS} 条时丢弃最早的`, async () => {
-    const s = await store();
-    for (let i = 0; i < MAX_DATASET_ROWS + 5; i++) s.add('d', { id: i });
-    const rows = new DatasetStore(s.dir).rows('d', MAX_DATASET_ROWS + 10);
-    expect(rows.length).toBe(MAX_DATASET_ROWS);
-    expect(rows[0]!.id).toBe('5');
+  it('超过条数上限时最早的一成移到归档，一条不丢；清空时归档一并删除', async () => {
+    const s = new DatasetStore((await store()).dir, undefined, undefined, 100);
+    for (let i = 0; i < 125; i++) s.add('d', { id: i });
+    const rows = new DatasetStore(s.dir).rows('d', 1000).map((r) => r.id);
+    const archive = join(s.dir, 'archive', 'd.jsonl');
+    const old = (await readFile(archive, 'utf8')).trim().split('\n').map((l) => JSON.parse(l).id);
+    expect(rows.length).toBeLessThanOrEqual(100);
+    expect([...old, ...rows]).toEqual(Array.from({ length: 125 }, (_, i) => String(i)));
+    expect(s.list().map((d) => d.name)).toEqual(['d']);
+    s.clear('d');
+    await expect(readFile(archive)).rejects.toThrow();
   });
 
   it('清空删除文件', async () => {

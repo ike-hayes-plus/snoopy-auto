@@ -6,6 +6,7 @@ import { ChevronDown, Menu } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button, cx, Toggle } from './ui';
 import { t } from '../../shared/i18n';
+import { useHidePage } from '../lib/hide-page';
 
 export interface MoreMenuItem {
   label: string;
@@ -22,6 +23,7 @@ export interface MoreMenuItem {
 export function MoreMenu({ sections }: { sections: { title: string; className?: string; items: MoreMenuItem[] }[] }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  useHidePage(open);
 
   useEffect(() => {
     if (!open) return;

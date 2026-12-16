@@ -100,6 +100,8 @@ export interface BrowserState {
   viewport?: { width: number; height: number };
   /** 代理（规范化后的地址，直连为 null）、代理的名称与出口检查结果（没检查为空） */
   network?: { proxy: string | null; name?: string; exit?: { ip: string; country: string; timezone: string } };
+  /** 内置浏览器能否返回上一页 */
+  canGoBack?: boolean;
   /** 正在做的事（启动浏览器、检查出口、加载页面），界面显示为加载提示；空闲为空 */
   loading?: string;
 }
@@ -109,6 +111,10 @@ export type ViewZoom = 'fit' | number;
 export const VIEW_ZOOMS = [0.5, 0.75, 1, 1.25, 1.5] as const;
 
 /** 中央视口在窗口内的区域（CSS 像素），内嵌页面按比例缩放居中放入 */
+export interface ViewSnapshot extends ViewArea {
+  image: string;
+}
+
 export interface ViewArea {
   x: number;
   y: number;
@@ -153,6 +159,8 @@ export interface AppApi {
   openBrowser(): Promise<void>;
   closeBrowser(): Promise<void>;
   navigate(url: string): Promise<void>;
+  /** 内置浏览器返回上一页 */
+  goBack(): Promise<void>;
   setViewArea(area: ViewArea): void;
   setViewZoom(zoom: ViewZoom): void;
   getBrowserState(): Promise<BrowserState>;
@@ -179,6 +187,8 @@ export interface AppApi {
   showFile(path: string): Promise<void>;
   /** 界面弹窗打开期间隐藏内嵌页面视图 */
   setViewHidden(hidden: boolean): void;
+  /** 内嵌页面当前的画面和它在窗口中的位置：视图隐藏期间界面用它垫着；没有页面、来不及截取时为 null */
+  captureView(): Promise<ViewSnapshot | null>;
   /** 指定可在页面上拖动/缩放的 Canvas 区域；null 取消 */
   setEditingRegion(id: string | null): Promise<void>;
 
@@ -253,6 +263,7 @@ export const IPC = {
   openBrowser: 'browser:open',
   closeBrowser: 'browser:close',
   navigate: 'browser:navigate',
+  goBack: 'browser:goBack',
   setViewArea: 'browser:set-view-area',
   setViewZoom: 'browser:set-view-zoom',
   getBrowserState: 'browser:state',
@@ -270,6 +281,7 @@ export const IPC = {
   captureRegionTemplate: 'region:capture-template',
   showFile: 'file:show',
   setViewHidden: 'browser:set-view-hidden',
+  captureView: 'browser:capture-view',
   // 主进程 → 渲染进程事件
   evLogs: 'event:logs',
   openLogDir: 'log:open-dir',

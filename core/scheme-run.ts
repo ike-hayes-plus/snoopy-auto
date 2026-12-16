@@ -18,6 +18,7 @@ import { checkExit } from './browser/exit-check';
 import { PageBridge } from './browser/page-bridge';
 import { ScriptHost } from './browser/scripts';
 import { launchChrome, type BrowserSession } from './browser/sessions';
+import { AutoCompute } from './compute/auto-compute';
 import { NodeComputeHost } from './compute/node-host';
 import { OcrEngine } from './ocr';
 import type { DataRow } from './data-rows';
@@ -175,7 +176,10 @@ async function runOnce({ opts, base, flowId, flowName, account: initial, row, da
   const log = (level: LogLevel, message: string) => emit({ time: Date.now(), level, message });
 
   const data = new RuntimeData();
-  const compute = new NodeComputeHost({ getData: () => data, getDatasets: () => datasets, log });
+  const deps = { getData: () => data, getDatasets: () => datasets, log };
+  const compute = new NodeComputeHost(deps);
+  const autoHost = new NodeComputeHost(deps);
+  const auto = new AutoCompute(data, { getConfig: config, run: (job, timeoutMs) => autoHost.run({ ...job, account: account?.name ?? '' }, timeoutMs), log });
   const ocr = new OcrEngine(opts.ocrCacheDir, log);
   let session: BrowserSession | null = null;
   let scripts: ScriptHost | null = null;
@@ -281,7 +285,9 @@ async function runOnce({ opts, base, flowId, flowName, account: initial, row, da
   } finally {
     opts.signal.removeEventListener('abort', stop);
     await close();
+    await auto.idle();
     compute.dispose();
+    autoHost.dispose();
     await ocr.dispose();
     data.dispose();
   }

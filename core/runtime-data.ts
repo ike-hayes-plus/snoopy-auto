@@ -103,7 +103,7 @@ export class RuntimeData {
   }
 
   /** 界面展示用：值截断为预览 */
-  view(maxPreview = 300): DataEntryView[] {
+  view(maxPreview = 2000): DataEntryView[] {
     this.sweep(false);
     return [...this.entries]
       .map(([key, e]) => {
