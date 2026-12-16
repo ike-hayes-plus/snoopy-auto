@@ -1,5 +1,5 @@
 /** 记住登录端到端：要反复启动应用，同一时间只能开一个，所以单独一个文件。需先 pnpm build。 */
-import { mkdtemp, readdir, readFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import electronPath from 'electron';
@@ -37,8 +37,11 @@ it('记住登录：会话 Cookie 与 sessionStorage 关掉应用再开还在；�
   await s.call('closeBrowser');
   const [file] = await readdir(join(dataDir, 'logins'));
   expect(await readFile(join(dataDir, 'logins', file!), 'utf8')).toMatch(/^enc:/);
+  const portFile = await s.a.evaluate(({ app }) => `${app.getPath('userData')}/DevToolsActivePort`);
   await s.a.close();
 
+  // 刚关掉马上重开：上次的调试端口还留在文件里，不能拿来用
+  await writeFile(portFile, '1\n/devtools/browser/stale');
   s = await open();
   expect(await s.page(STATE)).toEqual(['secret-token', 'sid=secret-sid']);
   // 网站退出登录后刷新：不放回

@@ -801,10 +801,17 @@ it('「更多」菜单与网络设置打开时内嵌页面换成原位置的画�
   await expect.poll(() => ui.evaluate(() => window.api.openBrowser().then(() => true, () => false)), { timeout: 10_000 }).toBe(true);
   expect(await visible()).toBe(true);
   const more = ui.getByRole('button', { name: '更多', exact: true });
-  await more.click();
-  await expect.poll(visible).toBe(false);
-  await ui.getByText('反检测', { exact: true }).waitFor();
   const snapshot = ui.getByAltText('页面画面（暂停显示）');
+  // 画面 300 毫秒内截不出来就直接让开（不垫画面），慢机器上会碰到：重开菜单再试
+  await expect.poll(async () => {
+    await more.click();
+    await expect.poll(visible).toBe(false);
+    if (await snapshot.count()) return true;
+    await ui.keyboard.press('Escape');
+    await expect.poll(visible).toBe(true);
+    return false;
+  }).toBe(true);
+  await ui.getByText('反检测', { exact: true }).waitFor();
   const bounds = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().startsWith('about:'))!.contentView.children.at(-1)!.getBounds());
   await expect.poll(() => snapshot.boundingBox()).toEqual(bounds);
   await ui.screenshot({ path: join(tmpdir(), 'ui-more-menu.png') });

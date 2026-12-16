@@ -14,8 +14,8 @@ const SLOW_E2E = [
   'tests/proxy.e2e.test.ts',
 ];
 
-/** GitHub 的 Mac 机器忙时比平时慢好几倍，默认的 5 秒不够 */
-const E2E_TIMEOUTS = { testTimeout: 30_000, hookTimeout: 30_000 };
+/** GitHub 的 Mac 机器忙时比平时慢好几倍，默认的每条 5 秒、每次等待 1 秒不够 */
+const E2E_TIMEOUTS = { testTimeout: 30_000, hookTimeout: 30_000, expect: { poll: { timeout: 10_000 } } };
 
 export default defineConfig({
   plugins: [injectScriptPlugin(import.meta.dirname)],

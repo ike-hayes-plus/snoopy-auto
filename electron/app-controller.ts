@@ -1319,9 +1319,13 @@ async function readDevToolsEndpoint(): Promise<string> {
     try {
       if ((await stat(file)).mtimeMs < startedAt) throw new Error('stale');
       const port = (await readFile(file, 'utf8')).split('\n')[0]?.trim();
-      if (port) return `http://127.0.0.1:${port}`;
+      // 刚关掉马上重开时，读到的可能是上次的端口：连得上才算
+      if (port) {
+        const url = `http://127.0.0.1:${port}`;
+        if ((await fetch(`${url}/json/version`, { signal: AbortSignal.timeout(2000) })).ok) return url;
+      }
     } catch {
-      // 尚未写入
+      // 尚未写入，或是上次残留的
     }
     await new Promise((r) => setTimeout(r, 100));
   }
