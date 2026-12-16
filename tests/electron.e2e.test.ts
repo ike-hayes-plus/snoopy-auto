@@ -69,13 +69,14 @@ it('内置浏览器（H5 模拟 + 缩放显示）跑通 iframe canvas 流程', a
   expect(browser).toMatchObject({ open: true, kind: 'builtin' });
   expect(browser.url).toContain('/index.html');
 
-  // 视图尺寸 = 390×844 × (600/844)，居中放入中央区域
-  const bounds = await app.evaluate(({ BrowserWindow }) => {
-    const v = BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().startsWith('about:'))!.contentView.children[0]!;
-    return v.getBounds();
-  });
-  expect(bounds.height).toBe(600);
-  expect(bounds.width).toBe(Math.round(390 * (600 / 844)));
+  // 视图尺寸 = 390×844 × (600/844)，居中放入中央区域。启动时窗口会按屏幕调整一次大小，界面随后上报真实区域，可能盖掉前面设的：再设一次
+  await ui.evaluate(() => (window as any).api.setViewArea({ x: 400, y: 80, width: 640, height: 600 }));
+  const size = () =>
+    app.evaluate(({ BrowserWindow }) => {
+      const { width, height } = BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().startsWith('about:'))!.contentView.children[0]!.getBounds();
+      return { width, height };
+    });
+  await expect.poll(size).toEqual({ width: Math.round(390 * (600 / 844)), height: 600 });
   await saveWindowShot('electron-h5.png');
 }, 60_000);
 
