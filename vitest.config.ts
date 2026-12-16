@@ -14,14 +14,17 @@ const SLOW_E2E = [
   'tests/proxy.e2e.test.ts',
 ];
 
+/** GitHub 的 Mac 机器忙时比平时慢好几倍，默认的 5 秒不够 */
+const E2E_TIMEOUTS = { testTimeout: 30_000, hookTimeout: 30_000 };
+
 export default defineConfig({
   plugins: [injectScriptPlugin(import.meta.dirname)],
   test: {
     setupFiles: ['tests/setup-lang.ts'],
     projects: [
       { extends: true, test: { name: 'unit', include: ['shared/**/*.test.ts', 'electron/**/*.test.ts', 'core/**/*.test.ts', 'src/**/*.test.ts'] } },
-      { extends: true, test: { name: 'e2e', include: ['tests/**/*.e2e.test.ts'], exclude: SLOW_E2E } },
-      { extends: true, test: { name: 'e2e-slow', include: SLOW_E2E } },
+      { extends: true, test: { name: 'e2e', ...E2E_TIMEOUTS, include: ['tests/**/*.e2e.test.ts'], exclude: SLOW_E2E } },
+      { extends: true, test: { name: 'e2e-slow', ...E2E_TIMEOUTS, include: SLOW_E2E } },
     ],
   },
 });

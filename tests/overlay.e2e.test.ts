@@ -101,11 +101,11 @@ it('短暂高亮：画在组件和 iframe 里的画布区域上，到时间自�
   const b = (await page().locator('#submit').boundingBox())!;
   const clip = { x: b.x - 10, y: b.y - 40, width: b.width + 20, height: b.height + 50 };
   const before = await page().screenshot({ clip });
-  await overlay.highlight([{ name: '登录按钮', text: '意向 160', color: '#f59e0b' }, { name: '领奖按钮', text: '实盘 20', color: '#22c55e' }], 1500);
+  await overlay.highlight([{ name: '登录按钮', text: '意向 160', color: '#f59e0b' }, { name: '领奖按钮', text: '实盘 20', color: '#22c55e' }], 4000); // 慢机器上截两张图要一两秒
   expect(await hosts()).toEqual([1, 1]);
   await page().screenshot({ path: join(tmpdir(), 'page-overlay-flash.png') });
   expect((await page().screenshot({ clip })).equals(before)).toBe(false);
-  await expect.poll(hosts, { timeout: 4000 }).toEqual([0, 0]);
+  await expect.poll(hosts, { timeout: 10_000 }).toEqual([0, 0]);
 
   // 点在高亮上：页面照常收到点击，高亮立即消失
   const both = [{ name: '登录按钮', text: '', color: '#f59e0b' }, { name: '领奖按钮', text: '', color: '#22c55e' }];

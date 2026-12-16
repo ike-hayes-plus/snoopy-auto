@@ -234,6 +234,30 @@ export async function locateTarget(ctx: RunContext, target: Target): Promise<Pro
 type Box = { x: number; y: number; w: number; h: number };
 
 /**
+ * 藏起（或放回）各层页面的标记层。藏起时等到没有标记的画面画出来：只改样式就截图的话，
+ * 机器慢时 iframe 的新画面还没出来，标记框的底色会混进截图。页面在后台不出新画面时最多等 200 毫秒
+ */
+async function showMarks(page: Page, visible: boolean): Promise<void> {
+  const done = Promise.all(
+    page.frames().map((f) =>
+      f
+        .evaluate(
+          async ([attr, show]) => {
+            const hosts = document.querySelectorAll<HTMLElement>(`[${attr}]`);
+            for (const h of hosts) h.style.visibility = show ? '' : 'hidden';
+            if (show || !hosts.length) return;
+            await Promise.race([new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))), new Promise((r) => setTimeout(r, 200))]);
+          },
+          [OVERLAY_ATTR, visible] as const,
+        )
+        .catch(() => undefined),
+    ),
+  );
+  // 某一层卡死时不跟着等
+  await Promise.race([done, new Promise((r) => setTimeout(r, 1000))]);
+}
+
+/**
  * 画布上一块（相对画布的比例矩形）的截图，截图时隐藏标记层。
  * 截图只能截到可视范围内：先与可视范围取交集，返回的 clip 就是实际截到的范围（页面 CSS 坐标），partial 表示有一部分在外面
  */
@@ -246,7 +270,11 @@ async function canvasShot(env: Env, rect: { x: number; y: number; w: number; h: 
   const y = Math.max(want.y, 0);
   const clip = { x, y, width: Math.min(want.x + want.width, vp.w) - x, height: Math.min(want.y + want.height, vp.h) - y };
   if (clip.width < 1 || clip.height < 1) return null;
-  const png = await env.page.screenshot({ clip, timeout: 5000, style: `[${OVERLAY_ATTR}] { visibility: hidden !important; }` });
+  await showMarks(env.page, false);
+  // style 再保一道：等待期间标记层可能刚被重新建出来
+  const png = await env.page
+    .screenshot({ clip, timeout: 5000, style: `[${OVERLAY_ATTR}] { visibility: hidden !important; }` })
+    .finally(() => void showMarks(env.page, true));
   const partial = clip.width < want.width - 0.5 || clip.height < want.height - 0.5;
   return { png, clip, partial };
 }
