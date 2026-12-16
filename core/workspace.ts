@@ -12,7 +12,7 @@
  *   导出带上方案用到的本地包；导入校验后作为新方案加入（不覆盖现有方案），包由调用方装上。
  */
 import { randomBytes } from 'node:crypto';
-import { access, readdir, readFile, rename } from 'node:fs/promises';
+import { access, copyFile, readdir, readFile, rename } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { z } from 'zod';
 import type { LoadResult } from './config-store';
@@ -47,7 +47,8 @@ export async function readSchemeFile(path: string): Promise<SchemeFile> {
   } catch (e) {
     throw new Error(t(`无法读取方案文件：${(e as Error).message}`, `Can't read scheme file: ${(e as Error).message}`));
   }
-  return { ...parseSchemeFile(json), path };
+  const file = parseSchemeFile(json);
+  return { ...file, name: file.name.trim() || basename(path).replace(/(\.scheme)?\.json$/i, '') || t('导入的方案', 'Imported scheme'), path };
 }
 
 const newId = () => randomBytes(6).toString('hex');
@@ -208,7 +209,20 @@ export class Workspace {
 
   /** 导入为新方案（方案带的包不在这里装） */
   async importFrom(file: SchemeFile): Promise<SchemeMeta> {
-    return this.create(file.name || basename(file.path).replace(/(\.scheme)?\.json$/i, '') || t('导入的方案', 'Imported scheme'), file.config);
+    return this.create(file.name, file.config);
+  }
+
+  /** 同名的方案（导入时问要不要覆盖它） */
+  findByName(name: string): SchemeMeta | undefined {
+    const n = cleanName(name);
+    return this.index.schemes.find((s) => s.name === n);
+  }
+
+  /** 覆盖方案的配置：原文件另存一份保留，id 不变，所以登录状态、数据集都还在 */
+  async overwrite(id: string, config: AppConfig): Promise<void> {
+    const file = this.file(id);
+    await copyFile(file, file.replace(/\.json$/, `.replaced-${stamp()}.json`));
+    await this.save(id, config);
   }
 
   private uniqueName(name: string, exceptId?: string): string {

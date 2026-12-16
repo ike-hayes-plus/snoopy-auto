@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { strToU8, unzipSync, zipSync } from 'fflate';
@@ -190,13 +190,42 @@ describe('从 git 安装包', () => {
     const { store } = await open(dir);
     await store.installFromGit(src, async () => true);
     await publish(src, '1.1.0', 'return 2;');
-    expect(await store.updateFromGit('shop')).toMatchObject({ revision: 2, pack: { version: '1.1.0', scripts: [{ code: 'return 2;' }] } });
-    expect((await store.updateFromGit('shop')).revision).toBe(2);
+    expect(await store.updateFromGit('shop')).toMatchObject({ commits: ['1.1.0'], info: { revision: 2, pack: { version: '1.1.0', scripts: [{ code: 'return 2;' }] } } });
+    expect(await store.updateFromGit('shop')).toMatchObject({ info: { revision: 2 }, commits: [] });
 
     const pinned = await tempDir();
     const other = (await open(pinned)).store;
     expect((await other.installFromGit(`${src}#v1.0.0`, async () => true))?.[0]?.pack.version).toBe('1.0.0');
     await expect(other.updateFromGit('shop')).rejects.toThrow('固定的标签或提交');
+  });
+
+  it('检查更新：列出仓库里的新提交，不动本机的包；更新后标记去掉；固定在标签上的不查，连不上的报原因', async () => {
+    const src = await repo('1.0.0');
+    git(src, 'tag', 'v1.0.0');
+    const { store } = await open(await tempDir());
+    await store.installFromGit(src, async () => true);
+    expect(await store.checkUpdates()).toEqual({ found: [], errors: [] });
+    expect(store.get('shop')).not.toHaveProperty('updates');
+
+    // 版本号没变也算有更新
+    await publish(src, '1.0.0', 'return 2;');
+    git(src, 'commit', '-q', '--allow-empty', '-m', '第二项');
+    expect(await store.checkUpdates()).toEqual({ found: [{ ids: ['shop'], commits: ['第二项', '1.0.0'], fresh: true }], errors: [] });
+    expect((await store.checkUpdates()).found[0]!.fresh).toBe(false);
+    expect(store.get('shop')).toMatchObject({ updates: ['第二项', '1.0.0'], pack: { scripts: [{ code: 'return 1;' }] } });
+
+    expect((await store.updateFromGit('shop')).commits).toEqual(['第二项', '1.0.0']);
+    expect(store.get('shop')).not.toHaveProperty('updates');
+    expect(store.get('shop')!.pack.scripts[0]!.code).toBe('return 2;');
+
+    const other = (await open(await tempDir())).store;
+    await other.installFromGit(`${src}#v1.0.0`, async () => true);
+    expect(await other.checkUpdates()).toEqual({ found: [], errors: [] });
+
+    await rm(src, { recursive: true, force: true });
+    const r = await store.checkUpdates();
+    expect(r.found).toEqual([]);
+    expect(r.errors[0]).toMatch(/^shop：git fetch 失败/);
   });
 
   it('一个仓库多个包：一级子文件夹里的包一起装在 packs/<仓库名>/ 下，一起更新；删除、保存在集合里进行', async () => {

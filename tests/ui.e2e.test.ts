@@ -492,7 +492,10 @@ it('方案：新建空白方案并切换，切回后配置还在；重命名、�
   await expect.poll(async () => ui.getByLabel('当前方案', { exact: true }).locator('option').allTextContents()).toContain('登录领奖');
   const file = join(dataDir, '导出.scheme.json');
   await app.evaluate(({ dialog }, p) => {
-    dialog.showMessageBox = (async () => ({ response: 0, checkboxChecked: false })) as typeof dialog.showMessageBox;
+    const g = globalThis as { asked?: { message: string; detail?: string }[]; pick?: number };
+    g.asked = [];
+    g.pick = 1; // 同名方案：1 新增一份，0 覆盖
+    dialog.showMessageBox = (async (_w: unknown, o: { message: string; detail?: string }) => (g.asked!.push(o), { response: o.message.includes('覆盖它还是新增') ? g.pick : 0, checkboxChecked: false })) as unknown as typeof dialog.showMessageBox;
     dialog.showSaveDialog = (async () => ({ canceled: false, filePath: p })) as typeof dialog.showSaveDialog;
     dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [p] })) as typeof dialog.showOpenDialog;
   }, file);
@@ -509,6 +512,33 @@ it('方案：新建空白方案并切换，切回后配置还在；重命名、�
   await ui.getByText('已导入方案「登录领奖 (2)」').waitFor();
   // 默认方案、预置的「子流程」方案、新建的空白方案、导入的副本
   expect(await nameInputs.count()).toBe(4);
+
+  // 覆盖当前方案：列出改动；观察模式、密码保留本机的，不多出一份，界面载入新内容
+  // 存盘的密码每次加密都不同，比较解密后的
+  const plainConfig = () => ui.evaluate(() => (window as unknown as { api: { loadConfig(): Promise<{ config: AppConfig }> } }).api.loadConfig().then((r) => r.config));
+  const before = await plainConfig();
+  const changed = JSON.parse(exported) as { config: AppConfig };
+  changed.config.observeMode = !before.observeMode;
+  changed.config.variables.find((v) => v.name === '测试账号')!.value = 'user_from_file';
+  await writeFile(file, JSON.stringify(changed));
+  await app.evaluate(() => void Object.assign(globalThis, { pick: 0, asked: [] }));
+  await ui.getByRole('button', { name: '导入', exact: true }).click();
+  await ui.getByText('已用文件覆盖方案「登录领奖」').waitFor();
+  const detail = await app.evaluate(() => (globalThis as { asked?: { message: string; detail?: string }[] }).asked!.find((a) => a.message.includes('覆盖它还是新增'))!.detail!);
+  expect(detail).toContain('变量「测试账号」：test_user_01 → user_from_file');
+  expect(await nameInputs.count()).toBe(4);
+  await ui.locator('input[value="user_from_file"]').waitFor();
+  const after = await plainConfig();
+  expect(after.observeMode).toBe(before.observeMode);
+  expect(after.variables.filter((v) => v.kind === 'secret')).toEqual(before.variables.filter((v) => v.kind === 'secret'));
+  expect(after.browser.network).toEqual(before.browser.network);
+
+  // 换回来，后面的用例还要用
+  changed.config.variables.find((v) => v.name === '测试账号')!.value = 'test_user_01';
+  await writeFile(file, JSON.stringify(changed));
+  await ui.getByRole('button', { name: '导入', exact: true }).click();
+  await ui.locator('input[value="test_user_01"]').waitFor();
+  await ui.getByText('浏览器已启动').last().waitFor();
   await ui.keyboard.press('Escape');
 }, 60_000);
 
@@ -539,9 +569,26 @@ it('包：从 git 仓库安装（确认代码后装上，显示版本与来源�
   await ui.locator(`[title$="${repo}"]`).first().waitFor();
 
   await publish('1.1.0');
+  await ui.getByRole('button', { name: '检查更新', exact: true }).click();
+  await ui.getByText('有更新，1 项改动：').waitFor();
+  await ui.screenshot({ path: join(tmpdir(), 'pack-update.png') });
   await ui.getByRole('button', { name: '更新', exact: true }).click();
   await ui.getByText('包「商城」已从 1.0.0 更新到 1.1.0').waitFor();
-  await ui.getByText('1.1.0', { exact: true }).waitFor();
+  await ui.getByText('1.1.0', { exact: true }).first().waitFor();
+  await ui.getByText('有更新，1 项改动：').waitFor({ state: 'detached' });
+
+  // 导入方案：文件里带的同一个包内容不同，也不覆盖从 git 安装的
+  const file = join(src, '别处.json');
+  await writeFile(file, JSON.stringify({ format: 'scheme', version: 1, name: '别处', config: {}, packs: [{ id: 'git-shop', name: '商城', version: '0.1.0' }] }));
+  await app.evaluate(({ dialog }, p) => {
+    (globalThis as { asked?: string[] }).asked = [];
+    dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [p] })) as typeof dialog.showOpenDialog;
+  }, file);
+  await ui.getByRole('button', { name: '导入', exact: true }).click();
+  await ui.getByText('已导入方案「别处」，带 1 个包（git-shop 用的是本机的）').waitFor();
+  await ui.getByText(/包 git-shop 是从 git 安装的，.*保留了本机的/).waitFor();
+  expect(await app.evaluate(() => (globalThis as { asked?: string[] }).asked)).toEqual([]);
+  expect(await ui.locator(`[title$="${repo}"]`).count()).toBe(1);
   await ui.keyboard.press('Escape');
 }, 30_000);
 

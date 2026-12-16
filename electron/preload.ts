@@ -62,6 +62,7 @@ const api: AppApi = {
   importPacksFromZip: () => ipcRenderer.invoke(IPC.importPacksFromZip),
   exportPack: (id) => ipcRenderer.invoke(IPC.exportPack, id),
   updatePack: (id) => ipcRenderer.invoke(IPC.updatePack, id),
+  checkPackUpdates: () => ipcRenderer.invoke(IPC.checkPackUpdates),
   copyPack: (fromId, id, name) => ipcRenderer.invoke(IPC.copyPack, fromId, id, name),
   onPacks: (cb) => subscribe(IPC.evPacks, cb),
   getLanguage: () => ipcRenderer.invoke(IPC.getLanguage),

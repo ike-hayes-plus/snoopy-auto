@@ -53,6 +53,12 @@ async function git(args: string[], cwd?: string): Promise<string> {
   }
 }
 
+/** 装的是固定的标签或提交（不在分支上） */
+const pinned = async (repo: string) => (await git(['rev-parse', '--abbrev-ref', 'HEAD'], repo)) === 'HEAD';
+
+/** 一段提交的标题，新的在前 */
+const subjects = async (repo: string, range: string) => (await git(['log', '--no-merges', '--format=%s', range], repo)).split('\n').filter(Boolean);
+
 /** 「仓库地址#分支或标签」拆开；地址和分支都不能以 - 开头（免得被 git 当成选项） */
 export function parseGitSpec(spec: string): { url: string; ref?: string } {
   const s = spec.trim();
@@ -234,6 +240,10 @@ export class PackStore {
   private writing = 0;
   /** 写过的次数：重读期间应用自己写过，读到的可能是旧内容，丢掉重读 */
   private writes = 0;
+  /** 有新提交的仓库（文件夹 → 新提交的标题），检查更新时得到 */
+  private updates = new Map<string, string[]>();
+  /** 同一仓库不能同时跑两个 git 命令：检查与更新排队 */
+  private gitQueue: Promise<unknown> = Promise.resolve();
 
   private constructor(
     readonly dir: string,
@@ -278,7 +288,9 @@ export class PackStore {
 
   get(id: string): PackInfo | undefined {
     const l = this.local.get(id);
-    return l && { pack: l.pack, revision: l.revision, ...(l.source && { source: l.source }) };
+    if (!l) return undefined;
+    const updates = l.source ? this.updates.get(l.repo) : undefined;
+    return { pack: l.pack, revision: l.revision, ...(l.source && { source: l.source }), ...(updates && { updates }) };
   }
 
   /** 保存已有的包 */
@@ -368,19 +380,61 @@ export class PackStore {
     }
   }
 
-  /** 更新从 git 安装的包：拉取当前分支（只快进）后重新读入；集合里的包一起更新 */
-  async updateFromGit(id: string): Promise<PackInfo> {
+  private queueGit<T>(fn: () => Promise<T>): Promise<T> {
+    const task = this.gitQueue.then(fn);
+    this.gitQueue = task.catch(() => undefined);
+    return task;
+  }
+
+  /**
+   * 检查从 git 安装的包：取回各仓库当前分支的新提交，不改动包文件。固定在标签上的跳过。
+   * found 为有新提交的仓库（fresh：和上次检查的结果不同），errors 为检查失败的原因
+   */
+  checkUpdates(): Promise<{ found: { ids: string[]; commits: string[]; fresh: boolean }[]; errors: string[] }> {
+    return this.queueGit(async () => {
+      const repos = new Map<string, string[]>();
+      for (const [id, l] of this.local) if (l.source) repos.set(l.repo, [...(repos.get(l.repo) ?? []), id]);
+      for (const repo of this.updates.keys()) if (!repos.has(repo)) this.updates.delete(repo);
+      const found: { ids: string[]; commits: string[]; fresh: boolean }[] = [];
+      const errors: string[] = [];
+      for (const [repo, ids] of repos) {
+        try {
+          if (await pinned(repo)) continue;
+          await git(['fetch', '--quiet'], repo);
+          const commits = await subjects(repo, 'HEAD..@{upstream}');
+          const fresh = !isDeepStrictEqual(this.updates.get(repo), commits);
+          if (commits.length) {
+            this.updates.set(repo, commits);
+            found.push({ ids: ids.sort(), commits, fresh });
+          } else this.updates.delete(repo);
+        } catch (e) {
+          errors.push(`${ids.sort().join('、')}：${(e as Error).message}`);
+        }
+      }
+      return { found, errors };
+    });
+  }
+
+  /** 更新从 git 安装的包：拉取当前分支（只快进）后重新读入；集合里的包一起更新。commits 为拉到的新提交的标题 */
+  updateFromGit(id: string): Promise<{ info: PackInfo; commits: string[] }> {
+    return this.queueGit(() => this.pull(id));
+  }
+
+  private async pull(id: string): Promise<{ info: PackInfo; commits: string[] }> {
     const entry = this.local.get(id);
     if (!entry?.source) throw new Error(t(`包「${id}」不是从 git 安装的`, `Pack "${id}" was not installed from git`));
     const folder = entry.repo;
-    if ((await git(['rev-parse', '--abbrev-ref', 'HEAD'], folder)) === 'HEAD') {
+    if (await pinned(folder)) {
       throw new Error(t(`包「${id}」装的是固定的标签或提交，不能更新；要换版本，删除后按新的标签重新安装`, `Pack "${id}" is pinned to a tag or commit and can't be updated; to change versions, delete it and reinstall with the new tag`));
     }
+    const before = await git(['rev-parse', 'HEAD'], folder);
     await git(['pull', '--ff-only'], folder);
+    const commits = await subjects(folder, `${before}..HEAD`);
+    this.updates.delete(folder);
     await this.reload();
     const problem = this.problems.get(id);
     if (problem) throw new Error(t(`更新后的包读不了（${problem}），继续用更新前读到的版本`, `Can't read the updated pack (${problem}); keeping the version loaded before the update`));
-    return this.get(id)!;
+    return { info: this.get(id)!, commits };
   }
 
   /** 读出 zip 里的包（不安装）：解压到隐藏临时文件夹，读完删掉 */

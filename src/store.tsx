@@ -95,8 +95,8 @@ interface Store {
   /** 方案列表与当前方案 */
   workspace: WorkspaceState;
   setWorkspace(ws: WorkspaceState): void;
-  /** 先保存当前修改，再执行切换 / 新建方案，成功后载入新方案配置 */
-  applyScheme(fn: () => Promise<LoadConfigResult>): Promise<void>;
+  /** 先保存当前修改，再执行切换 / 新建 / 导入方案，成功后载入返回的配置；取消（null）时不变 */
+  applyScheme(fn: () => Promise<LoadConfigResult | null>): Promise<void>;
   schemeDialog: boolean;
   setSchemeDialog(open: boolean): void;
 
@@ -441,7 +441,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, [editingPackId, editingPack, editPack]);
 
   const applyScheme = useCallback(
-    async (fn: () => Promise<LoadConfigResult>) => {
+    async (fn: () => Promise<LoadConfigResult | null>) => {
       await editPack(null);
       await flush();
       const r = await run(fn);

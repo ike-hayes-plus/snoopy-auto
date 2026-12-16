@@ -125,6 +125,7 @@ export function TopBar() {
   const currentNet = browser.network?.proxy
     ? t(`代理「${browser.network.name ?? ''}」${browser.network.proxy}`, `proxy "${browser.network.name ?? ''}" ${browser.network.proxy}`)
     : t('直连', 'direct');
+  const packUpdates = store.packs.some((p) => p.updates);
   const networkNow = browser.open
     ? t(`\n当前浏览器：${currentNet}`, `\nCurrent browser: ${currentNet}`) + (exit ? t(`，出口 ${exit.ip}（${exitWhere}）`, `, exit IP ${exit.ip} (${exitWhere})`) : '')
     : '';
@@ -287,8 +288,9 @@ export function TopBar() {
               </option>
             ))}
           </Select>
-          <Button className="h-7 px-2" onClick={() => store.setSchemeDialog(true)}>
+          <Button className="h-7 px-2" title={packUpdates ? t('有包可以更新', 'Pack updates available') : undefined} onClick={() => store.setSchemeDialog(true)}>
             {t('管理', 'Manage')}
+            {packUpdates && <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />}
           </Button>
           <IssuesButton issues={store.composition.issues} />
           {store.editingPack && (

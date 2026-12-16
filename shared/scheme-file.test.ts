@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { codeInScheme, parseSchemeFile } from './scheme-file';
+import { codeInScheme, describeChanges, keepPackSecrets, mergeOverLocal, parseSchemeFile } from './scheme-file';
 import { AppConfigSchema, PackSchema } from './types';
 
 describe('codeInScheme', () => {
@@ -31,5 +31,50 @@ describe('codeInScheme', () => {
 describe('parseSchemeFile', () => {
   it('格式不符时逐项说明', () => {
     expect(() => parseSchemeFile({ format: 'scheme', version: 1 })).toThrow(/方案文件格式不符[\s\S]*name/);
+  });
+});
+
+describe('覆盖本机方案', () => {
+  const local = AppConfigSchema.parse({
+    observeMode: true,
+    variables: [
+      { id: 'n', name: '数量', value: '50' },
+      { id: 'p', name: '密码', value: 'pw-local', kind: 'secret' },
+      { id: 'old', name: '旧的', value: '1' },
+    ],
+    accounts: [{ id: 'a', name: '甲', values: { p: 'pw-a' } }],
+    browser: { network: { proxies: [{ id: 'x', name: '代理甲', proxy: 'http://h:1', username: 'u', password: 'pw-x' }, { id: 'y', name: '代理乙', proxy: 'http://h:2', username: 'u', password: 'pw-y' }] } },
+  });
+  const file = AppConfigSchema.parse({
+    observeMode: false,
+    variables: [
+      { id: 'n', name: '数量', value: '10' },
+      { id: 'p2', name: '密码', value: '', kind: 'secret' },
+    ],
+    accounts: [{ id: 'a', name: '甲', values: { p2: '' } }],
+    browser: { network: { proxies: [{ id: 'x', name: '代理甲', proxy: 'http://h:1', username: 'u' }, { id: 'y', name: '代理乙', proxy: 'http://other:2', username: 'u' }] } },
+  });
+
+  it('观察模式保留本机的；空着的密码沿用本机的，代理换了地址的不沿用；其余以文件为准', () => {
+    const r = mergeOverLocal(local, file);
+    expect(r.observeMode).toBe(true);
+    expect(r.variables.map((v) => [v.name, v.value])).toEqual([['数量', '10'], ['密码', 'pw-local']]);
+    expect(r.accounts[0]!.values).toEqual({ p2: 'pw-a' });
+    expect(r.browser.network.proxies.map((p) => p.password)).toEqual(['pw-x', '']);
+    // 文件里有密码时用文件的
+    expect(mergeOverLocal(local, { ...file, variables: [{ ...file.variables[1]!, value: 'pw-file' }] }).variables[0]!.value).toBe('pw-file');
+  });
+
+  it('列出会改掉的内容，不显示密码；没有变化为空', () => {
+    expect(describeChanges(local, mergeOverLocal(local, local))).toEqual([]);
+    const lines = describeChanges(local, mergeOverLocal(local, { ...file, variables: [file.variables[0]!, { ...file.variables[1]!, value: 'pw-file' }] }));
+    expect(lines).toEqual(expect.arrayContaining(['变量「数量」：50 → 10', '变量「密码」换成文件里的密码', '去掉变量：旧的']));
+    expect(lines.join()).not.toMatch(/pw-/);
+  });
+
+  it('包里空着的密码沿用本机的', () => {
+    const pack = (value: string) => PackSchema.parse({ id: 'k', name: 'k', variables: [{ id: 's', name: '密钥', kind: 'secret', value }] });
+    expect(keepPackSecrets(pack('mine'), pack('')).variables[0]!.value).toBe('mine');
+    expect(keepPackSecrets(pack('mine'), pack('new')).variables[0]!.value).toBe('new');
   });
 });

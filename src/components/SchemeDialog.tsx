@@ -82,7 +82,7 @@ function SchemeRow({ scheme }: { scheme: SchemeMeta }) {
 
 export function SchemeDialog() {
   useHidePage();
-  const { workspace, setWorkspace, applyScheme, setSchemeDialog, runner, run } = useStore();
+  const { workspace, applyScheme, setSchemeDialog, runner } = useStore();
   const [newName, setNewName] = useState('');
   const busy = runner.status !== 'idle';
   const close = () => setSchemeDialog(false);
@@ -137,10 +137,7 @@ export function SchemeDialog() {
           </Button>
           <Button
             className="shrink-0"
-            onClick={async () => {
-              const ws = await run(() => api().importScheme());
-              if (ws) setWorkspace(ws);
-            }}
+            onClick={() => void applyScheme(() => api().importScheme())}
           >
             <Download size={14} />
             {t('导入', 'Import')}

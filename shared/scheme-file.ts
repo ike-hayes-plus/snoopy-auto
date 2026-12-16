@@ -52,3 +52,86 @@ export function codeInScheme(config: AppConfig, packs: readonly Pack[]): CodeSum
   for (const p of packs) collect(`${p.name || p.id} · `, p.scripts, { ...p, scripts: [] });
   return { scripts, expressions };
 }
+
+// ───────────── 覆盖本机方案 ─────────────
+
+type Named = { id: string; name: string };
+/** 文件里的条目对应本机哪一条：先按 id，没有再按名称 */
+const counterpart = <T extends Named>(list: readonly T[], x: Named): T | undefined => list.find((l) => l.id === x.id) ?? list.find((l) => !!x.name && l.name === x.name);
+
+/** 包里空着的密码类变量沿用本机的（导出不含密码时是空的） */
+export function keepPackSecrets(local: Pack, next: Pack): Pack {
+  return {
+    ...next,
+    variables: next.variables.map((v) => {
+      const mine = v.kind === 'secret' && !v.value ? counterpart(local.variables, v) : undefined;
+      return mine?.kind === 'secret' ? { ...v, value: mine.value } : v;
+    }),
+  };
+}
+
+/**
+ * 用文件里的配置覆盖本机方案时的结果：观察模式保留本机的（免得一导入就变成真实执行），
+ * 文件里空着的密码沿用本机的；其余以文件为准
+ */
+export function mergeOverLocal(local: AppConfig, next: AppConfig): AppConfig {
+  const secrets = new Map(next.variables.filter((v) => v.kind === 'secret').map((v) => [v.id, counterpart(local.variables, v)]));
+  return {
+    ...next,
+    observeMode: local.observeMode,
+    variables: next.variables.map((v) => {
+      const mine = v.value ? undefined : secrets.get(v.id);
+      return mine?.kind === 'secret' ? { ...v, value: mine.value } : v;
+    }),
+    accounts: next.accounts.map((a) => {
+      const mine = counterpart(local.accounts, a);
+      return { ...a, values: Object.fromEntries(Object.entries(a.values).map(([k, v]) => [k, v || (secrets.has(k) && mine?.values[secrets.get(k)?.id ?? k]) || v])) };
+    }),
+    browser: {
+      ...next.browser,
+      network: {
+        ...next.browser.network,
+        proxies: next.browser.network.proxies.map((p) => {
+          const mine = p.password ? undefined : counterpart(local.browser.network.proxies, p);
+          // 地址或账号换了就不是同一个代理，密码不能带过去
+          return mine && mine.proxy === p.proxy && mine.username === p.username ? { ...p, password: mine.password } : p;
+        }),
+      },
+    },
+  };
+}
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/** 覆盖会改掉的内容，逐项给用户确认；密码只说改了，不显示值。没有变化为空 */
+export function describeChanges(local: AppConfig, next: AppConfig): string[] {
+  const out: string[] = [];
+  const show = (v: string) => (v ? (v.length > 30 ? `${v.slice(0, 30)}…` : v) : t('空', 'empty'));
+  const names = (list: readonly Named[]) => list.map((x) => x.name || x.id).join(t('、', ', '));
+  for (const v of next.variables) {
+    const mine = counterpart(local.variables, v);
+    if (!mine) out.push(t(`新增变量「${v.name}」`, `New variable "${v.name}"`));
+    else if (mine.value !== v.value) {
+      out.push(v.kind === 'secret' || mine.kind === 'secret'
+        ? t(`变量「${v.name}」换成文件里的密码`, `Variable "${v.name}" takes the secret from the file`)
+        : t(`变量「${v.name}」：${show(mine.value)} → ${show(v.value)}`, `Variable "${v.name}": ${show(mine.value)} → ${show(v.value)}`));
+    }
+  }
+  const gone = local.variables.filter((v) => !counterpart(next.variables, v));
+  if (gone.length) out.push(t(`去掉变量：${names(gone)}`, `Variables removed: ${names(gone)}`));
+  const listed: [string, readonly Named[], readonly Named[]][] = [
+    [t('账号', 'Accounts'), local.accounts, next.accounts],
+    [t('代理', 'Proxies'), local.browser.network.proxies, next.browser.network.proxies],
+    [t('流程', 'Flows'), local.flows, next.flows],
+    [t('脚本', 'Scripts'), local.scripts, next.scripts],
+  ];
+  for (const [label, a, b] of listed) if (!same(a, b)) out.push(t(`${label}：${names(a) || '无'} → ${names(b) || '无'}`, `${label}: ${names(a) || 'none'} → ${names(b) || 'none'}`));
+  const proxyName = (c: AppConfig) => c.browser.network.proxies.find((p) => p.id === c.browser.network.activeProxyId)?.name || t('直连', 'direct');
+  if (proxyName(local) !== proxyName(next)) out.push(t(`使用的代理：${proxyName(local)} → ${proxyName(next)}`, `Proxy in use: ${proxyName(local)} → ${proxyName(next)}`));
+  const browser = (c: AppConfig) => ({ ...c.browser, network: { ...c.browser.network, proxies: [], activeProxyId: '' } });
+  if (!same(browser(local), browser(next))) out.push(t('浏览器设置', 'Browser settings'));
+  if (!same(local.packs, next.packs)) out.push(t('引用的包', 'Packs used'));
+  const rest = (c: AppConfig) => ({ ...c, variables: 0, accounts: 0, flows: 0, scripts: 0, browser: 0, packs: 0, activeFlowId: 0, activeAccountId: 0 });
+  if (!same(rest(local), rest(next))) out.push(t('组件、弹窗规则等其他设置', 'Components, popup rules and other settings'));
+  return out;
+}

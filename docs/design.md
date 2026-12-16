@@ -269,7 +269,7 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
 - **保存**：界面修改 300ms 防抖后自动保存；运行、单步、打开浏览器前与关闭窗口前会先写完。保存带方案 id，切换前的旧保存不会写进新方案。
 - **切换方案**：要求流程空闲；关闭浏览器，原先开着则按新方案设置重新打开；界面整体重新挂载。
 - **密码加密**（`core/secrets.ts`）：密码类变量的值（含账号覆盖的值）与代理密码写盘前用 AES-256-GCM 加密（`enc:` + base64），`Workspace` 读出时解密，界面、运行与导出拿到的都是明文。密钥是 `secret.key`：防的是方案文件或备份被单独看到、传出去；拿到整个数据目录仍能解密。没用系统钥匙串，因为应用没有 Apple 证书，每次更新后签名都变，macOS 会反复要求输入登录密码授权。
-- **导出 / 导入**：格式为 `{ format: 'scheme', version: 1, name, config, packs }`，`packs` 是方案引用的包；可选择不含密码（方案和包里的密码都清空）。导入只接受这个格式：本机没有的包装上，内容相同的不动，同 id 内容不同时询问覆盖（旧文件改名为 `<id>.replaced-<时间>.json`）还是用本机的；方案校验后作为新方案加入。
+- **导出 / 导入**：格式为 `{ format: 'scheme', version: 1, name, config, packs }`，`packs` 是方案引用的包；可选择不含密码（方案和包里的密码都清空）。导入只接受这个格式：本机没有的包装上，内容相同的不动，同 id 内容不同时询问覆盖（旧文件改名为 `<id>.replaced-<时间>.json`）还是用本机的，从 git 安装的包一律用本机的（换掉会移出仓库、不能再更新）。有同名方案时用 `describeChanges` 列出改动，选覆盖或新增：覆盖按 `mergeOverLocal` 合并——观察模式保留本机的，免得一导入就变成真实执行；空着的密码沿用本机的，代理换了地址或账号的除外。方案 id 不变，所以登录状态和数据集都在；原文件另存为 `<id>.replaced-<时间>.json`。
 
 ## 11. 共享包
 
@@ -293,6 +293,7 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
   - 读不了的包（JSON 坏、格式不符、文件夹名与 id 不一致）只提示（同一问题一次），不改名，继续用上次读到的版本。
   - 删除把文件夹改名为 `<id>.deleted-<时间>`；导入覆盖时旧文件夹改名为 `<id>.replaced-<时间>`（带点的名字不当成包）。
   - zip：导出把包连同它（递归）requires 的本机包按 `<id>/pack.json` + `<id>/scripts/` 打包（fflate）。导入解压到 `packs/.zip-import-<时间>`：只取普通文件，路径不能含 `..` 或绝对路径，跳过 `__MACOSX`、`.DS_Store`，解压后总大小 ≤ 50MB、文件数 ≤ 5000；布局同 git（单个包或集合，根上只有一个文件夹时进去找，兼容 GitHub 的 Download ZIP），读完删掉临时文件夹，再逐个按导入方案带来的包的方式装到 `packs/<id>/`（同 id 内容不同时问覆盖，旧文件夹改名保留）。zip 来的包没有来源、不能“更新”；本机同 id 的包是从 git 装的则拒绝覆盖，提示用“更新”。
+  - 检查更新（`checkUpdates`）：对每个仓库 `git fetch`，列出 `HEAD..@{upstream}` 的提交标题，放进 `PackInfo.updates` 推给界面；按提交而不是版本号判断。只检查不安装：包里的代码会执行，什么时候换由用户定。检查与更新排队执行，固定在标签上的跳过。
   - 从 git 安装：`git clone --depth 1 [--branch 标签]` 到 `packs/.git-install-<时间>`（带点，不当成包），读出包、本机没有同 id、确认可信后改名为 `packs/<id>`。根目录没有 `pack.json` 时把一级子文件夹里的包当成集合，整个仓库放到 `packs/<仓库名>/`（读入时也这样认：自己没有 `pack.json`、子文件夹里有的就是集合；不同位置的包 id 重复列为问题），集合里的包一起更新。文件夹就是 git 仓库：来源从 `.git/config` 的 origin 读出来给界面显示；“更新”在里面 `git pull --ff-only` 再立即重读，固定在标签（HEAD 游离）时不能更新。不弹凭据输入（`GIT_TERMINAL_PROMPT=0`），地址和标签不能以 `-` 开头（免得被当成 git 选项）。更新不再确认代码：来源已经信任过。
 - **导入确认**：`shared/scheme-file.ts` 的 `codeInScheme` 列出方案文件（含包）里有代码的脚本和条件里的页面表达式，有就弹窗请用户确认来源可信；从 git 安装包时同样确认。
 - `core/packs.ts` 的 `PackStore` 统一读取，经 IPC 发给界面，有改动时推送。“复制”换 id 时用 `retargetPack` 改写包里所有带前缀的引用；当前方案引用着原包时一并改为引用副本。

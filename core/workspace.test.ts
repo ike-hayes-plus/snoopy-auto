@@ -71,6 +71,16 @@ describe('多方案存储', () => {
     const cfg = (await ws.load(imported.id)).config;
     expect(cfg.variables.map((v) => v.value)).toEqual(['user', '']);
 
+    // 覆盖：id 不变，原文件另存一份；没有名称的文件按文件名
+    expect(ws.findByName('默认方案')?.id).toBe(ws.activeId);
+    await ws.overwrite(ws.activeId, file.config);
+    expect(ws.state().schemes).toHaveLength(2);
+    expect((await ws.load(ws.activeId)).config.variables.map((v) => v.value)).toEqual(['user', '']);
+    expect((await readdir(join(dir, 'schemes'))).filter((f) => f.startsWith(`${ws.activeId}.replaced-`))).toHaveLength(1);
+    const unnamed = join(dir, '无名.scheme.json');
+    await writeFile(unnamed, JSON.stringify({ ...JSON.parse(text), name: '' }));
+    expect((await readSchemeFile(unnamed)).name).toBe('无名');
+
     // 只接受导出的方案文件
     const raw = join(dir, '裸配置.json');
     await writeFile(raw, JSON.stringify(AppConfigSchema.parse({})));

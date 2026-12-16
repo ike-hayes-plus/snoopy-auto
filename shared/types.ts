@@ -654,6 +654,8 @@ export interface PackInfo {
   pack: Pack;
   revision: number;
   source?: string;
+  /** 从 git 安装的：仓库里还没装上的新提交的标题（新的在前）；没有新提交或还没检查时没有 */
+  updates?: string[];
 }
 
 export function createDefaultConfig(): AppConfig {

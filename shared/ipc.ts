@@ -147,12 +147,12 @@ export interface AppApi {
   /** 校验并保存到当前方案，主进程随后以此为准执行；schemeId 与当前方案不符时拒绝 */
   saveConfig(config: AppConfig, schemeId?: string): Promise<AppConfig>;
 
-  /** 方案：切换、新建（可复制）、重命名、删除（非当前）、导入（不切换）、导出 */
+  /** 方案：切换、新建（可复制）、重命名、删除（非当前）、导入（同名时问覆盖还是新增，不切换；返回当前方案的最新内容）、导出 */
   switchScheme(id: string): Promise<LoadConfigResult>;
   createScheme(name: string, copyFrom?: string): Promise<LoadConfigResult>;
   renameScheme(id: string, name: string): Promise<WorkspaceState>;
   deleteScheme(id: string): Promise<WorkspaceState>;
-  importScheme(): Promise<WorkspaceState | null>;
+  importScheme(): Promise<LoadConfigResult | null>;
   exportScheme(id: string): Promise<string | null>;
 
   /** 按已保存配置的 browser 设置打开浏览器并进入目标网址 */
@@ -234,7 +234,9 @@ export interface AppApi {
   importPacksFromZip(): Promise<PackInfo[] | null>;
   /** 把包（连同它需要的包）导出为 zip；返回文件路径，取消返回 null */
   exportPack(id: string): Promise<string | null>;
-  /** 更新从 git 安装的包（拉取当前分支） */
+  /** 检查从 git 安装的包有没有新提交，结果在 PackInfo.updates 里推送（启动后和每 6 小时也自动检查） */
+  checkPackUpdates(): Promise<void>;
+  /** 更新从 git 安装的包（拉取当前分支）；流程运行时拒绝 */
   updatePack(id: string): Promise<PackInfo>;
   copyPack(fromId: string, id: string, name?: string): Promise<AppConfig | null>;
   onPacks(cb: (list: PackInfo[]) => void): () => void;
@@ -311,6 +313,7 @@ export const IPC = {
   importPacksFromZip: 'pack:import-zip',
   exportPack: 'pack:export',
   updatePack: 'pack:update',
+  checkPackUpdates: 'pack:check-updates',
   copyPack: 'pack:copy',
   evPacks: 'event:packs',
   getLanguage: 'app:get-language',

@@ -32,7 +32,7 @@ import { KeepAliveTimer } from '../core/keep-alive';
 import { FlowRunner } from '../core/runner/flow-runner';
 import { RuntimeData } from '../core/runtime-data';
 import { readSchemeFile, Workspace } from '../core/workspace';
-import { codeInScheme, type CodeSummary } from '../shared/scheme-file';
+import { codeInScheme, describeChanges, keepPackSecrets, mergeOverLocal, type CodeSummary } from '../shared/scheme-file';
 import { setLang, t, type Lang } from '../shared/i18n';
 import { APP_NAME } from '../shared/brand';
 import { dominantColor } from '../core/runner/region-color';
@@ -51,6 +51,9 @@ export interface ControllerEvents {
 }
 
 const DATA_PUSH_MS = 200;
+/** 包的更新检查：启动后稍等一次，之后每 6 小时 */
+const FIRST_PACK_CHECK_MS = 20_000;
+const PACK_CHECK_EVERY_MS = 6 * 3600_000;
 
 /** 内置浏览器的存储分区按方案隔离（登录状态、Cookie 互不影响） */
 /** 内置浏览器的存储分区：按方案、账号隔离登录状态（未配置账号时沿用按方案的分区） */
@@ -363,6 +366,9 @@ export class AppController {
       this.config = r.config;
       this.loadIssue = [opened.issue, ...packs.issues, r.issue].filter(Boolean).join('\n') || undefined;
       if (this.loadIssue) this.log('warn', this.loadIssue);
+      const check = () => void this.checkPackUpdates(false).catch(() => undefined);
+      setTimeout(check, FIRST_PACK_CHECK_MS).unref();
+      setInterval(check, PACK_CHECK_EVERY_MS).unref();
     }
     return { config: this.config, dataDir: this.dataDir, issue: this.loadIssue, workspace: this.ws.state(), packs: this.packs.list() };
   }
@@ -416,13 +422,29 @@ export class AppController {
   }
 
   async updatePack(id: string): Promise<PackInfo> {
+    this.requireIdle();
     const before = this.packs.get(id)?.pack.version;
-    const info = await this.packs.updateFromGit(id);
+    const { info, commits } = await this.packs.updateFromGit(id);
+    this.events.packs(this.packs.list()); // “有更新”的标记去掉
     const name = info.pack.name || id;
-    this.log('info', before === info.pack.version
-        ? t(`包「${name}」已是最新（${before}）`, `Pack "${name}" is already up to date (${before})`)
-        : t(`包「${name}」已从 ${before} 更新到 ${info.pack.version}`, `Updated pack "${name}" from ${before} to ${info.pack.version}`));
+    const what = commits.length ? t(`，改动 ${commits.length} 项：${commits.join('；')}`, `, ${commits.length} change${commits.length === 1 ? '' : 's'}: ${commits.join('; ')}`) : '';
+    this.log('info', !commits.length
+      ? t(`包「${name}」已是最新（${before}）`, `Pack "${name}" is already up to date (${before})`)
+      : before === info.pack.version
+        ? t(`包「${name}」已更新${what}`, `Updated pack "${name}"${what}`)
+        : t(`包「${name}」已从 ${before} 更新到 ${info.pack.version}${what}`, `Updated pack "${name}" from ${before} to ${info.pack.version}${what}`));
     return info;
+  }
+
+  /** 检查从 git 安装的包有没有新提交（只取回记录，不改动包）。manual 为用户点的：没有更新也写日志 */
+  async checkPackUpdates(manual: boolean): Promise<void> {
+    const { found, errors } = await this.packs.checkUpdates();
+    this.events.packs(this.packs.list());
+    for (const f of found) {
+      if (manual || f.fresh) this.log('info', t(`包 ${f.ids.join('、')} 有更新（${f.commits.length} 项改动），在「管理」里点“更新”装上`, `Update available for ${f.ids.join(', ')} (${f.commits.length} change${f.commits.length === 1 ? '' : 's'}); click "Update" in "Manage" to install`));
+    }
+    for (const e of errors) this.log('warn', t(`检查包更新失败：${e}`, `Pack update check failed: ${e}`));
+    if (manual && !found.length && !errors.length) this.log('info', t('从 git 安装的包都是最新的', 'All packs installed from git are up to date'));
   }
 
   /**
@@ -446,6 +468,7 @@ export class AppController {
     }
     if (!(await this.confirmCode(codeInScheme(createDefaultConfig(), packs), 'pack'))) return null;
     if (conflicts.length) {
+      this.requireIdle();
       const next = new Map(packs.map((p) => [p.id, p]));
       const lines = conflicts.map((c) => `「${c.pack.name || c.pack.id}」${c.pack.version} → ${next.get(c.pack.id)!.version}`);
       const linesEn = conflicts.map((c) => `"${c.pack.name || c.pack.id}" ${c.pack.version} → ${next.get(c.pack.id)!.version}`);
@@ -459,6 +482,7 @@ export class AppController {
       });
       if (answer.response === 1) return null;
     }
+    if (conflicts.length) this.requireIdle();
     const before = new Map(conflicts.map((c) => [c.pack.id, c.pack.version]));
     for (const pack of packs) await this.packs.install(pack, true);
     const zh = packs.map((p) => `「${p.name || p.id}」${before.has(p.id) && before.get(p.id) !== p.version ? `${before.get(p.id)} → ` : ''}${p.version}`).join('、');
@@ -534,6 +558,11 @@ export class AppController {
   /** 切换方案：关闭浏览器（运行数据随之清空），原先开着则按新方案设置重新打开 */
   async switchScheme(id: string): Promise<LoadConfigResult> {
     if (this.runner.getState().status !== 'idle') throw new Error(t('流程运行中，不能切换方案', "Can't switch schemes while a flow is running"));
+    return this.activate(id, t(`已切换到方案「${this.ws.meta(id).name}」`, `Switched to scheme "${this.ws.meta(id).name}"`));
+  }
+
+  /** 载入方案并设为当前（方案文件刚换过时也用它重新载入）：浏览器原先开着就重新打开 */
+  private async activate(id: string, done: string): Promise<LoadConfigResult> {
     const ws = this.ws;
     const { config, issue } = await ws.load(id);
     const wasOpen = !!this.session;
@@ -541,7 +570,7 @@ export class AppController {
     await ws.setActive(id);
     this.config = config;
     this.loadIssue = issue;
-    this.log('info', t(`已切换到方案「${ws.meta(id).name}」`, `Switched to scheme "${ws.meta(id).name}"`));
+    this.log('info', done);
     if (issue) this.log('warn', issue);
     if (wasOpen) await this.openBrowser().catch((e) => this.log('error', t(`重新打开浏览器失败：${(e as Error).message}`, `Failed to reopen the browser: ${(e as Error).message}`)));
     return { config, dataDir: this.dataDir, issue, workspace: ws.state() };
@@ -571,8 +600,11 @@ export class AppController {
     return this.ws.state();
   }
 
-  /** 选择文件导入为新方案（不切换）；取消返回 null */
-  async importScheme(): Promise<WorkspaceState | null> {
+  /**
+   * 选择文件导入方案：有同名方案时问覆盖还是新增一份（新增不切换）。
+   * 方案带的包：从 git 安装的一律用本机的，其余内容不同时问覆盖。要问的都问完才开始改；取消返回 null
+   */
+  async importScheme(): Promise<LoadConfigResult | null> {
     const r = await dialog.showOpenDialog(this.win, {
       title: t('导入方案', 'Import scheme'),
       filters: [{ name: t('方案文件', 'Scheme file'), extensions: ['json'] }],
@@ -581,16 +613,46 @@ export class AppController {
     const path = r.filePaths[0];
     if (r.canceled || !path) return null;
     const file = await readSchemeFile(path);
-    if (!(await this.confirmCode(codeInScheme(file.config, file.packs), 'scheme'))) return null;
-    const conflicts = this.packs.conflicts(file.packs);
+    const packs = file.packs.map((p) => {
+      const mine = this.packs.get(p.id);
+      return mine ? keepPackSecrets(mine.pack, p) : p;
+    });
+    if (!(await this.confirmCode(codeInScheme(file.config, packs), 'scheme'))) return null;
+
+    const target = this.ws.findByName(file.name);
+    let overwrite = false;
+    if (target) {
+      const local = (await this.ws.load(target.id)).config;
+      const MAX = 12;
+      const changes = describeChanges(local, mergeOverLocal(local, file.config));
+      const lines = changes.length ? changes.slice(0, MAX).map((c) => `· ${c}`) : [t('· 没有变化，内容和本机的一样', '· Nothing; the content is the same')];
+      if (changes.length > MAX) lines.push(t(`……共 ${changes.length} 处`, `… ${changes.length} changes in total`));
+      const answer = await dialog.showMessageBox(this.win, {
+        type: 'question',
+        message: t(`本机已有方案「${target.name}」，覆盖它还是新增一份？`, `Scheme "${target.name}" already exists. Overwrite it or add a new one?`),
+        detail: t(
+          `覆盖会改这些：\n${lines.join('\n')}\n\n观察模式、登录状态、数据集保留本机的；文件里没有的密码沿用本机的。原方案另存一份在 schemes 目录。${target.id === this.ws.activeId && this.session ? '\n这是当前方案，浏览器会重新打开。' : ''}`,
+          `Overwriting changes:\n${lines.join('\n')}\n\nObserve mode, login state and datasets stay as they are here; secrets missing from the file keep the local values. The old scheme is kept in the schemes folder.${target.id === this.ws.activeId && this.session ? '\nThis is the current scheme, so the browser will reopen.' : ''}`,
+        ),
+        buttons: [t('覆盖', 'Overwrite'), t('新增一份', 'Add as new'), t('取消', 'Cancel')],
+        defaultId: 0,
+        cancelId: 2,
+      });
+      if (answer.response === 2) return null;
+      overwrite = answer.response === 0;
+    }
+
+    const conflicts = this.packs.conflicts(packs);
+    const fromGit = conflicts.filter((c) => c.source).map((c) => c.pack.id);
+    const others = conflicts.filter((c) => !c.source);
     let replace = false;
-    if (conflicts.length) {
+    if (others.length) {
       const answer = await dialog.showMessageBox(this.win, {
         type: 'question',
         message: t('本机已有同 id 的包，内容与方案文件里的不同', 'Packs with the same ID already exist on this computer, with different content from the scheme file'),
         detail: t(
-          `${conflicts.map((c) => `「${c.pack.name || c.pack.id}」（${c.pack.id}）`).join('\n')}\n\n覆盖：换成方案文件里的，本机的旧版本改名保留在 packs 目录。\n保留本机的：导入的方案用本机的包，运行结果可能与导出时不同。`,
-          `${conflicts.map((c) => `"${c.pack.name || c.pack.id}" (${c.pack.id})`).join('\n')}\n\nOverwrite: use the ones from the scheme file; the local old versions are renamed and kept in the packs folder.\nKeep local: the imported scheme uses the local packs, so results may differ from when it was exported.`,
+          `${others.map((c) => `「${c.pack.name || c.pack.id}」（${c.pack.id}）`).join('\n')}\n\n包由所有方案共用，覆盖后引用它的其他方案也跟着变。\n覆盖：换成方案文件里的，本机的旧版本改名保留在 packs 目录。\n保留本机的：导入的方案用本机的包，运行结果可能与导出时不同。`,
+          `${others.map((c) => `"${c.pack.name || c.pack.id}" (${c.pack.id})`).join('\n')}\n\nPacks are shared by all schemes, so overwriting also affects other schemes that use them.\nOverwrite: use the ones from the scheme file; the local old versions are renamed and kept in the packs folder.\nKeep local: the imported scheme uses the local packs, so results may differ from when it was exported.`,
         ),
         buttons: [t('覆盖', 'Overwrite'), t('保留本机的', 'Keep local'), t('取消', 'Cancel')],
         defaultId: 0,
@@ -599,17 +661,30 @@ export class AppController {
       if (answer.response === 2) return null;
       replace = answer.response === 0;
     }
-    for (const pack of file.packs) await this.packs.install(pack, replace);
-    const meta = await this.ws.importFrom(file);
-    const kept = replace ? [] : conflicts.map((c) => c.pack.id);
-    this.log(
-      'info',
-      t(
-        `已导入方案「${meta.name}」${file.packs.length ? `，带 ${file.packs.length} 个包` : ''}${kept.length ? `（${kept.join('、')} 用的是本机的）` : ''}`,
-        `Imported scheme "${meta.name}"${file.packs.length ? ` with ${file.packs.length} pack${file.packs.length === 1 ? '' : 's'}` : ''}${kept.length ? ` (${kept.join(', ')} kept local)` : ''}`,
-      ),
-    );
-    return this.ws.state();
+
+    if (replace || (overwrite && target!.id === this.ws.activeId)) this.requireIdle();
+    for (const pack of packs) await this.packs.install(pack, replace && !fromGit.includes(pack.id));
+    const kept = replace ? fromGit : conflicts.map((c) => c.pack.id);
+    const tail = `${packs.length ? t(`，带 ${packs.length} 个包`, ` with ${packs.length} pack${packs.length === 1 ? '' : 's'}`) : ''}${kept.length ? t(`（${kept.join('、')} 用的是本机的）`, ` (${kept.join(', ')} kept local)`) : ''}`;
+    if (overwrite && target) {
+      // 按写入这一刻的本机配置合并：询问期间观察模式等可能又改过
+      await this.ws.overwrite(target.id, mergeOverLocal((await this.ws.load(target.id)).config, file.config));
+      const done = t(`已用文件覆盖方案「${target.name}」${tail}`, `Overwrote scheme "${target.name}" from the file${tail}`);
+      if (target.id === this.ws.activeId) await this.activate(target.id, done);
+      else this.log('info', done);
+    } else {
+      const meta = await this.ws.importFrom(file);
+      this.log('info', t(`已导入方案「${meta.name}」${tail}`, `Imported scheme "${meta.name}"${tail}`));
+    }
+    if (fromGit.length) {
+      this.log('warn', t(`包 ${fromGit.join('、')} 是从 git 安装的，与方案文件里的不同，保留了本机的；要换新版本请在「管理」里点“更新”`, `Pack${fromGit.length === 1 ? '' : 's'} ${fromGit.join(', ')} installed from git differ from the scheme file; the local version was kept. Use "Update" in "Manage" for a newer version`));
+    }
+    return this.loadConfig();
+  }
+
+  /** 会换掉运行中内容的操作：流程运行时拒绝 */
+  private requireIdle(): void {
+    if (this.runner.getState().status !== 'idle') throw new Error(t('流程运行中，先停止再操作', 'A flow is running; stop it first'));
   }
 
   /** 导入的方案文件、安装的包里有会执行的代码时请用户确认来源可信；没有代码直接通过 */

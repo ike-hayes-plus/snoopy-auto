@@ -227,17 +227,24 @@ export function PacksManager({ onEdit }: { onEdit(): void }) {
       <div className="space-y-1.5">
         <div className="flex items-center gap-2">
           <h3 className="text-[13px] font-semibold text-slate-200">{t('全部包', 'All packs')}</h3>
-          <button
-            type="button"
-            className="ml-auto text-[11px] text-slate-400 hover:text-slate-200"
-            title={t(
-              '每个包是 packs 目录下的一个文件夹（pack.json + scripts/ 里的脚本文件），可以直接改文件、放进 git；把包文件夹放进来（如 git clone）或改了文件，应用会自动重新读入',
-              'Each pack is a folder in the packs directory (pack.json plus script files in scripts/). Edit the files directly or put them in git; the app reloads automatically when a pack folder is added (e.g. by git clone) or a file changes',
+          <div className="ml-auto flex gap-3">
+            {packs.some((p) => p.source) && (
+              <button type="button" className="text-[11px] text-slate-400 hover:text-slate-200" title={t('看从 git 安装的包有没有新提交，只检查不安装；启动后和每 6 小时也会自动检查', 'See whether packs installed from git have new commits; checks only, installs nothing. Also runs after startup and every 6 hours')} onClick={() => void run(() => api().checkPackUpdates())}>
+                {t('检查更新', 'Check for updates')}
+              </button>
             )}
-            onClick={() => void run(() => api().openPackFolder())}
-          >
-            {t('打开 packs 目录', 'Open packs folder')}
-          </button>
+            <button
+              type="button"
+              className="text-[11px] text-slate-400 hover:text-slate-200"
+              title={t(
+                '每个包是 packs 目录下的一个文件夹（pack.json + scripts/ 里的脚本文件），可以直接改文件、放进 git；把包文件夹放进来（如 git clone）或改了文件，应用会自动重新读入',
+                'Each pack is a folder in the packs directory (pack.json plus script files in scripts/). Edit the files directly or put them in git; the app reloads automatically when a pack folder is added (e.g. by git clone) or a file changes',
+              )}
+              onClick={() => void run(() => api().openPackFolder())}
+            >
+              {t('打开 packs 目录', 'Open packs folder')}
+            </button>
+          </div>
         </div>
         {packs.map((p) => (
           <div key={p.pack.id} className="flex items-center gap-2 rounded-md border border-line/70 bg-black/15 px-2 py-1.5">
@@ -252,10 +259,21 @@ export function PacksManager({ onEdit }: { onEdit(): void }) {
                   {p.source}
                 </div>
               )}
+              {p.updates && (
+                <div className="mt-1 text-[11px] leading-snug text-amber-300">
+                  {t(`有更新，${p.updates.length} 项改动：`, `Update available, ${p.updates.length} change${p.updates.length === 1 ? '' : 's'}:`)}
+                  <ul className="list-disc pl-4 text-slate-400">
+                    {p.updates.slice(0, 5).map((c, i) => (
+                      <li key={i}>{c}</li>
+                    ))}
+                    {p.updates.length > 5 && <li>{t(`……还有 ${p.updates.length - 5} 项`, `… ${p.updates.length - 5} more`)}</li>}
+                  </ul>
+                </div>
+              )}
             </div>
             <Badge tone="green">{p.pack.version}</Badge>
             {p.source && (
-              <Button className="h-7 px-2" disabled={busy} title={t('从仓库拉取当前分支的新提交', 'Pull new commits on the current branch from the repository')} onClick={() => void run(() => api().updatePack(p.pack.id))}>
+              <Button tone={p.updates ? 'primary' : undefined} className="h-7 px-2" disabled={busy} title={busy ? t('流程运行中，先停止再更新', 'A flow is running; stop it before updating') : t('从仓库拉取当前分支的新提交', 'Pull new commits on the current branch from the repository')} onClick={() => void run(() => api().updatePack(p.pack.id))}>
                 {t('更新', 'Update')}
               </Button>
             )}
