@@ -254,7 +254,7 @@ log('得分', s); warn('…');         // 写执行日志
 await set('signal', { go: true });  // 写运行数据
 const hist = await dataset('结果').list({ limit: 200 });   // 读写持久数据集；还可加 where: { 字段: 值 }、fields: ['字段']
 await dataset('操作').add({ round: data.round.id, choice: 'A', count: 2, account, observing });
-await highlight([{ name: '选项A', text: '×1' }]);          // 在页面上高亮组件，约 3 秒后渐隐；可加 color: '#22c55e'、{ ms: 5000 }
+await highlight([{ name: '选项A', text: '×1' }]);          // 在页面上高亮组件，闪两下后消失；可加 color: '#22c55e'、{ ms: 5000 }
 return decide({ plan: [{ click: '数量+', times: 2 }, { click: '选项A' }], reason: '连续 3 次 A' });
 return skip('无信号');              // 决定不执行
 ```

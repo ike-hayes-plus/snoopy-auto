@@ -57,7 +57,8 @@ beforeAll(async () => {
           groups: [{ label: '按方案', field: 'plan' }],
           columns: [{ label: '方案', field: 'plan' }, { label: '输赢', field: 'net', format: 'signed' }],
         },
-        sections: [{ title: '设置', controls: ['模式'] }],
+        sections: [{ title: '设置', controls: ['模式'] }, ...Array.from({ length: 40 }, (_, i) => ({ title: `占位 ${i}` }))],
+        actions: [{ label: '停下来', run: 'stop' }],
       },
       glossary: [{ term: '重试', text: '失败后再做一次。', group: '基本概念' }],
     }),
@@ -875,6 +876,12 @@ it('看板：面板上显示今天的概况，点开可按时间和字段筛选�
   const before = await scheme.inputValue();
   await scheme.selectOption({ label: '子流程' });
   await ui.getByRole('tab', { name: '面板', exact: true }).click();
+  // 面板很长时，按钮也固定在底部，不用滚动
+  await expect.poll(() => ui.getByRole('button', { name: '停下来' }).evaluate((b) => {
+    const p = b.closest('.overflow-y-auto')!;
+    const [r, q] = [b.getBoundingClientRect(), p.getBoundingClientRect()];
+    return p.scrollTop === 0 && p.scrollHeight > p.clientHeight && r.top >= q.top && r.bottom <= q.bottom;
+  })).toBe(true);
   await ui.getByText('下单2单 · 胜率 50.0% · +20').waitFor();
   await ui.getByRole('button', { name: '查看看板' }).click();
   const board = ui.getByRole('dialog', { name: '订单看板' });

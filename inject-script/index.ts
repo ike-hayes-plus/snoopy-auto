@@ -63,7 +63,8 @@ const CSS_TEXT = `
   box-shadow: 0 0 14px 1px var(--c); }
 .box.flash .label, .box.flash.flip .label { left: 0; top: 0; bottom: auto; margin: 0; padding: 0 5px; border-radius: 0 0 5px 0; font-size: 11px; font-weight: 600; }
 .flash { animation: fade var(--ms) linear forwards; }
-@keyframes fade { 0%, 66% { opacity: 1; } 100% { opacity: 0; } }
+/* 闪两下：亮 1 秒、渐隐 0.5 秒、0.2 秒内再亮、停 2 秒、渐隐 0.5 秒（总时长 4.2 秒时） */
+@keyframes fade { 0%, 23.8% { opacity: 1; } 35.7% { opacity: 0; } 40.5%, 88.1% { opacity: 1; } 100% { opacity: 0; } }
 `;
 
 function install(): InjectApi {

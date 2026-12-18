@@ -408,6 +408,7 @@ function RepeatEditor({ flow, onChange }: { flow: Flow; onChange(f: Flow): void 
 const minutes = (ms: number) => Math.round((ms / 60_000) * 10) / 10;
 
 function UnattendedEditor({ flow, onChange }: { flow: Flow; onChange(f: Flow): void }) {
+  const { view } = useStore();
   const u = flow.unattended;
   const [open, setOpen] = useState(false);
   const set = (patch: Partial<Flow['unattended']>) => onChange({ ...flow, unattended: { ...u, ...patch } });
@@ -469,6 +470,21 @@ function UnattendedEditor({ flow, onChange }: { flow: Flow; onChange(f: Flow): v
                 {rule.action === 'human' && (
                   <Field label={t('最长等待（分钟，0 一直等）', 'Max wait (minutes, 0 = forever)')}>
                     <NumberInput aria-label={t('最长等待', 'Max wait')} min={0} step={1} value={minutes(rule.humanWaitMs)} onValue={(v) => setRule(i, { humanWaitMs: Math.max(0, Math.round(v * 60_000)) })} />
+                  </Field>
+                )}
+                {rule.action === 'human' && (
+                  <Field label={t('点「继续」时运行', 'Run on "Resume"')}>
+                    <Select aria-label={t('点「继续」时运行', 'Run on "Resume"')} value={rule.resumeScriptId} onChange={(e) => setRule(i, { resumeScriptId: e.target.value })}>
+                      <option value="">{t('不运行', 'Nothing')}</option>
+                      {view.scripts.filter((s) => s.timing === 'compute').map((s) => (
+                        <option key={s.id} value={s.id}>{s.name}</option>
+                      ))}
+                    </Select>
+                  </Field>
+                )}
+                {rule.action === 'human' && (
+                  <Field label={t('显示的原因（运行数据）', 'Reason shown (runtime data)')}>
+                    <Input aria-label={t('显示的原因', 'Reason shown')} value={rule.reasonData} placeholder={t('键.路径', 'key.path')} onChange={(e) => setRule(i, { reasonData: e.target.value })} />
                   </Field>
                 )}
                 {rule.action === 'human' && rule.humanWaitMs > 0 && (

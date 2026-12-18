@@ -23,7 +23,7 @@ afterAll(() => fx.close());
 const script = (expression: string) => ({ kind: 'script' as const, expression });
 const until = (expression: string, extra: Record<string, unknown> = {}) => ({ type: 'wait', condition: script(expression), pollIntervalMs: 50, ...extra });
 
-async function harness(input: unknown) {
+async function harness(input: unknown, compute?: (data: RuntimeData) => void) {
   const config: AppConfig = AppConfigSchema.parse(input);
   const session: BrowserSession = await launchChrome(config.browser, { headless: true });
   const logs: LogEntry[] = [];
@@ -38,6 +38,7 @@ async function harness(input: unknown) {
     onLog: (e) => logs.push(e),
     onState: (s) => states.push(s),
     notify: (title, body) => notes.push(`${title}｜${body}`),
+    ...(compute && { compute: async () => compute(data) }),
   });
   return { config, session, runner, logs, states, notes, data, text: () => logs.map((l) => `${l.level} ${l.message}`).join('\n') };
 }
@@ -217,6 +218,24 @@ describe('等人工处理', () => {
       expect(await done).toMatch(/「滑块验证」等待人工处理超时/);
       expect(h.text()).toMatch(/等待人工处理已超过 1 秒/);
       expect(h.text().match(/已暂停等待人工处理/g)?.length).toBe(2);
+    } finally {
+      await h.session.close();
+    }
+  }, 30_000);
+
+  it('点「继续」时先运行指定的脚本清掉状态，不会马上又暂停；暂停时写明原因', async () => {
+    const script = { id: 'clear', name: '清掉', timing: 'compute', code: 'return 1' };
+    const h = await harness({ scripts: [script], flows: [flow({ condition: { kind: 'data', key: '检查', path: '停', op: 'equals', value: 'true' }, reasonData: '检查.原因', resumeScriptId: 'clear' })] }, (data) => data.set('检查', { 停: false }));
+    try {
+      await h.session.page.goto(`${fx.host}/index.html`);
+      h.data.set('检查', { 停: true, 原因: '库存不够' });
+      const run = h.runner.start('f');
+      await paused(h);
+      expect(h.states.at(-1)?.error).toContain('「滑块验证」：库存不够');
+      await h.session.page.evaluate('window.loggedIn = true');
+      h.runner.resume();
+      await run;
+      expect(h.text().match(/已暂停等待人工处理/g)?.length).toBe(1);
     } finally {
       await h.session.close();
     }

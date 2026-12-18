@@ -169,7 +169,8 @@ function PanelView({ packId, panel }: { packId: string; panel: Panel }) {
         </div>
       ))}
       {panel.actions.length > 0 && (
-        <div className="flex flex-wrap gap-2">
+        // 面板很长，按钮固定在底部，不用滚到最后才找得到
+        <div className="sticky bottom-0 z-10 -mx-4 flex flex-wrap gap-2 border-t border-line bg-panel px-4 py-2.5">
           {panel.actions.map((a, i) => (
             <Button
               key={i}

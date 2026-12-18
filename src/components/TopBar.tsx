@@ -519,11 +519,12 @@ export function TopBar({ zoom, setZoom }: { zoom: ViewZoom; setZoom(zoom: ViewZo
           ) : null}
         </div>
         <UpdateNotice state={updateState} />
-        <span className="flex shrink-0 items-center gap-2 text-slate-400" title={runner.status === 'paused' ? runner.error : undefined}>
+        <span className="flex max-w-[520px] min-w-[120px] items-center gap-2 whitespace-nowrap text-slate-400" title={runner.status === 'paused' ? runner.error : undefined}>
           {t('状态：', 'Status: ')}
-          <span className={cx('font-medium', { idle: 'text-slate-200', running: 'text-green-400', paused: 'text-amber-400', stopping: 'text-red-400' }[runner.status])}>
+          <span className={cx('truncate font-medium', { idle: 'text-slate-200', running: 'text-green-400', paused: 'text-amber-400', stopping: 'text-red-400' }[runner.status])}>
             {statusText}
             {round}
+            {runner.status === 'paused' && runner.error && ` · ${runner.error}`}
           </span>
         </span>
       </div>

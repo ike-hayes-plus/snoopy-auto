@@ -254,7 +254,7 @@ log('score', s); warn('…');       // write to the run log
 await set('signal', { go: true }); // write runtime data
 const hist = await dataset('results').list({ limit: 200 });   // read and write persistent datasets; also where: { field: value }, fields: ['field']
 await dataset('actions').add({ round: data.round.id, choice: 'A', count: 2, account, observing });
-await highlight([{ name: 'Option A', text: '×1' }]);      // highlight a component on the page; fades out after about 3 s. Optional color: '#22c55e', { ms: 5000 }
+await highlight([{ name: 'Option A', text: '×1' }]);      // highlight a component on the page; flashes twice, then disappears. Optional color: '#22c55e', { ms: 5000 }
 return decide({ plan: [{ click: 'Qty+', times: 2 }, { click: 'Option A' }], reason: 'A three times in a row' });
 return skip('no signal');         // decide not to act
 ```

@@ -371,6 +371,10 @@ export const RecoveryRuleSchema = z.object({
    */
   action: z.enum(['restart', 'nextAccount', 'human', 'escalate']).default('restart'),
   humanWaitMs: ms(10 * 60_000),
+  /** 等人工处理时一并显示的原因：运行数据的「键.路径」，如 订单状态.原因；空为不显示 */
+  reasonData: z.string().default(''),
+  /** 点「继续」时先运行的计算脚本，用来清掉让条件成立的状态（否则条件还成立，马上又会暂停）；空为不运行 */
+  resumeScriptId: ref('script'),
   onHumanTimeout: z.enum(RECOVERY_ACTIONS).default('abort'),
 });
 export type RecoveryRule = z.infer<typeof RecoveryRuleSchema>;

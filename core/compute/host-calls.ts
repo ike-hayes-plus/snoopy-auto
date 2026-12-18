@@ -28,7 +28,7 @@ const CallSchema = z.discriminatedUnion('op', [
   z.object({
     op: z.literal('highlight'),
     items: z.array(z.object({ name: z.string().min(1).max(200), text: z.string().max(100).default(''), color: z.string().regex(/^#[0-9a-f]{6}$/i).default('#f59e0b') })).max(30),
-    ms: z.number().min(500).max(10_000).default(3000),
+    ms: z.number().min(500).max(10_000).default(4200),
   }),
   z.object({ op: z.literal('list'), name: z.string().max(200), limit: z.number().int().min(1).max(MAX_DATASET_ROWS).optional(), where: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])).optional(), fields: z.array(z.string().max(200)).max(100).optional() }),
   z.object({ op: z.literal('get'), name: z.string().max(200), id: z.unknown() }),

@@ -41,7 +41,7 @@
 ### id 与引用
 
 - 组件、区域、变量、流程、步骤、脚本、弹窗规则都要有 `id`，同类里唯一。用短而有意义的字符串，如 `c-login`、`f-main`、`s3`。
-- 引用一律写 id，不写名称：`componentId`、`regionId`、`scriptId`、`flowId`、`fromStepId`、`restartFromStepId`。JSON Schema 里这些字段带 `"ref"` 标记，标明指向哪一类。
+- 引用一律写 id，不写名称：`componentId`、`regionId`、`scriptId`、`flowId`、`fromStepId`、`restartFromStepId`、`resumeScriptId`。JSON Schema 里这些字段带 `"ref"` 标记，标明指向哪一类。
 - 引用包里的条目：`包id:条目id`，如 `"flowId": "shop-login:main"`。
 - `{{变量名}}` 写在网址、输入内容、文字匹配里，引用的是变量的 `name`。`{{data.xxx}}` 引用运行数据。
 

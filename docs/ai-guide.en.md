@@ -41,7 +41,7 @@ Every field you leave out of `config` has a default, so only write what you use.
 ### IDs and references
 
 - Components, regions, variables, flows, steps, scripts and popup rules all need an `id`, unique within their kind. Use short, meaningful strings such as `c-login`, `f-main`, `s3`.
-- References always use the id, never the name: `componentId`, `regionId`, `scriptId`, `flowId`, `fromStepId`, `restartFromStepId`. In the JSON Schema these fields carry a `"ref"` marker saying which kind they point to.
+- References always use the id, never the name: `componentId`, `regionId`, `scriptId`, `flowId`, `fromStepId`, `restartFromStepId`, `resumeScriptId`. In the JSON Schema these fields carry a `"ref"` marker saying which kind they point to.
 - To reference an item in a pack: `packId:itemId`, e.g. `"flowId": "shop-login:main"`.
 - `{{variableName}}` can be used in URLs, input values and text matches; it refers to the variable's `name`. `{{data.xxx}}` refers to runtime data.
 

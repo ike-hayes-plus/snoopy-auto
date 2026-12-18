@@ -19,7 +19,7 @@
  */
 import { mkdir, readdir, stat, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
-import { preview } from '../../shared/data-match';
+import { getPath, preview } from '../../shared/data-match';
 import type { LogEntry, LogLevel, RunnerState } from '../../shared/ipc';
 import type { StepOutcome, StepResult } from '../../shared/report';
 import type { AppConfig, Flow, OcrMode, RecoveryRule, Step, StepType } from '../../shared/types';
@@ -31,7 +31,7 @@ import { duration, ObserveStop, sleep, StopError, type RunContext, type StepComp
 import { PopupGuard } from './popup-guard';
 import { describeCondition, describeStep } from '../../shared/describe';
 import { MAX_FLOW_DEPTH } from '../../shared/packs';
-import { describePlan, executeStep, readPlan } from './steps';
+import { computeJob, describePlan, executeStep, readPlan } from './steps';
 import { checkCondition, ConfigError, resolveText } from './targets';
 import { t } from '../../shared/i18n';
 
@@ -742,16 +742,22 @@ export class FlowRunner {
    * 页面正在跳转等导致检测出错时视为仍未处理。
    */
   private async awaitHuman(ctx: RunContext, e: RecoveryNeeded, every: number): Promise<boolean> {
-    const { humanWaitMs: limit } = e.rule;
+    const { humanWaitMs: limit, reasonData, resumeScriptId } = e.rule;
+    const [key = '', ...path] = reasonData.trim().split('.');
+    const reason = key ? getPath(ctx.data?.get(key)?.value, path.join('.')) : undefined;
+    const message = reason === undefined || reason === null || reason === '' ? e.message : t(`${e.message}：${preview(reason)}`, `${e.message}: ${preview(reason)}`);
+    const how = resumeScriptId
+      ? t('看过后点「继续」就解除，接着执行', 'click "Resume" to clear it and carry on')
+      : t('在页面上处理完后自动继续，也可点「继续」', 'resumes automatically once handled on the page, or click "Resume"');
     this.log(
       'warn',
       t(
-        `${e.message}，已暂停等待人工处理${limit ? `（最长 ${duration(limit)}）` : ''}：在页面上处理完后自动继续，也可点「继续」`,
-        `${e.message}; paused for manual handling${limit ? ` (up to ${duration(limit)})` : ''}: resumes automatically once handled on the page, or click "Resume"`,
+        `${message}，已暂停等待人工处理${limit ? `（最长 ${duration(limit)}）` : ''}：${how}`,
+        `${message}; paused for manual handling${limit ? ` (up to ${duration(limit)})` : ''}: ${how}`,
       ),
     );
     this.pause(true);
-    this.setState({ error: t(`${e.message}（等待人工处理）`, `${e.message} (waiting for manual handling)`) });
+    this.setState({ error: t(`${message}（等待人工处理）`, `${message} (waiting for manual handling)`) });
     const root = this.levels[0]?.flow;
     this.deps.notify?.(t(`流程「${root?.name || root?.id || ''}」等待人工处理`, `Flow "${root?.name || root?.id || ''}" is waiting for manual handling`), e.ruleName);
     const gate = this.pauseGate;
@@ -761,6 +767,7 @@ export class FlowRunner {
         await Promise.race([gate?.promise, new Promise((r) => setTimeout(r, every))]);
         if (ctx.signal.aborted) throw new StopError();
         if (this.pauseGate !== gate) {
+          if (resumeScriptId) await this.runResumeScript(ctx, resumeScriptId);
           this.log('info', t('人工处理后继续执行', 'Resumed after manual handling'));
           return true;
         }
@@ -783,6 +790,19 @@ export class FlowRunner {
       }
     } finally {
       this.setState({ error: undefined });
+    }
+  }
+
+  /** 点了「继续」：运行规则指定的计算脚本清掉状态。出错只记日志，条件还成立会再次暂停 */
+  private async runResumeScript(ctx: RunContext, id: string): Promise<void> {
+    const script = ctx.config.scripts.find((s) => s.id === id && s.timing === 'compute');
+    try {
+      if (!script) throw new Error(t(`计算脚本不存在（${id}）`, `Compute script not found (${id})`));
+      if (!ctx.compute) throw new Error(t('计算脚本不可用', 'Compute scripts are unavailable'));
+      await ctx.compute(computeJob(ctx, script), 30_000, ctx.signal);
+    } catch (err) {
+      if (ctx.signal.aborted) throw new StopError();
+      this.log('error', t(`「继续」时运行的脚本出错：${(err as Error).message}`, `The script run on "Resume" failed: ${(err as Error).message}`));
     }
   }
 

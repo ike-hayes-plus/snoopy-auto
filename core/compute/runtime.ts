@@ -7,7 +7,7 @@
  * - lib(名称)：引用库脚本（同步求值，同一次运行内缓存；检测循环引用）。库脚本用 exports.x = … 或 return { … } 导出
  * - log / warn(...)：写执行日志
  * - set(数据名, 值, { ttl })：写运行数据
- * - highlight([{ name, text, color }], { ms })：在页面上短暂高亮组件，停留后渐隐（默认共 3 秒）；页面上没有的不显示
+ * - highlight([{ name, text, color }], { ms })：在页面上闪两下高亮组件再消失（默认共 4.2 秒）；页面上没有的不显示
  * - dataset(名称).list({ limit, where: { 字段: 值 }, fields: [字段] }) / get(id) / add(row) / update(id, patch)：读写持久数据集（返回 Promise）
  * - decide({ plan, reason, ... }) → { act: true, ... }；skip(reason) → { act: false, reason }
  * 返回值经 JSON 转换后交回主进程；出错时返回错误信息（Electron 的 executeJavaScript 会丢掉异常详情）。
