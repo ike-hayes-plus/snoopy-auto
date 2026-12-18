@@ -1,8 +1,10 @@
 /**
  * 主进程 ↔ 渲染进程契约。preload 按此暴露 window.api。
  */
+import type { Dashboard, DashboardQuery, DashboardStats } from './dashboard';
 import type { DatasetStats, StatsQuery } from './dataset-stats';
 import type { ComponentStatuses, OverlayEvent, PickMode } from './overlay';
+import type { ResearchQuery, ResearchState, ResearchView } from './research';
 import type { Lang } from './i18n';
 import type { AppConfig, BrowserSettings, PackInfo } from './types';
 
@@ -220,6 +222,16 @@ export interface AppApi {
   datasetRows(name: string, limit: number): Promise<DatasetRow[]>;
   /** 对数据集全部记录做统计 */
   datasetStats(name: string, query: StatsQuery): Promise<DatasetStats>;
+  /** 按包声明的看板对数据集全部记录计算 */
+  dashboardStats(spec: Dashboard, query: DashboardQuery): Promise<DashboardStats>;
+  /** 分析模式：打开后在隐藏页面里收集数据，可以同时运行流程 */
+  setResearch(on: boolean): Promise<void>;
+  getResearchState(): Promise<ResearchState>;
+  onResearchState(cb: (s: ResearchState) => void): () => void;
+  /** 研究库的汇总（含自己的意向、实盘）；没算完的会在后台接着算，算完推送一次状态 */
+  researchView(query: ResearchQuery): Promise<ResearchView>;
+  /** 导出全部原始数据为 CSV，返回保存的路径（取消为 null） */
+  exportResearch(): Promise<string | null>;
   /** 选择保存位置后导出；取消时返回 null */
   exportDataset(name: string): Promise<string | null>;
   clearDataset(name: string): Promise<void>;
@@ -304,6 +316,12 @@ export const IPC = {
   listDatasets: 'dataset:list',
   datasetRows: 'dataset:rows',
   datasetStats: 'dataset:stats',
+  dashboardStats: 'dataset:dashboard',
+  setResearch: 'research:set',
+  getResearchState: 'research:state',
+  researchView: 'research:view',
+  exportResearch: 'research:export',
+  evResearch: 'research:ev',
   exportDataset: 'dataset:export',
   clearDataset: 'dataset:clear',
   savePack: 'pack:save',

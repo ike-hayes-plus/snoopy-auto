@@ -18,7 +18,7 @@ it('记住登录：会话 Cookie 与 sessionStorage 关掉应用再开还在；�
   const base = demoConfig(fx.host);
   const config = { ...base, browser: { ...base.browser, antiDetect: true, url: `${fx.host}/index.html` } };
   const open = async () => {
-    const a = await _electron.launch({ executablePath: electronPath as unknown as string, args: [join(import.meta.dirname, '..')], env: appEnv({ DATA_DIR: dataDir }) });
+    const a = await _electron.launch({ executablePath: electronPath as unknown as string, args: [join(import.meta.dirname, '..'), `--user-data-dir=${join(dataDir, 'electron')}`], env: appEnv({ DATA_DIR: dataDir }) });
     const w = await a.firstWindow();
     await w.waitForFunction(() => 'api' in window);
     const call = (name: string, arg?: unknown) => w.evaluate(([n, x]) => (window as any).api[n as string](x), [name, arg]);

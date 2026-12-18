@@ -93,9 +93,11 @@ afterEach(async () => {
 
 const send = (msg: unknown) => session.page.evaluate((m) => (window as unknown as { ws: WebSocket }).ws.send(JSON.stringify(m)), msg);
 
-async function waitLog(s: string) {
-  for (const end = Date.now() + 8000; !text().includes(s); ) {
-    if (Date.now() > end) throw new Error(`等待日志「${s}」超时：\n${text()}`);
+/** 等第 n 步开始执行 */
+async function waitStep(n: number) {
+  const { id } = config.flows[0]!.steps[n - 1]!;
+  for (const end = Date.now() + 8000; runner.getState().stepStatuses[id] !== 'running'; ) {
+    if (Date.now() > end) throw new Error(`等待步骤 ${n} 开始超时：\n${text()}`);
     await new Promise((r) => setTimeout(r, 20));
   }
 }
@@ -104,20 +106,20 @@ it('WebSocket 数据驱动流程：只认新数据、跳过不满足的更新、
   // 步骤开始前已有的旧开局数据不算
   data.set('round', { id: 6, status: 'open', endsAt: Date.now() + 60_000 });
   const run = runner.start('f');
-  await waitLog('步骤 4「等新开局」 开始');
+  await waitStep(4);
   await new Promise((r) => setTimeout(r, 200));
-  expect(text()).not.toContain('数据「round」已更新');
+  expect(text()).not.toContain('收到数据「round」');
   await send({ type: 'newRound', id: 7, countdown: 3 });
 
-  await waitLog('步骤 10「等结算」 开始');
+  await waitStep(10);
   await send({ type: 'settle', id: 7, win: false }); // 不满足，继续等
   await send({ type: 'settle', id: 7, win: true });
   await run;
 
-  expect(text()).toContain('数据「round」已更新：{"id":7');
+  expect(text()).toContain('收到数据「round」{"id":7');
   expect(text()).toContain('已存入运行数据「copy」');
   expect(data.get('copy')?.value).toEqual({ id: 7 });
-  expect(text()).toContain('数据「settle」已更新：true（已取用删除）');
+  expect(text()).toContain('收到数据「settle」true（用完已删除）');
   expect(data.get('settle')).toBeUndefined();
   // 开局数据带失效时间
   expect(data.get('round')?.expiresAt).toBeGreaterThan(Date.now());
@@ -129,7 +131,7 @@ it('等待超时时说明原因；数据名不合法时提示', async () => {
     StepSchema.parse({ id: 'w', type: 'waitData', key: 'settle', path: 'win', op: 'equals', value: 'true', timeoutMs: 800 }),
   ]);
   const run = runner.start('f');
-  await waitLog('步骤 4');
+  await waitStep(4);
   await send({ type: 'settle', id: 1, win: false });
   await send({ type: 'bad' });
   await expect(run).rejects.toThrow(/数据「settle」已更新但不满足条件（当前值 false）/);

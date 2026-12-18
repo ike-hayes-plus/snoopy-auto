@@ -82,7 +82,7 @@ Add URLs, usernames, passwords and other variables under "Environment and variab
 - **Secret**: masked in the UI (click the eye to reveal) and stored encrypted locally (the key is `secret.key` in the data directory; copy it along with the data directory).
 - **Number**: numeric input with optional minimum and maximum.
 - **Select**: pick one of the listed options.
-- **Library**: pick one library from the script libraries whose names start with a given prefix (e.g. pick a run mode from all `Mode·…` libraries).
+- **Library**: pick one library from the script libraries whose names start with a given prefix (e.g. pick a run mode from all `Mode·…` libraries). The description of the selected library is shown below the control, taken from the comment at the top of its code; `{Timeout}` in that comment is replaced by the current value of the variable `Fast·Timeout` (or `Timeout` if there is none).
 
 All values are stored as strings; scripts convert them as needed. Compute scripts read variables on every run, so a change made while running takes effect in the next round (including the next round of a sub-flow).
 
@@ -289,7 +289,9 @@ The tool itself only provides general-purpose capabilities and isn't tied to any
 - **Entry frame**: which iframe level the pack's contents live in. Leave it empty when the platform opens the game page directly; when the game is embedded in an iframe on the platform, enter that iframe's selector. The pack's locators, page bindings and URL conditions are all relative to this level, so the same pack can serve both kinds of platform. When the entry frame isn't empty, the pack's "inject before page load" scripts are injected into all frames, and each script decides from the URL whether to take effect.
 - **Editing a pack**: click "Edit" next to a pack in "Manage". The left and right panels switch to that pack's contents, and you pick components and build flows just as in a scheme; click "Back to scheme" at the top to return.
 - **Datasets**: datasets declared by a pack are shared by all schemes that reference it, and each record notes which scheme wrote it (you can filter and group by the `_scheme` field in stats). A scheme's own datasets are still stored per scheme.
-- **Panel**: a pack can declare a control panel. Once referenced, the right panel gets a "Panel" tab where you can change variables, watch runtime data and stats, and start or stop. Variables changed on the panel are the scheme's variables of the same name.
+- **Panel**: a pack can declare a control panel. Once referenced, the right panel gets a "Panel" tab where you can change variables, watch runtime data and stats, and start or stop. If the pack declares a dashboard (`panel.dashboard`), today's summary appears at the top; click "Open dashboard" for win rate, cumulative curve, group comparison and recent records. Variables changed on the panel are the scheme's variables of the same name.
+- **Analysis mode**: when a referenced pack declares `research`, a switch appears next to Observe mode. While it is on, a hidden background page reads its messages without sending anything and stores the data in a local database with no limit. It shares the flow's login session, so both run at the same time. See how each plan does under "Analysis" in the dashboard; the data can be exported as CSV.
+- **Glossary**: a pack can define terms in `glossary` in `pack.json` (`[{ "term": …, "text": …, "group": … }]`). "More → Glossary" shows them together with pack variable descriptions, library option descriptions and the app's own terms, and is searchable.
 - **Issues**: missing packs, name conflicts and the like are shown next to the scheme name; before a run, only items this run will actually use are reported as errors.
 
 ## Multiple schemes

@@ -5,6 +5,7 @@
  * 这不是安全沙箱（vm 挡不住有意逃逸的代码，worker 线程有完整的 Node 能力），只防死循环拖住主线程；
  * 应用里的宿主是隔离的渲染进程。命令行只应运行信任的方案。
  */
+import { duration } from '../runner/context';
 import { Worker } from 'node:worker_threads';
 import { lang, t } from '../../shared/i18n';
 import { handleHostCall, type HostCallDeps } from './host-calls';
@@ -60,7 +61,7 @@ export class NodeComputeHost {
         reject(new Error(reason));
         this.kill();
       };
-      const timer = timeoutMs > 0 ? setTimeout(() => fail(t(`计算超时（${timeoutMs}ms），已结束计算线程`, `Compute timed out (${timeoutMs}ms); the compute thread was ended`)), timeoutMs) : null;
+      const timer = timeoutMs > 0 ? setTimeout(() => fail(t(`计算超时（${duration(timeoutMs)}），已结束计算线程`, `Compute timed out (${duration(timeoutMs)}); the compute thread was ended`)), timeoutMs) : null;
       const onAbort = () => fail(t('已停止', 'Stopped'));
       signal?.addEventListener('abort', onAbort, { once: true });
       this.jobs.set(id, {

@@ -76,6 +76,14 @@ export const fail = (reason: string): Probe<never> => ({ ok: false, reason });
 
 export class StepTimeoutError extends Error {}
 
+/** 时长的写法：1.5 秒、26 秒、2.3 分钟 */
+export const duration = (ms: number) => {
+  const tenth = (x: number) => Math.round(x * 10) / 10;
+  if (ms >= 60_000) return t(`${tenth(ms / 60_000)} 分钟`, `${tenth(ms / 60_000)} min`);
+  const s = ms < 10_000 ? tenth(ms / 1000) : Math.round(ms / 1000);
+  return t(`${s} 秒`, `${s}s`);
+};
+
 /**
  * 轮询直到 fn 返回 ok 或超时（timeoutMs = 0 不限时）。暂停期间不计入超时。
  * 超时抛出 StepTimeoutError，附带最后一次失败原因。
@@ -93,7 +101,7 @@ export async function poll<T>(
     const r = await fn();
     ctx.progress?.();
     if (r.ok) return r.value;
-    if (Date.now() >= deadline) throw new StepTimeoutError(t(`等待超时（${timeoutMs}ms）：${r.reason}`, `Timed out after ${timeoutMs}ms: ${r.reason}`));
+    if (Date.now() >= deadline) throw new StepTimeoutError(t(`等待超时（${duration(timeoutMs)}），${r.reason}`, `Timed out after ${duration(timeoutMs)}: ${r.reason}`));
     deadline += await sleep(ctx, intervalMs);
   }
 }

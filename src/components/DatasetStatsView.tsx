@@ -158,12 +158,13 @@ const W = 1000;
 const H = 220;
 const PAD = { l: 64, r: 16, t: 12, b: 24 };
 
-/** 累计曲线：单条线，0 基线；悬停显示第几条与累计值 */
-export function Curve({ points }: { points: { n: number; y: number }[] }) {
+/** 累计曲线：0 基线；悬停显示第几条与累计值。点里有 ref 时另画一条灰色虚线作参照 */
+export function Curve({ points, label: name = '', refLabel = '', unit = t('条', '') }: { points: { n: number; y: number; ref?: number }[]; label?: string; refLabel?: string; unit?: string }) {
   const svg = useRef<SVGSVGElement>(null);
   const [hover, setHover] = useState<number | null>(null);
   const maxN = points[points.length - 1]!.n || 1;
-  const ys = points.map((p) => p.y);
+  const hasRef = points[0]!.ref !== undefined;
+  const ys = points.flatMap((p) => (hasRef ? [p.y, p.ref!] : [p.y]));
   const lo = Math.min(0, ...ys);
   const hi = Math.max(0, ...ys);
   const span = hi - lo || 1;
@@ -179,11 +180,18 @@ export function Curve({ points }: { points: { n: number; y: number }[] }) {
     setHover(best);
   };
 
-  const tip = p && t(`第 ${p.n.toLocaleString('zh-CN')} 条：${num(p.y)}`, `Record ${p.n.toLocaleString('en-US')}: ${num(p.y)}`);
+  const tip = p && t(`第 ${p.n.toLocaleString('zh-CN')} ${unit}：${name}${name && ' '}${num(p.y)}`, `Record ${p.n.toLocaleString('en-US')}: ${name}${name && ' '}${num(p.y)}`) + (hasRef ? ` · ${refLabel} ${num(p.ref)}` : '');
   const tipW = tip ? tip.length * 7.5 + 16 : 0;
   const tipX = p ? (x(p.n) + 10 + tipW > W ? x(p.n) - 10 - tipW : x(p.n) + 10) : 0;
 
   return (
+    <>
+    {hasRef && (
+      <div className="mb-1 flex gap-4 text-[12px] text-slate-300">
+        <span className="inline-flex items-center gap-1.5"><svg width="18" height="4"><line x1="0" x2="18" y1="2" y2="2" stroke="#60a5fa" strokeWidth="2" /></svg>{name}</span>
+        <span className="inline-flex items-center gap-1.5"><svg width="18" height="4"><line x1="0" x2="18" y1="2" y2="2" stroke="#94a3b8" strokeWidth="2" strokeDasharray="5 4" /></svg>{refLabel}</span>
+      </div>
+    )}
     <svg ref={svg} viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label={t('累计曲线', 'Cumulative curve')} onMouseMove={onMove} onMouseLeave={() => setHover(null)}>
       <g fontSize="11" fill="#64748b">
         {[hi, 0, lo].filter((v, i, a) => a.indexOf(v) === i).map((v) => (
@@ -196,9 +204,10 @@ export function Curve({ points }: { points: { n: number; y: number }[] }) {
         ))}
         <text x={PAD.l} y={H - 6}>0</text>
         <text x={W - PAD.r} y={H - 6} textAnchor="end">
-          {t(`${maxN.toLocaleString('zh-CN')} 条`, `${maxN.toLocaleString('en-US')} record${maxN === 1 ? '' : 's'}`)}
+          {t(`${maxN.toLocaleString('zh-CN')} ${unit}`, `${maxN.toLocaleString('en-US')} record${maxN === 1 ? '' : 's'}`)}
         </text>
       </g>
+      {hasRef && <polyline fill="none" stroke="#94a3b8" strokeWidth="2" strokeDasharray="5 4" points={points.map((q) => `${x(q.n)},${y(q.ref!)}`).join(' ')} />}
       <polyline fill="none" stroke="#60a5fa" strokeWidth="2" strokeLinejoin="round" points={points.map((q) => `${x(q.n)},${y(q.y)}`).join(' ')} />
       {p && (
         <g pointerEvents="none">
@@ -211,5 +220,6 @@ export function Curve({ points }: { points: { n: number; y: number }[] }) {
         </g>
       )}
     </svg>
+    </>
   );
 }

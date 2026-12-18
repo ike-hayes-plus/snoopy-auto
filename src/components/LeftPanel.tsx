@@ -11,7 +11,7 @@ import { useStore } from '../store';
 import { BindingEditor, ConditionEditor, FramePathEditor, TargetSelect } from './editors';
 import { resolveAccount, variableNameIssue } from '../../shared/variables';
 import { Badge, Button, Card, Check, cx, Field, IconButton, Input, NumberInput, Section, Select, StatusBadge, Toggle } from './ui';
-import { PackBadge, ReadOnly, setPackVariable, VariableValue } from './packs-ui';
+import { LibraryNote, PackBadge, ReadOnly, setPackVariable, VariableValue } from './packs-ui';
 
 /** 展开状态：新采集/新建的条目自动展开 */
 function useExpanded(ids: string[]) {
@@ -109,14 +109,14 @@ function VariablesSection() {
               <div className="flex items-center gap-1.5">
                 <Input
                   className={cx(
-                    'w-[76px] shrink-0 px-1 text-slate-400 focus:bg-field',
+                    'w-[38%] max-w-[144px] shrink-0 truncate px-1 text-slate-400 focus:bg-field',
                     issue ? 'border-red-500/70 bg-field' : 'border-transparent bg-transparent hover:border-line',
                   )}
                   value={v.name}
                   placeholder={t('变量名', 'Name')}
                   aria-label={t('变量名', 'Variable name')}
                   aria-invalid={!!issue}
-                  title={issue ?? t('变量名，引用方式 {{变量名}}', 'Variable name, referenced as {{name}}')}
+                  title={issue ?? `${v.name}\n${t('变量名，引用方式 {{变量名}}', 'Variable name, referenced as {{name}}')}`.trim()}
                   onChange={(e) => set((x) => void (x.name = e.target.value))}
                 />
                 <VariableValue variable={v} view={view} value={v.value} masked={v.kind === 'secret' && !shown[v.id]} onChange={(value) => set((x) => void (x.value = value))} />
@@ -133,6 +133,7 @@ function VariablesSection() {
                 </IconButton>
               </div>
               <KindOptions v={v} set={set} />
+              <LibraryNote variable={v} view={view} />
               {issue && <p className="mt-0.5 px-1 text-[11px] text-red-400">{issue}</p>}
             </div>
           );
@@ -144,19 +145,22 @@ function VariablesSection() {
               {t('声明的变量（值存在方案里）', 'Declared variables (values stored in the scheme)')}
             </div>
             {g.vars.map((v) => (
-              <div key={v.id} className="flex items-center gap-1.5" title={v.description || undefined}>
-                <span className="w-[76px] shrink-0 truncate px-1 text-[12.5px] text-slate-400" title={v.description || v.name}>
-                  {v.name}
-                </span>
-                <VariableValue
-                  variable={v}
-                  view={view}
-                  label={t(`包变量 ${v.name}`, `Pack variable ${v.name}`)}
-                  value={v.value}
-                  masked={v.kind === 'secret' && !shown[v.id]}
-                  onChange={(value) => update((d) => setPackVariable(d, v, value))}
-                />
-                {v.kind === 'secret' ? reveal(v.id) : null}
+              <div key={v.id} className="space-y-1">
+                <div className="flex items-center gap-1.5" title={(v.kind !== 'library' && v.description) || undefined}>
+                  <span className="w-[38%] max-w-[144px] shrink-0 truncate px-1 text-[12.5px] text-slate-400" title={v.description ? `${v.name}\n${v.description}` : v.name}>
+                    {v.name}
+                  </span>
+                  <VariableValue
+                    variable={v}
+                    view={view}
+                    label={t(`包变量 ${v.name}`, `Pack variable ${v.name}`)}
+                    value={v.value}
+                    masked={v.kind === 'secret' && !shown[v.id]}
+                    onChange={(value) => update((d) => setPackVariable(d, v, value))}
+                  />
+                  {v.kind === 'secret' ? reveal(v.id) : null}
+                </div>
+                <LibraryNote variable={v} view={view} />
               </div>
             ))}
           </div>
@@ -236,7 +240,7 @@ function AccountsSection() {
                     const masked = v.kind === 'secret' && !shown[key];
                     return (
                       <div key={v.id} className="flex items-center gap-1.5">
-                        <span className="w-[76px] shrink-0 truncate px-1 text-[12.5px] text-slate-400" title={v.name}>
+                        <span className="w-[38%] max-w-[144px] shrink-0 truncate px-1 text-[12.5px] text-slate-400" title={v.name}>
                           {v.name || t('（未命名）', '(untitled)')}
                         </span>
                         <Input
@@ -758,7 +762,7 @@ export function LeftPanel() {
   // 编辑包时只显示包有的部分（账号、会话保持、对话框处理是方案的设置）
   const { editingPack } = useStore();
   return (
-    <aside className="flex w-[360px] shrink-0 flex-col overflow-y-auto border-r border-line bg-panel">
+    <aside className="flex max-w-[760px] min-w-[360px] grow-[1000] basis-[360px] flex-col overflow-y-auto border-r border-line bg-panel">
       <VariablesSection />
       {!editingPack && <AccountsSection />}
       <DomSection />

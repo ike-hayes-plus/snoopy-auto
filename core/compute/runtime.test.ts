@@ -37,7 +37,7 @@ describe('计算脚本运行时', () => {
 
   it('死循环超时结束线程，之后重建照常运行', async () => {
     const { job } = await setup();
-    await expect(job('while (true) {}', {}, {}, 300)).rejects.toThrow(/计算超时（300ms）/);
+    await expect(job('while (true) {}', {}, {}, 300)).rejects.toThrow(/计算超时（0.3 秒）/);
     expect(await job('return 1 + 1;')).toBe(2);
   });
 
@@ -101,8 +101,8 @@ describe('点击计划校验', () => {
   });
 
   it('决定不执行、计划为空时不点击', () => {
-    expect(plan({ act: false, reason: '无信号' })).toBe('决定不执行，不点击：无信号');
-    expect(plan({ act: true, plan: [] })).toBe('点击计划为空，不点击');
+    expect(plan({ act: false, reason: '无信号' })).toBe('决定不执行');
+    expect(plan({ act: true, plan: [] })).toBe('点击计划为空');
   });
 
   it('名称找不到或重复、次数不合法、总次数超限、格式不对时报错', () => {

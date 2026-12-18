@@ -1,0 +1,285 @@
+/**
+ * 看板：包在面板里声明字段，这里画出来。面板顶部一张“今天”的小卡，点开是大窗口：筛选、汇总、累计曲线、分组对比、明细。
+ */
+import { ChartLine, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import type { Dashboard, DashboardGroupRow, DashboardQuery, DashboardStats } from '../../shared/dashboard';
+import type { Research } from '../../shared/research';
+import { lang, t } from '../../shared/i18n';
+import { api } from '../lib/api';
+import { researchOf } from '../../shared/packs';
+import { useHidePage } from '../lib/hide-page';
+import { useStore } from '../store';
+import { Curve, Tile } from './DatasetStatsView';
+import { ResearchBody, researchStatus } from './ResearchBody';
+import { Button, cx, IconButton, Segmented, Select } from './ui';
+
+const locale = () => (lang() === 'en' ? 'en-US' : 'zh-CN');
+export const num = (v: number) => v.toLocaleString(locale(), { maximumFractionDigits: 2 });
+export const signed = (v: number) => (v > 0 ? `+${num(v)}` : num(v));
+const percent = (a: number, b: number) => (b ? `${((a / b) * 100).toFixed(1)}%` : '—');
+export const winRate = (s: { wins: number; losses: number }) => percent(s.wins, s.wins + s.losses);
+
+export const RANGES = ['today', '7d', '30d', 'all'] as const;
+export type Range = (typeof RANGES)[number];
+export const rangeLabel = (r: Range) => ({ today: t('今天', 'Today'), '7d': t('近 7 天', 'Last 7 days'), '30d': t('近 30 天', 'Last 30 days'), all: t('全部', 'All') })[r];
+/** 从当天零点往前数：近 7 天含今天 */
+export const sinceOf = (r: Range) => {
+  if (r === 'all') return null;
+  const d = new Date();
+  d.setHours(0, 0, 0, 0);
+  d.setDate(d.getDate() - { today: 0, '7d': 6, '30d': 29 }[r]);
+  return d.getTime();
+};
+
+/** 数据集有更新时重新计算；过了零点，“今天”在下一次更新时跟着变 */
+function useDashboard(spec: Dashboard, split: string, range: Range, filters: DashboardQuery['filters']) {
+  const { datasets } = useStore();
+  const info = datasets.find((d) => d.name === spec.dataset && !d.shadowedBy);
+  const [stats, setStats] = useState<DashboardStats | null>(null);
+  const [error, setError] = useState('');
+  const filterKey = JSON.stringify(filters);
+  useEffect(() => {
+    let live = true;
+    api()
+      .dashboardStats(spec, { split, since: sinceOf(range), filters })
+      .then((s) => live && (setStats(s), setError('')))
+      .catch((e: Error) => live && setError(e.message));
+    return () => void (live = false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [spec, split, range, filterKey, info?.rows, info?.updatedAt]);
+  return { stats, error };
+}
+
+function Today({ spec, split }: { spec: Dashboard; split: string }) {
+  const { stats, error } = useDashboard(spec, split, spec.time ? 'today' : 'all', {});
+  return (
+    <div className="flex gap-2 text-[12.5px] text-slate-300">
+      <span className="w-12 shrink-0 text-slate-400">{split}</span>
+      {error ? (
+        <span className="text-red-400">{error}</span>
+      ) : stats?.acted ? (
+        <span className="tabular-nums">{t(`${spec.acted}${stats.acted}${spec.unit} · 胜率 ${winRate(stats)} · ${signed(stats.value)}`, `${stats.acted} · win rate ${winRate(stats)} · ${signed(stats.value)}`)}</span>
+      ) : (
+        <span className="text-slate-500">{stats ? t('还没有', 'None yet') : ''}</span>
+      )}
+    </div>
+  );
+}
+
+export function DashboardCard({ spec }: { spec: Dashboard }) {
+  const { composition, research: state } = useStore();
+  const research = researchOf(composition.packs);
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="space-y-1.5 rounded-md border border-line bg-panel-2 p-2.5">
+      <div className="flex items-center">
+        <h3 className="text-[13px] font-semibold text-slate-200">{spec.time ? t('今天', 'Today') : spec.title}</h3>
+        <Button className="ml-auto h-6 px-2 text-[12px]" onClick={() => setOpen(true)}>
+          <ChartLine size={13} />
+          {t('查看看板', 'Open dashboard')}
+        </Button>
+      </div>
+      {spec.split.values.map((v) => (
+        <Today key={v} spec={spec} split={v} />
+      ))}
+      {research && (
+        <div className="flex gap-2 text-[12.5px] text-slate-300">
+          <span className="w-12 shrink-0 text-slate-400">{t('分析', 'Analysis')}</span>
+          <span className={state.on ? 'tabular-nums' : 'text-slate-500'}>{state.on ? researchStatus(state, research) : t('没有开启', 'Off')}</span>
+        </div>
+      )}
+      {open && <DashboardDialog spec={spec} research={research} onClose={() => setOpen(false)} />}
+    </div>
+  );
+}
+
+/** 分析数据的来源选项（不是记录里的分栏值，用空串区分） */
+const RESEARCH = '';
+
+function DashboardDialog({ spec, research, onClose }: { spec: Dashboard; research: Research | null; onClose(): void }) {
+  useHidePage();
+  const [split, setSplit] = useState(spec.split.values[0]!);
+  const [range, setRange] = useState<Range>('all');
+  const [filters, setFilters] = useState<Record<string, string>>({});
+  const tabs = [...(spec.time ? [t('按天', 'By day')] : []), ...spec.groups.map((g) => g.label)];
+  const [tab, setTab] = useState(0);
+  const { stats: s, error } = useDashboard(spec, split || spec.split.values[0]!, range, filters);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  const title = spec.title || t('看板', 'Dashboard');
+  const acted = spec.acted || t('参与', 'Acted');
+  const unit = spec.unit || t('条', ' records');
+  const groupRows = s && (spec.time ? [s.days, ...s.groups] : s.groups)[tab];
+
+  return (
+    <div className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-8" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div role="dialog" aria-modal="true" aria-label={title} className="flex h-full max-h-[900px] w-full max-w-[1100px] flex-col overflow-hidden rounded-lg border border-line bg-panel whitespace-normal shadow-2xl">
+        <div className="flex items-center gap-2 border-b border-line px-4 py-3">
+          <ChartLine size={16} className="shrink-0 text-blue-400" />
+          <h2 className="shrink-0 text-[15px] font-semibold text-slate-100">{title}</h2>
+          <IconButton className="ml-auto" title={t('关闭（Esc）', 'Close (Esc)')} onClick={onClose}>
+            <X size={16} />
+          </IconButton>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-2.5">
+          <Segmented value={split} onChange={setSplit} options={[...spec.split.values.map((v) => ({ value: v, label: v })), ...(research ? [{ value: RESEARCH, label: t('分析', 'Analysis') }] : [])]} />
+          {(spec.time || split === RESEARCH) && (
+            <Select aria-label={t('时间范围', 'Time range')} className="w-28" value={range} onChange={(e) => setRange(e.target.value as Range)}>
+              {RANGES.map((r) => (
+                <option key={r} value={r}>{rangeLabel(r)}</option>
+              ))}
+            </Select>
+          )}
+          {split !== RESEARCH && spec.filters.map((f) => {
+            const chosen = filters[f.field] ?? '';
+            const options = s?.options[f.field] ?? [];
+            return (
+              <Select key={f.field} aria-label={f.label} className="w-40" value={chosen} onChange={(e) => setFilters((x) => ({ ...x, [f.field]: e.target.value }))}>
+                <option value="">{t(`全部${f.label}`, `${f.label}: all`)}</option>
+                {/* 换了时间范围后选中的值可能不在里面：仍列出，免得看起来像没筛选 */}
+                {(chosen && !options.includes(chosen) ? [chosen, ...options] : options).map((v) => (
+                  <option key={v}>{v}</option>
+                ))}
+              </Select>
+            );
+          })}
+        </div>
+        {split === RESEARCH && research ? <ResearchBody spec={research} since={sinceOf(range)} /> : <div className="min-h-0 flex-1 space-y-5 overflow-auto p-4 text-[12px]">
+          {spec.note && <p className="text-slate-400">{spec.note}</p>}
+          {error && <p className="text-red-400">{error}</p>}
+          {s && (
+            <>
+              <div className="grid grid-cols-[repeat(auto-fill,minmax(132px,1fr))] gap-2">
+                <Tile title={t(`总${unit}数`, 'Total')} value={num(s.total)} />
+                <Tile title={t(`${acted}${unit}数`, acted)} value={num(s.acted)} />
+                <Tile title={t('赢 / 输 / 平', 'Won / lost / even')} value={`${num(s.wins)} / ${num(s.losses)} / ${num(s.ties)}`} />
+                <Tile title={t('胜率（不含平）', 'Win rate (excl. even)')} value={winRate(s)} />
+                <Tile title={t('净输赢', 'Net')} value={signed(s.value)} />
+                <Tile title={t(`${acted}额`, 'Amount')} value={num(s.amount)} />
+                <Tile title={t(`${acted}额（不含平）`, 'Amount (excl. even)')} value={num(s.decided)} />
+                {spec.bonus && s.bonus !== null && <Tile title={spec.bonus.label} value={num(s.bonus)} />}
+                {spec.bonus && s.bonus !== null && <Tile title={t(`净输赢（含${spec.bonus.label}）`, `Net (incl. ${spec.bonus.label})`)} value={signed(s.value + s.bonus)} />}
+                <Tile title={t('回报率', 'Return')} value={s.amount ? `${signed((s.value / s.amount) * 100)}%` : '—'} />
+                {s.expected !== null && <Tile title={t('预期输赢', 'Expected')} value={signed(s.expected)} />}
+                {s.expected !== null && <Tile title={t('运气（标准差）', 'Luck (std devs)')} value={s.z === null ? '—' : signed(s.z)} />}
+                <Tile title={t('最大回撤', 'Max drawdown')} value={num(s.maxDrawdown)} />
+                <Tile title={t('最长连赢 / 连输', 'Longest win / loss run')} value={`${s.longestWin} / ${s.longestLoss}`} />
+                {s.unsettled > 0 && <Tile title={t('没有结算', 'Unsettled')} value={num(s.unsettled)} />}
+              </div>
+
+              {s.curve.length > 1 && (
+                <section>
+                  <h3 className="mb-1 text-[13px] font-medium text-slate-200">{t('累计输赢', 'Cumulative net')}</h3>
+                  <Curve points={s.curve} refLabel={t('预期', 'Expected')} label={t('实际', 'Actual')} unit={unit} />
+                </section>
+              )}
+
+              {tabs.length > 0 && (
+                <section>
+                  <div className="mb-2 flex flex-wrap gap-1.5">
+                    {tabs.map((label, i) => (
+                      <Button key={label} aria-pressed={i === tab} className="h-7 px-2.5 text-[12px]" tone={i === tab ? 'primary' : 'default'} onClick={() => setTab(i)}>
+                        {label}
+                      </Button>
+                    ))}
+                  </div>
+                  <GroupTable bonus={spec.bonus?.label} rows={groupRows ?? []} name={tabs[tab]!} acted={`${acted}${t(unit, '')}`} />
+                </section>
+              )}
+
+              {(s.skipped > 0 || s.undecided > 0) && (
+                <section>
+                  <h3 className="mb-1.5 text-[13px] font-medium text-slate-200">{t(`没有${acted}的 ${s.skipped + s.undecided} ${unit}`, `Not acted on: ${s.skipped + s.undecided}`)}</h3>
+                  <ul className="space-y-1 text-slate-300">
+                    {s.reasons.map((r) => (
+                      <li key={r.key} className="flex gap-3">
+                        <span className="w-12 shrink-0 text-right font-mono">{num(r.count)}</span>
+                        <span>{r.key || t('没有记下理由', 'No reason recorded')}</span>
+                      </li>
+                    ))}
+                    {s.undecided > 0 && (
+                      <li className="flex gap-3">
+                        <span className="w-12 shrink-0 text-right font-mono">{num(s.undecided)}</span>
+                        <span>{t('只记录了结果，当时没有做决定', 'Only the result was recorded; no decision was made')}</span>
+                      </li>
+                    )}
+                  </ul>
+                </section>
+              )}
+
+              {spec.columns.length > 0 && s.recent.length > 0 && (
+                <section>
+                  <h3 className="mb-1.5 text-[13px] font-medium text-slate-200">{t(`最近 ${s.recent.length} ${unit}`, `Latest ${s.recent.length}`)}</h3>
+                  <Table head={spec.columns.map((c) => ({ label: c.label, right: c.format === 'number' || c.format === 'signed' }))} rows={s.recent.map((r) => r.map((v, i) => cell(v, spec.columns[i]!.format)))} />
+                </section>
+              )}
+            </>
+          )}
+        </div>}
+      </div>
+    </div>
+  );
+}
+
+const cell = (v: unknown, format: Dashboard['columns'][number]['format']) => {
+  if (v === null || v === undefined || v === '') return '—';
+  if (typeof v !== 'number') return typeof v === 'string' ? v : JSON.stringify(v);
+  if (format === 'time') return new Date(v).toLocaleString(locale(), { hour12: false });
+  return format === 'signed' ? signed(v) : format === 'number' ? num(v) : String(v);
+};
+
+function GroupTable({ rows, name, acted, bonus }: { bonus?: string; rows: DashboardGroupRow[]; name: string; acted: string }) {
+  if (!rows.length) return <p className="text-slate-500">{t('这个范围内还没有。', 'None in this range yet.')}</p>;
+  const expected = rows.some((r) => r.expected !== null);
+  const extra = !!bonus && rows.some((r) => r.bonus !== null);
+  const head = [name, acted, t('赢', 'Won'), t('输', 'Lost'), t('平', 'Even'), t('胜率', 'Win rate'), t('投入', 'Amount'), t('净输赢', 'Net'), ...(extra ? [t(`含${bonus}`, `Incl. ${bonus}`)] : []), ...(expected ? [t('预期', 'Expected')] : []), t('回报率', 'Return')];
+  return (
+    <Table
+      head={head.map((label, i) => ({ label, right: i > 0 }))}
+      rows={rows.map((r) => [
+        r.key || t('（空）', '(empty)'),
+        num(r.acted),
+        num(r.wins),
+        num(r.losses),
+        num(r.ties),
+        winRate(r),
+        num(r.amount),
+        signed(r.value),
+        ...(extra ? [r.bonus === null ? '—' : signed(r.value + r.bonus)] : []),
+        ...(expected ? [r.expected === null ? '—' : signed(r.expected)] : []),
+        r.amount ? `${signed((r.value / r.amount) * 100)}%` : '—',
+      ])}
+    />
+  );
+}
+
+export function Table({ head, rows }: { head: { label: string; right: boolean }[]; rows: string[][] }) {
+  return (
+    <div className="max-h-[320px] overflow-auto rounded-md border border-line">
+      <table className="w-full border-collapse whitespace-nowrap">
+        <thead className="sticky top-0 bg-panel-2 text-slate-400">
+          <tr>
+            {head.map((h, i) => (
+              <th key={i} className={cx('px-2.5 py-1.5 font-medium', h.right ? 'text-right' : 'text-left')}>{h.label}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody className="text-slate-200 tabular-nums">
+          {rows.map((r, k) => (
+            <tr key={k} className="border-t border-line/50 hover:bg-white/5">
+              {r.map((v, i) => (
+                <td key={i} className={cx('px-2.5 py-1 select-text', head[i]!.right && 'text-right')}>{v}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}

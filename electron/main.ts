@@ -72,6 +72,7 @@ async function createWindow(): Promise<void> {
     componentStatus: (s) => send(IPC.evComponentStatus, s),
     runtimeData: (entries) => send(IPC.evRuntimeData, entries),
     datasets: (list) => send(IPC.evDatasets, list),
+    research: (s) => send(IPC.evResearch, s),
     packs: (list) => send(IPC.evPacks, list),
   });
   const updater = new Updater(dataDir, (s) => send(IPC.evUpdateState, s), (level, message) => logs.write({ time: Date.now(), level, message }));

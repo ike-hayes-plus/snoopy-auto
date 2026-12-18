@@ -46,6 +46,8 @@ async function sealPage(page: Page, mask: FingerprintMask): Promise<Disposable |
   return handle;
 }
 
+const SIDE_TIMEOUT_MS = 10_000;
+
 /** H5 触摸点数：与真机一致（Playwright hasTouch 只给 1） */
 const MOBILE_TOUCH_POINTS = 5;
 
@@ -79,6 +81,32 @@ async function applyRegion(cdp: CDPSession, region: Region): Promise<void> {
   await cdp.send('Emulation.setLocaleOverride', region.locale ? { locale: region.locale } : {});
 }
 
+/** 同一浏览器、同一登录状态下另开的页面：身份与主页面一致，不显示、不碰主页面 */
+export interface SidePage {
+  readonly page: Page;
+  /** 页面级的 binding 与注入代码都挂好之后调用，同 BrowserSession.seal */
+  seal(): Promise<void>;
+  close(): Promise<void>;
+}
+
+/** 内嵌页面的视口、屏幕与触摸；scale 为显示缩放 */
+async function setScreen(cdp: CDPSession, settings: BrowserSettings, device: ReturnType<typeof mobileProfile> | null, scale: number): Promise<void> {
+  const h5 = settings.pageMode === 'h5';
+  const { width, height } = settings.viewport;
+  await cdp.send('Emulation.setDeviceMetricsOverride', {
+    width,
+    height,
+    deviceScaleFactor: device?.deviceScaleFactor ?? 0,
+    mobile: h5,
+    scale,
+    // 反检测时 screen 报机型的屏幕（自定义 / 自适应视口时不再等于视口）
+    ...(settings.antiDetect && device ? { screenWidth: device.screen.width, screenHeight: device.screen.height } : {}),
+    // 手机竖屏时屏幕方向也要是竖屏，否则与尺寸矛盾
+    screenOrientation: h5 ? (height >= width ? { type: 'portraitPrimary', angle: 0 } : { type: 'landscapePrimary', angle: 90 }) : undefined,
+  });
+  await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: h5, maxTouchPoints: h5 ? MOBILE_TOUCH_POINTS : undefined });
+}
+
 export interface BrowserSession {
   readonly kind: BrowserSettings['kind'];
   readonly page: Page;
@@ -97,6 +125,7 @@ export interface BrowserSession {
   setRegion(region: Region): Promise<void>;
   /** 页面级的 binding 与注入代码都挂好之后调用（每个新页面一次）：开了反检测时把它们留在 window 上的痕迹收起 */
   seal(): Promise<void>;
+  openSide(): Promise<SidePage>;
   close(): Promise<void>;
 }
 
@@ -274,6 +303,23 @@ class ChromeSession implements BrowserSession {
     await sealPage(this.page, this.mask);
   }
 
+  /** 单独开一个窗口、不抢前台：在同一窗口开标签页会把主页面挤到后台 */
+  async openSide(): Promise<SidePage> {
+    const context = this.page.context();
+    const { targetInfo } = await (await this.prepare(this.page)).send('Target.getTargetInfo');
+    const cdp = await this.browser.newBrowserCDPSession();
+    try {
+      const [page] = await Promise.all([
+        context.waitForEvent('page', { timeout: SIDE_TIMEOUT_MS }),
+        cdp.send('Target.createTarget', { url: 'about:blank', browserContextId: targetInfo.browserContextId, newWindow: true, background: true }),
+      ]);
+      await this.prepare(page);
+      return { page, seal: async () => void (await sealPage(page, this.mask)), close: () => page.close({ runBeforeUnload: false }).catch(() => undefined) };
+    } finally {
+      await cdp.detach().catch(() => undefined);
+    }
+  }
+
   async close(): Promise<void> {
     await this.browser.close().catch(() => undefined);
     this.workers.close();
@@ -297,7 +343,13 @@ export interface EmbeddedTarget {
    * 主进程操作内嵌视图：崩溃后重新加载、卡死时强制结束渲染进程；
    * 按身份设置请求附带的 Client Hints 请求头（Electron 不会按身份自动发送，也不响应 Accept-CH）
    */
-  view: { reload(): Promise<void>; forceCrash(): void; setClientHints(identity: BrowserIdentity): void };
+  view: {
+    reload(): Promise<void>;
+    forceCrash(): void;
+    setClientHints(identity: BrowserIdentity): void;
+    /** 在同一存储分区开一个不显示的窗口（空白页），返回关闭它的函数 */
+    openHidden(size: { width: number; height: number }): Promise<() => void>;
+  };
 }
 
 interface Connection {
@@ -400,21 +452,9 @@ export class EmbeddedSession implements BrowserSession {
   async emulate(settings: BrowserSettings, scale: number): Promise<void> {
     this.emulation = { settings, scale };
     const h5 = settings.pageMode === 'h5';
-    const { width, height } = settings.viewport;
     const device = h5 ? mobileProfile(settings, this.target.chromeVersion) : null;
-    await this.cdp.send('Emulation.setDeviceMetricsOverride', {
-      width,
-      height,
-      deviceScaleFactor: device?.deviceScaleFactor ?? 0,
-      mobile: h5,
-      scale,
-      // 反检测时 screen 报机型的屏幕（自定义 / 自适应视口时不再等于视口）
-      ...(settings.antiDetect && device ? { screenWidth: device.screen.width, screenHeight: device.screen.height } : {}),
-      // 手机竖屏时屏幕方向也要是竖屏，否则与尺寸矛盾
-      screenOrientation: h5 ? (height >= width ? { type: 'portraitPrimary', angle: 0 } : { type: 'landscapePrimary', angle: 90 }) : undefined,
-    });
+    await setScreen(this.cdp, settings, device, scale);
     this.pointerScale = scale;
-    await this.cdp.send('Emulation.setTouchEmulationEnabled', { enabled: h5, maxTouchPoints: h5 ? MOBILE_TOUCH_POINTS : undefined });
     // 让用户在内嵌视图里的鼠标操作也按触摸处理（与 DevTools 设备模式一致）
     this.h5 = h5;
     await this.applyMouseAsTouch();
@@ -474,6 +514,26 @@ export class EmbeddedSession implements BrowserSession {
       if (this.sealed === entry) this.sealed = null;
       throw e;
     });
+  }
+
+  /** 走主页面的同一条调试连接：另开连接会附加到主页面上，让它的身份覆盖失效 */
+  async openSide(): Promise<SidePage> {
+    if (!this.emulation) throw new Error(t('浏览器还没准备好', 'The browser is not ready yet'));
+    const { settings } = this.emulation;
+    const [page, closeWindow] = await Promise.all([this.page.context().waitForEvent('page', { timeout: SIDE_TIMEOUT_MS }), this.target.view.openHidden(settings.viewport)]);
+    try {
+      const cdp = await page.context().newCDPSession(page); // 一直挂着，断开后覆盖即失效
+      const identity = this.identityOf(settings);
+      await setScreen(cdp, settings, settings.pageMode === 'h5' ? mobileProfile(settings, this.target.chromeVersion) : null, 1);
+      await setIdentity(cdp, identity, this.region);
+      await applyRegion(cdp, this.region);
+      const mask = stealthMask(settings, identity, this.target.seed);
+      if (mask.stealth) await page.addInitScript(maskFingerprint, mask);
+      return { page, seal: async () => void (await sealPage(page, mask)), close: async () => closeWindow() };
+    } catch (e) {
+      closeWindow();
+      throw e;
+    }
   }
 
   private identityOf(settings: BrowserSettings): BrowserIdentity {

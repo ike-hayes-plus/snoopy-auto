@@ -1,0 +1,57 @@
+import { describe, expect, it } from 'vitest';
+import { DashboardQuerySchema, DashboardSchema, dashboardStats } from './dashboard';
+
+const spec = DashboardSchema.parse({
+  dataset: 'd', time: 'at', value: 'net', amount: 'cost', expected: 'ev', variance: 'var', reason: 'why',
+  split: { field: 'mode', values: ['模拟', '实盘'] },
+  bonus: { field: 'back', label: '返利' },
+  filters: [{ field: 'plan', label: '方案' }],
+  groups: [{ label: '方案', field: 'plan' }, { label: '品种', field: 'name', list: 'items' }],
+  columns: [{ label: '时间', field: 'at', format: 'time' }, { label: '内容', field: 'items', items: ['name', 'cost'] }],
+});
+const day = (d: number, h = 12) => new Date(2026, 0, d, h).getTime();
+const row = (at: number, net: number | null, o: object = {}) => ({ at, mode: '模拟', plan: 'a', cost: 10, net, ev: -1, var: 100, back: net ? 0.5 : 0, items: [{ name: 'x', cost: 10, net }], ...o });
+const rows = [
+  row(day(1), 10),
+  row(day(1, 13), 0),
+  row(day(1, 14), 20, { plan: 'b', items: [{ name: 'x', cost: 5, net: 30 }, { name: 'y', cost: 5, net: -10 }] }),
+  row(day(2), -10),
+  row(day(2, 13), -10),
+  row(day(2, 14), null), // 没结算
+  { at: day(2, 15), mode: '模拟', cost: 0, why: '没信号', plan: 'a' },
+  { at: day(2, 16), plan: '' }, // 没有决定
+  row(day(2, 17), 500, { mode: '实盘' }),
+];
+const run = (q: object = {}) => dashboardStats(rows, spec, DashboardQuerySchema.parse({ split: '模拟', ...q }));
+
+describe('看板', () => {
+  it('条数、赢输、合计、连赢连输、与预期之差；不同的 split 不混在一起', () => {
+    const s = run();
+    expect(s).toMatchObject({ total: 9, undecided: 1, acted: 6, skipped: 1, unsettled: 1, wins: 2, losses: 2, ties: 1, amount: 50, decided: 40, bonus: 2, value: 10, expected: -5, maxDrawdown: 20, longestWin: 2, longestLoss: 2 });
+    expect(s.z).toBeCloseTo(15 / Math.sqrt(500));
+    expect(s.curve).toEqual([[0, 0, 0], [1, 10, -1], [2, 10, -2], [3, 30, -3], [4, 20, -4], [5, 10, -5]].map(([n, y, ref]) => ({ n, y, ref })));
+    expect(s.reasons).toEqual([{ key: '没信号', count: 1 }]);
+    expect(run({ split: '实盘' })).toMatchObject({ total: 9, acted: 1, value: 500 });
+  });
+
+  it('分组：按天（新的在前）、按字段、按数组里的每一项', () => {
+    const s = run();
+    expect(s.days.map((d) => [d.key, d.acted, d.value, d.expected, d.bonus])).toEqual([['2026-01-02', 3, -20, -2, 1], ['2026-01-01', 3, 30, -3, 1]]);
+    expect(s.groups[1]![0]!.bonus).toBeNull();
+    expect(s.groups[0]!.map((g) => [g.key, g.acted, g.value])).toEqual([['a', 5, -10], ['b', 1, 20]]);
+    expect(s.groups[1]!.map((g) => [g.key, g.acted, g.wins, g.losses, g.value, g.expected])).toEqual([['x', 6, 2, 2, 20, null], ['y', 1, 0, 1, -10, null]]);
+  });
+
+  it('时间与字段筛选；明细新的在前；没有记录时都是 0', () => {
+    expect(run({ since: day(2, 0) })).toMatchObject({ total: 6, acted: 3, value: -20, options: { plan: ['a'] } });
+    const b = run({ filters: { plan: 'b' } });
+    expect(b).toMatchObject({ total: 1, value: 20, options: { plan: ['a', 'b'] }, recent: [[day(1, 14), 'x 5、y 5']] });
+    expect(dashboardStats([], spec, { split: '模拟', since: null, filters: {} })).toMatchObject({ total: 0, acted: 0, value: 0, z: null, curve: [{ n: 0, y: 0, ref: 0 }], days: [], recent: [] });
+  });
+
+  it('曲线抽样后仍含最后一点', () => {
+    const s = dashboardStats(Array.from({ length: 3001 }, (_, i) => row(i, 1)), spec, { split: '模拟', since: null, filters: {} });
+    expect(s.curve.length).toBeLessThanOrEqual(401);
+    expect(s.curve.at(-1)).toMatchObject({ n: 3001, y: 3001 });
+  });
+});

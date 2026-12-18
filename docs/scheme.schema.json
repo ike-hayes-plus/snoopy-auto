@@ -413,6 +413,170 @@
                 "default": "",
                 "type": "string"
               },
+              "dashboard": {
+                "type": "object",
+                "properties": {
+                  "title": {
+                    "default": "",
+                    "type": "string"
+                  },
+                  "note": {
+                    "default": "",
+                    "type": "string"
+                  },
+                  "dataset": {
+                    "type": "string"
+                  },
+                  "unit": {
+                    "default": "",
+                    "type": "string"
+                  },
+                  "acted": {
+                    "default": "",
+                    "type": "string"
+                  },
+                  "time": {
+                    "default": "",
+                    "type": "string"
+                  },
+                  "value": {
+                    "type": "string"
+                  },
+                  "amount": {
+                    "type": "string"
+                  },
+                  "expected": {
+                    "default": "",
+                    "type": "string"
+                  },
+                  "variance": {
+                    "default": "",
+                    "type": "string"
+                  },
+                  "bonus": {
+                    "type": "object",
+                    "properties": {
+                      "field": {
+                        "type": "string"
+                      },
+                      "label": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "field",
+                      "label"
+                    ]
+                  },
+                  "reason": {
+                    "default": "",
+                    "type": "string"
+                  },
+                  "split": {
+                    "type": "object",
+                    "properties": {
+                      "field": {
+                        "type": "string"
+                      },
+                      "values": {
+                        "minItems": 1,
+                        "type": "array",
+                        "items": {
+                          "$ref": "#/$defs/__schema29"
+                        }
+                      }
+                    },
+                    "required": [
+                      "field",
+                      "values"
+                    ]
+                  },
+                  "filters": {
+                    "default": [],
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "field": {
+                          "type": "string"
+                        },
+                        "label": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "field",
+                        "label"
+                      ]
+                    }
+                  },
+                  "groups": {
+                    "default": [],
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "label": {
+                          "type": "string"
+                        },
+                        "field": {
+                          "type": "string"
+                        },
+                        "list": {
+                          "default": "",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "label",
+                        "field"
+                      ]
+                    }
+                  },
+                  "columns": {
+                    "default": [],
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "label": {
+                          "type": "string"
+                        },
+                        "field": {
+                          "type": "string"
+                        },
+                        "items": {
+                          "default": [],
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "format": {
+                          "default": "text",
+                          "type": "string",
+                          "enum": [
+                            "text",
+                            "time",
+                            "number",
+                            "signed"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "label",
+                        "field"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "dataset",
+                  "value",
+                  "amount",
+                  "split"
+                ]
+              },
               "sections": {
                 "default": [],
                 "type": "array",
@@ -457,6 +621,14 @@
                             "items": {
                               "type": "string"
                             }
+                          },
+                          "big": {
+                            "default": false,
+                            "type": "boolean"
+                          },
+                          "grid": {
+                            "default": false,
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -551,6 +723,177 @@
                   ]
                 }
               }
+            }
+          },
+          "research": {
+            "type": "object",
+            "properties": {
+              "store": {
+                "type": "string",
+                "pattern": "^[a-z0-9][a-z0-9-]{0,39}$"
+              },
+              "vendor": {
+                "type": "string",
+                "minLength": 1
+              },
+              "title": {
+                "default": "",
+                "type": "string"
+              },
+              "note": {
+                "default": "",
+                "type": "string"
+              },
+              "units": {
+                "default": {},
+                "type": "object",
+                "properties": {
+                  "source": {
+                    "default": "",
+                    "type": "string"
+                  },
+                  "series": {
+                    "default": "",
+                    "type": "string"
+                  },
+                  "item": {
+                    "default": "",
+                    "type": "string"
+                  }
+                }
+              },
+              "messages": {
+                "type": "string",
+                "minLength": 1
+              },
+              "fields": {
+                "minItems": 1,
+                "maxItems": 20,
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/__schema30"
+                }
+              },
+              "parse": {
+                "default": "",
+                "type": "string",
+                "ref": "script"
+              },
+              "link": {
+                "default": "",
+                "type": "string",
+                "ref": "script"
+              },
+              "ready": {
+                "default": "",
+                "type": "string",
+                "ref": "script"
+              },
+              "sweep": {
+                "default": "",
+                "type": "string",
+                "ref": "script"
+              },
+              "intervalMs": {
+                "default": 90000,
+                "type": "integer",
+                "minimum": 1000,
+                "maximum": 9007199254740991
+              },
+              "silentMs": {
+                "default": 90000,
+                "type": "integer",
+                "minimum": 5000,
+                "maximum": 9007199254740991
+              },
+              "score": {
+                "default": "",
+                "type": "string",
+                "ref": "script"
+              },
+              "scoreVars": {
+                "default": [],
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "kinds": {
+                "default": [],
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "match": {
+                      "default": "",
+                      "$ref": "#/$defs/__schema31"
+                    },
+                    "base": {
+                      "default": false,
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ]
+                }
+              },
+              "kindsLabel": {
+                "default": "",
+                "type": "string"
+              },
+              "records": {
+                "type": "object",
+                "properties": {
+                  "dataset": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "read": {
+                    "default": "",
+                    "type": "string",
+                    "ref": "script"
+                  }
+                },
+                "required": [
+                  "dataset"
+                ]
+              }
+            },
+            "required": [
+              "store",
+              "vendor",
+              "messages",
+              "fields"
+            ]
+          },
+          "glossary": {
+            "default": [],
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "term": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "text": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "group": {
+                  "default": "",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "term",
+                "text"
+              ]
             }
           }
         },
@@ -2332,6 +2675,16 @@
       "required": [
         "id"
       ]
+    },
+    "__schema29": {
+      "type": "string"
+    },
+    "__schema30": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,39}$"
+    },
+    "__schema31": {
+      "type": "string"
     }
   }
 }

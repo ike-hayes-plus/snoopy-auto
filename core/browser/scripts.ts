@@ -21,6 +21,7 @@ import type { LogLevel } from '../../shared/ipc';
 import { t } from '../../shared/i18n';
 import type { UserScript } from '../../shared/types';
 import { MAX_LIST, type Datasets } from '../datasets';
+import { duration } from '../runner/context';
 import { resolveFrame } from '../runner/targets';
 import type { RuntimeData } from '../runtime-data';
 import { RAW_PIXELS } from './fingerprint-mask';
@@ -114,7 +115,7 @@ async function framesFor(page: Page, s: UserScript): Promise<Frame[]> {
 function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
   if (ms <= 0) return p;
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(t(`${what}超时（${ms}ms）`, `${what} timed out (${ms}ms)`))), ms);
+    const timer = setTimeout(() => reject(new Error(t(`${what}超时（${duration(ms)}）`, `${what} timed out (${duration(ms)})`))), ms);
     p.then(
       (v) => (clearTimeout(timer), resolve(v)),
       (e) => (clearTimeout(timer), reject(e)),

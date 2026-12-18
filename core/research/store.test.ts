@@ -1,0 +1,148 @@
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { expect, it } from 'vitest';
+import type { ResearchRecord } from '../../shared/research';
+import { syncRecords } from './records';
+import { ResearchStore, type Cell } from './store';
+
+const FIELDS = ['result', 'point'];
+const seq = (s: string): Cell[][] => [...s].map((c, i) => [c, i]);
+const ALL = { since: null, vendor: '', source: '', kind: '' };
+const items = (s: ResearchStore) => [...s.lines()].slice(1).map((r) => `${r[2]}#${r[3]}.${r[4]}=${r[6]}`);
+
+it('滚走期间的条目补得上；同一份重复来不会重复存；接不上就是新的一条', () => {
+  const s = new ResearchStore(':memory:', FIELDS);
+  expect(s.take('V', [{ code: 'a', seq: seq('BPB'), live: false }], 1)).toBe(3);
+  expect(s.take('V', [{ code: 'a', seq: seq('BPB'), live: false }], 2)).toBe(0);
+  expect(s.take('V', [{ code: 'a', seq: seq('BPBPPT'), live: false }], 3)).toBe(3);
+  expect(s.take('V', [{ code: 'a', seq: seq('P'), live: false }, { code: 'b', seq: seq('T'), live: true }], 4)).toBe(2);
+  expect(items(s)).toEqual(['a#1.1=B', 'a#1.2=P', 'a#1.3=B', 'a#1.4=P', 'a#1.5=P', 'a#1.6=T', 'a#2.1=P', 'b#3.1=T']);
+  expect([...s.lines()][6]![8]).toBe(1); // 换的时候没在看：结尾可能缺
+  expect(s.totals()).toEqual({ sources: 2, series: 3, items: 8 });
+});
+
+it('实时看到换了新的一条：上一条标为完整；隔太久回来不当作同一条', () => {
+  const s = new ResearchStore(':memory:', FIELDS);
+  s.take('V', [{ code: 'a', seq: seq('BP'), live: true }], 1);
+  s.take('V', [{ code: 'a', seq: [], live: true }], 2);
+  s.take('V', [{ code: 'a', seq: seq('B'), live: true }], 3);
+  expect([...s.lines()].slice(1).map((r) => [r[3], r[8]])).toEqual([[1, 0], [1, 0], [2, 0]]);
+  s.take('V', [{ code: 'a', seq: seq('BB'), live: false }], 3 + 4 * 3600_000);
+  expect(s.totals().series).toBe(3);
+});
+
+it('重新打开后接着同一条；新加的字段自动补列', () => {
+  const file = join(mkdtempSync(join(tmpdir(), 'research-')), 'x.db');
+  const a = new ResearchStore(file, FIELDS);
+  a.take('V', [{ code: 'a', seq: seq('BP'), live: true }], 1);
+  a.close();
+  const b = new ResearchStore(file, [...FIELDS, 'extra']);
+  expect(b.take('V', [{ code: 'a', seq: [['B', 0, 1], ['P', 1, 1], ['T', 2, 9]], live: true }], 2)).toBe(1);
+  expect([...b.lines()].map((r) => r[8])).toEqual(['extra', null, null, 9]);
+  b.close();
+});
+
+it('评分：只算新增和变长的；误差按序列算；换版本先存下结论再重算', () => {
+  const s = new ResearchStore(':memory:', FIELDS);
+  s.useVersion('1', '一');
+  s.take('V', ['a', 'b', 'c', 'd'].map((code) => ({ code, seq: seq('BP'), live: true })), 1);
+  expect(s.toScore(10)).toEqual([]); // 还不知道名称
+  s.setNames('V', { a: '甲', b: '乙', c: '丙', d: '丁' });
+  const todo = s.toScore(10);
+  expect(todo[0]).toEqual({ id: 1, name: '甲', vendor: 'V', kind: '', items: [['B', 0], ['P', 1]] });
+  s.saveScores(todo.map((x, i) => ({ id: x.id, count: 2, scores: i === 3 ? [] : [['跟', 2, 1, 1, 100, [10, -20, 4][i]!, -1]] })));
+  expect(s.toScore(10)).toEqual([]);
+  const r = s.report(ALL);
+  expect(r).toMatchObject({ sources: 4, series: 4, items: 8, pending: 0, vendors: ['V'] });
+  const row = r.rows[0]!;
+  expect(row).toMatchObject({ name: '跟', acted: 6, wins: 3, losses: 3, value: -6, per100: -2, expected: -1, firstHalf: 10, secondHalf: -8 });
+  // 残差 12、-18、6：√(504·3/2)/300·196
+  expect(row.margin).toBeCloseTo((196 * Math.sqrt(756)) / 300, 6);
+  expect(s.report({ ...ALL, source: '甲' }).rows[0]).toMatchObject({ value: 10, margin: null });
+  expect(s.report({ ...ALL, since: 2 }).series).toBe(0);
+
+  s.take('V', [{ code: 'a', seq: seq('BPT'), live: true }], 2);
+  expect(s.toScore(10).map((x) => x.id)).toEqual([1]);
+  s.useVersion('1', '一');
+  expect(s.saved()).toEqual([]);
+  s.useVersion('2', '二');
+  expect(s.saved()).toMatchObject([{ params: '一', report: { rows: [{ name: '跟', value: -6 }] } }]);
+  expect(s.toScore(10)).toHaveLength(4);
+});
+
+const rec = (id: string, road: string, at: number, act: Partial<ResearchRecord['act'] & object> | null = null, detail: Cell = null): ResearchRecord => ({
+  id, vendor: 'V', code: 'a', name: '甲', at, group: '', road: [...road].map((c) => (c === '?' ? null : c)), index: road.length || null, values: [road.at(-1) ?? null, detail],
+  act: act && { mode: '实盘', plan: '跟', amount: 50, value: 50, expected: -1, ...act },
+});
+const MIN = 60_000;
+
+it('自己的记录和收集到的是同一条：只留一份，补上细节；谁先谁后都一样', () => {
+  const s = new ResearchStore(':memory:', FIELDS);
+  const T = 1e12;
+  s.take('V', [{ code: 'a', seq: [['B', null], ['P', null]], live: false }], T);
+  expect(s.record([rec('1', 'BP', T - 1000, {}, 7)])).toBe(0); // 已经有了
+  expect(s.record([rec('2', 'BPB', T + MIN, {}, 8)])).toBe(1); // 记录先到
+  expect(s.take('V', [{ code: 'a', seq: [['B', null], ['P', null]], live: true }], T + MIN + 500)).toBe(0); // 稍早的消息晚到
+  expect(s.take('V', [{ code: 'a', seq: [['B', null], ['P', null], ['B', null], ['T', null]], live: true }], T + 2 * MIN)).toBe(1);
+  expect(s.totals()).toEqual({ sources: 1, series: 1, items: 4 });
+  expect([...s.lines()].slice(1).map((r) => [...r.slice(6, 8), r[9], r[12]])).toEqual([['B', null, null, null], ['P', 7, '实盘', 50], ['B', 8, '实盘', 50], ['T', null, null, null]]);
+  expect(s.record([rec('2', 'BPB', T + MIN, { value: -50 }, 8)])).toBe(0); // 结算后再同步一次
+  expect([...s.lines()][3]![12]).toBe(-50);
+  s.record([rec('2', '', T + MIN, { value: -40 })]); // 这次没带走势：仍是原来那一条
+  expect([...s.lines()][3]![12]).toBe(-40);
+});
+
+it('换了新的一条后走势碰巧一样：不并进旧的；旧的没看到结尾时用记录补上', () => {
+  const s = new ResearchStore(':memory:', FIELDS);
+  const T = 1e12;
+  s.take('V', [{ code: 'a', seq: seq('BPBP'), live: true }], T);
+  expect(s.record([rec('1', 'BPBPT', T + MIN)])).toBe(1);
+  expect(s.record([rec('2', 'B', T + 20 * MIN)])).toBe(1);
+  expect(s.take('V', [{ code: 'a', seq: seq('BP'), live: true }], T + 21 * MIN)).toBe(1);
+  expect(items(s)).toEqual(['a#1.1=B', 'a#1.2=P', 'a#1.3=B', 'a#1.4=P', 'a#1.5=T', 'a#2.1=B', 'a#2.2=P']);
+  // 比收集更早的记录：另成一条，不影响正在进行的
+  s.record([rec('0', 'PP', T - 100 * MIN)]);
+  expect(s.take('V', [{ code: 'a', seq: seq('BPP'), live: true }], T + 22 * MIN)).toBe(1);
+  expect(s.totals()).toMatchObject({ series: 3, items: 10 });
+});
+
+it('没从头看起的：按自己的编号归在一起，不和别的合并，也不评分', () => {
+  const s = new ResearchStore(':memory:', FIELDS);
+  const T = 1e12;
+  const part = (id: string, group: string, road: string, at: number) => ({ ...rec(id, road, at), group });
+  s.take('V', [{ code: 'a', seq: seq('PPBT'), live: true }], T);
+  expect(s.record([part('1', 'x', '??B', T), part('3', 'x', '??B?P', T + 2 * MIN), part('2', 'x', '??BP', T + MIN), part('4', 'y', '????P', T + 3 * MIN)])).toBe(4);
+  expect(s.take('V', [{ code: 'a', seq: seq('PPBTB'), live: true }], T + 4 * MIN)).toBe(1); // 正在进行的那一条不受影响
+  expect(items(s)).toEqual(['a#1.1=P', 'a#1.2=P', 'a#1.3=B', 'a#1.4=T', 'a#1.5=B', 'a#2.3=B', 'a#2.4=P', 'a#2.5=P', 'a#3.5=P']);
+  expect(s.toScore(9).map((x) => x.id)).toEqual([1]);
+});
+
+it('意向、实盘分开比；没结算的、没参与的不算；只同步改过的', async () => {
+  const s = new ResearchStore(':memory:', FIELDS);
+  const T = 1e12;
+  const rows = [rec('1', 'B', T, {}), rec('2', 'BB', T + MIN, { value: -50 }), rec('3', 'BBP', T + 2 * MIN, { mode: '意向' }), rec('4', 'BBPP', T + 3 * MIN, { value: null }), rec('5', '', T + 4 * MIN, { value: 0 }), rec('6', 'BBPPP', T + 5 * MIN)];
+  let read = 0;
+  const sync = (list: ResearchRecord[], up: number) => syncRecords(s, 'k', list.map((r, i) => ({ id: r.id, at: 1, up: up + i, row: r as any })), async (x) => ((read += x.length), x));
+  expect(await sync(rows, 10)).toBe(5);
+  const acts = () => s.report(ALL).acts.map((a) => [a.mode, a.name, a.acted, a.wins, a.losses, a.value]);
+  expect(acts()).toEqual([['意向', '跟', 1, 1, 0, 50], ['实盘', '跟', 3, 1, 1, 0]]);
+  expect(await sync(rows, 10)).toBe(0);
+  expect(read).toBe(7); // 第二次只重读最后一毫秒的
+  expect(s.report({ ...ALL, since: T + 4 * MIN }).acts).toHaveLength(1);
+  expect(s.report({ ...ALL, source: '乙' }).acts).toEqual([]);
+});
+
+it('类型：默认只比规则相同的，可以单独看或全部看；没有金额的只有胜率', () => {
+  const kinds = [{ name: '特殊', match: '^x', base: false }, { name: '普通', match: 'table', base: true }, { name: '其他', match: '', base: false }];
+  const s = new ResearchStore(':memory:', FIELDS, kinds);
+  s.take('V', ['a', 'b', 'c', 'd'].map((code) => ({ code, seq: seq('BP'), live: true })), 1);
+  s.setNames('V', { a: 'Table 1', b: 'X Table', c: '别的' }); // d 还不知道名称
+  expect(s.toScore(9).map((x) => x.kind)).toEqual(['普通', '特殊', '其他']);
+  s.saveScores([{ id: 1, count: 2, scores: [['跟', 2, 1, 1, 100, 10, -1]] }, { id: 2, count: 2, scores: [['跟', 2, 2, 0, 0, 0, 0]] }]);
+  const r = (kind: string) => s.report({ ...ALL, kind });
+  expect(r('')).toMatchObject({ sources: 1, sourceNames: ['Table 1'], kinds: ['特殊', '普通', '其他'], rows: [{ acted: 2, per100: 10 }] });
+  expect(r('特殊')).toMatchObject({ sources: 1, sourceNames: ['X Table'], rows: [{ acted: 2, wins: 2, per100: null, margin: null, expected: null, firstHalf: null }] });
+  expect(r('*')).toMatchObject({ sources: 4, rows: [{ acted: 4, wins: 3, per100: 10 }] });
+  expect(r('没有')).toMatchObject({ sources: 0, rows: [], from: null });
+});

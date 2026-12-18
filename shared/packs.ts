@@ -11,6 +11,7 @@
  */
 import semver from 'semver';
 import { t } from './i18n';
+import { ResearchSchema, type Research } from './research';
 import { walk } from './schema-walk';
 import {
   CanvasRegionSchema,
@@ -215,6 +216,12 @@ function checkNames(scheme: AppConfig, used: readonly UsedPack[], issues: PackIs
   clash(t('库', 'library'), (s) => s.libs, 'warn');
   clash(t('组件或区域', 'component or region'), (s) => s.parts, 'warn');
   clash(t('数据集', 'dataset'), (s) => s.datasets, 'error');
+}
+
+/** 引用的包里声明的分析模式（取第一个），脚本引用已加上包前缀 */
+export function researchOf(packs: readonly Pick<UsedPack, 'pack'>[]): Research | null {
+  const pack = packs.find((u) => u.pack.research)?.pack;
+  return pack ? walk(ResearchSchema, pack.research!, { ref: (_kind, id) => (!id || packOf(id) ? id : prefixed(pack.id, id)) }) : null;
 }
 
 /** 某个数据集归哪个被引用的包所有（名称 → 包 id） */

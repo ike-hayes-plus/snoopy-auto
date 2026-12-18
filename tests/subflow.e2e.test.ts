@@ -71,7 +71,7 @@ describe('调用子流程', () => {
       { flowId: 'main', iteration: expect.any(Number), totalIterations: 2, currentStepId: 'm2' },
       { flowId: 'sub', iteration: expect.any(Number), totalIterations: 3, currentStepId: 's1' },
     ]);
-    expect(h.text()).toMatch(/\[第1轮 › 第3轮\] 步骤 1 · 等待/);
+    expect(h.text()).toMatch(/\[子流程 · 第 3 轮\] 步骤 1「等待/);
     expect(h.text()).toContain('进入子流程「子流程」');
     expect(h.states.at(-1)).toMatchObject({ status: 'idle', stack: [{ flowId: 'main' }], stepStatuses: { m2: 'done', s1: 'done' } });
   }, 30_000);
@@ -102,7 +102,7 @@ describe('调用子流程', () => {
     await h.evalPage('window.stop = true');
     await h.runner.stop();
     await run;
-    expect(h.text()).toMatch(/步骤 3 · 调用子流程「进桌观察」 已中断：检测到失效「登录过期」/);
+    expect(h.text()).toMatch(/步骤 3「调用子流程「进桌观察」」已中断：检测到失效「登录过期」/);
     expect(h.text().match(/从步骤 1 重新执行（第 1\/1 次恢复）/g)).toHaveLength(2);
     expect(h.text()).not.toContain('流程中止');
   }, 30_000);
@@ -142,8 +142,8 @@ describe('调用子流程', () => {
     await h.evalPage('window.home = true');
     await h.waitPage('window.seats === 3');
     await h.evalPage('window.home = true');
-    expect(await result).toMatch(/调用子流程「进桌观察」 失败：失效规则「回到首页」要求交给上层处理/);
-    expect(h.text()).toMatch(/失败：失效规则「回到首页」要求交给上层处理，0ms 后第 1\/1 次重试/);
+    expect(await result).toMatch(/调用子流程「进桌观察」」失败：失效规则「回到首页」要求交给上层处理/);
+    expect(h.text()).toMatch(/失败：失效规则「回到首页」要求交给上层处理，马上重试（第 1\/1 次）/);
     expect(h.notes.at(-1)).toContain('「平台」已中止');
   }, 30_000);
 

@@ -33,6 +33,45 @@ beforeAll(async () => {
   await mkdir(join(dataDir, 'packs', 'sub01'), { recursive: true });
   await mkdir(join(dataDir, 'packs', 'lib01'), { recursive: true });
   await writeFile(join(dataDir, 'packs', 'sub01', 'pack.json'), JSON.stringify({ id: 'sub01', name: '子包', flows: [{ id: 'other', name: '包里另一个' }, { id: 'inner', name: '包里的流程' }] }));
+  // 从库里选的变量（说明随所选的库变化的用例用）
+  await mkdir(join(dataDir, 'packs', 'mode01'), { recursive: true });
+  await writeFile(
+    join(dataDir, 'packs', 'mode01', 'pack.json'),
+    JSON.stringify({
+      id: 'mode01',
+      name: '模式包',
+      scripts: [
+        { id: 'fast', name: '模式·快速', timing: 'library', code: '// 库「模式·快速」：最多等 {超时} 秒。\n// 参数：快速·超时\nexports.x = 1;' },
+        { id: 'full', name: '模式·完整', timing: 'library', code: '// 库「模式·完整」：每一步都核对。\nexports.x = 1;' },
+      ],
+      variables: [
+        { id: 'mode', name: '模式', kind: 'library', prefix: '模式·', value: '模式·快速', description: '选一个模式' },
+        { id: 'timeout', name: '快速·超时', kind: 'number', value: '5' },
+      ],
+      datasets: ['订单'],
+      panel: {
+        dashboard: {
+          title: '订单看板', dataset: '订单', unit: '单', acted: '下单', time: 'at', value: 'net', amount: 'cost', expected: 'ev', variance: 'var', reason: 'why',
+          split: { field: 'mode', values: ['模拟', '实盘'] },
+          filters: [{ field: 'plan', label: '方案' }],
+          groups: [{ label: '按方案', field: 'plan' }],
+          columns: [{ label: '方案', field: 'plan' }, { label: '输赢', field: 'net', format: 'signed' }],
+        },
+        sections: [{ title: '设置', controls: ['模式'] }],
+      },
+      glossary: [{ term: '重试', text: '失败后再做一次。', group: '基本概念' }],
+    }),
+  );
+  // 看板用的记录：今天 3 单（甲赢、乙输、乙没下），40 天前 1 单，实盘没有
+  await mkdir(join(dataDir, 'datasets', 'pack-mode01'), { recursive: true });
+  const at = Date.now();
+  const orders = [
+    { at: at - 40 * 86_400_000, mode: '模拟', plan: '甲', cost: 10, net: 100, ev: -1, var: 100 },
+    { at: at - 3, mode: '模拟', plan: '甲', cost: 10, net: 30, ev: -1, var: 100 },
+    { at: at - 2, mode: '模拟', plan: '乙', cost: 10, net: -10, ev: -1, var: 100 },
+    { at: at - 1, mode: '模拟', plan: '乙', cost: 0, why: '没有信号' },
+  ];
+  await writeFile(join(dataDir, 'datasets', 'pack-mode01', '订单.jsonl'), orders.map((row, i) => JSON.stringify({ id: `o${i}`, at: row.at, up: row.at, src: 'subf01', row: { id: `o${i}`, ...row } })).join('\n') + '\n');
   // 带脚本的包（脚本列表里包的脚本只读、可试运行的用例用）
   await writeFile(
     join(dataDir, 'packs', 'lib01', 'pack.json'),
@@ -48,7 +87,7 @@ beforeAll(async () => {
   await writeFile(
     join(dataDir, 'schemes', 'subf01.json'),
     JSON.stringify({
-      packs: [{ id: 'sub01' }],
+      packs: [{ id: 'sub01' }, { id: 'mode01' }],
       activeFlowId: 'main',
       flows: [
         {
@@ -69,7 +108,7 @@ beforeAll(async () => {
   );
   app = await _electron.launch({
     executablePath: electronPath as unknown as string,
-    args: [join(import.meta.dirname, '..')],
+    args: [join(import.meta.dirname, '..'), `--user-data-dir=${join(dataDir, 'electron')}`],
     env: appEnv({ DATA_DIR: dataDir }),
   });
   ui = await app.firstWindow();
@@ -366,7 +405,7 @@ it('库与计算脚本：在隔离进程中试运行；死循环超时后结束�
 
   await dlg.getByLabel('脚本代码').fill('while (true) {}');
   await dlg.getByRole('button', { name: '试运行' }).click();
-  await ui.getByText(/计算超时（10000ms），已结束计算进程/).waitFor({ timeout: 20_000 });
+  await ui.getByText(/计算超时（10 秒），已结束计算进程/).waitFor({ timeout: 20_000 });
   await dlg.getByLabel('脚本代码').fill('return 1 + 1;');
   await dlg.getByRole('button', { name: '试运行' }).click();
   await ui.getByText(/计算脚本「脚本 \d+」返回：2/).waitFor({ timeout: 10_000 });
@@ -791,7 +830,76 @@ it('调用子流程的「编辑」：本方案的流程直接切过去，包里�
 
   await ui.getByRole('button', { name: '返回方案', exact: true }).click();
   await scheme.selectOption(before);
+  await expect.poll(() => scheme.inputValue()).toBe(before); // 浏览器开着时要等它重开完才算切换好
   await ui.getByText('环境与变量配置').waitFor();
+});
+
+it('从库里选的变量：下面的说明随所选的库和参数变化，可以展开看全部选项', async () => {
+  const scheme = ui.getByLabel('当前方案', { exact: true });
+  const before = await scheme.inputValue();
+  await scheme.selectOption({ label: '子流程' });
+  await ui.getByRole('tab', { name: '面板', exact: true }).click();
+  const notes = ui.getByLabel('模式的说明', { exact: true });
+  const both = (text: string) => expect.poll(() => notes.allInnerTexts()).toEqual([text, text]); // 变量列表和操作面板
+  await both('快速：最多等 5 秒。');
+  await ui.getByLabel('包变量 快速·超时', { exact: true }).fill('8');
+  await both('快速：最多等 8 秒。');
+  await ui.getByLabel('包变量 模式', { exact: true }).selectOption('模式·完整');
+  await both('完整：每一步都核对。');
+  await ui.getByRole('button', { name: '看全部 2 个选项的说明' }).first().click();
+  await ui.getByRole('listitem').filter({ hasText: '快速：最多等 8 秒。' }).waitFor();
+
+  // 术语解释：包声明的术语、变量说明、可选库的说明、应用用语都在里面，可以搜索
+  await ui.getByRole('button', { name: '更多', exact: true }).click();
+  await ui.getByRole('menuitem', { name: '术语解释' }).click();
+  const glossary = ui.getByRole('dialog', { name: '术语解释' });
+  const terms = () => glossary.locator('dt').allInnerTexts();
+  expect(await terms()).toEqual(expect.arrayContaining(['重试', '快速', '完整', '模式', '观察模式']));
+  expect(await glossary.locator('section').first().evaluate((e) => e.parentElement!.scrollWidth - e.parentElement!.clientWidth)).toBe(0); // 长说明要换行
+  await glossary.getByRole('button', { name: /^基本概念/ }).click();
+  expect(await terms()).toEqual(['重试']);
+  await glossary.getByLabel('搜索术语').fill('最多等 8 秒'); // 搜索不限于选中的分组，说明里的参数是现在的值
+  await expect.poll(terms).toEqual(['快速']);
+  await glossary.getByLabel('搜索术语').fill('没有这个词');
+  await glossary.getByText('没有找到「没有这个词」').waitFor();
+  await ui.keyboard.press('Escape');
+  await glossary.waitFor({ state: 'hidden' });
+
+  await ui.getByRole('tab', { name: '流程', exact: true }).click();
+  await scheme.selectOption(before);
+  await expect.poll(() => scheme.inputValue()).toBe(before); // 浏览器开着时要等它重开完才算切换好
+});
+
+it('看板：面板上显示今天的概况，点开可按时间和字段筛选、切换分组', async () => {
+  const scheme = ui.getByLabel('当前方案', { exact: true });
+  const before = await scheme.inputValue();
+  await scheme.selectOption({ label: '子流程' });
+  await ui.getByRole('tab', { name: '面板', exact: true }).click();
+  await ui.getByText('下单2单 · 胜率 50.0% · +20').waitFor();
+  await ui.getByRole('button', { name: '查看看板' }).click();
+  const board = ui.getByRole('dialog', { name: '订单看板' });
+  const tile = (title: string) => board.getByText(title, { exact: true }).locator('..').locator('div').last().innerText();
+  await expect.poll(() => tile('净输赢')).toBe('+120');
+  expect(await Promise.all(['总单数', '下单单数', '赢 / 输 / 平', '预期输赢'].map(tile))).toEqual(['4', '3', '2 / 1 / 0', '-3']);
+  await board.getByText('没有信号').waitFor();
+  await board.getByRole('img', { name: '累计曲线' }).waitFor();
+  await ui.screenshot({ path: shot('ui-dashboard.png') });
+
+  await board.getByRole('button', { name: '按方案', exact: true }).click();
+  const rows = () => board.locator('table').first().locator('tbody tr').evaluateAll((l) => l.map((r) => [...r.querySelectorAll('td')].map((c) => c.textContent).slice(0, 2).join(' ')));
+  await expect.poll(rows).toEqual(['甲 2', '乙 1']);
+  await board.getByLabel('时间范围').selectOption('today');
+  await expect.poll(() => tile('净输赢')).toBe('+20');
+  await board.getByLabel('方案', { exact: true }).selectOption('乙');
+  await expect.poll(() => tile('净输赢')).toBe('-10');
+  await board.getByRole('button', { name: '实盘', exact: true }).click();
+  await expect.poll(() => tile('下单单数')).toBe('0');
+  await ui.keyboard.press('Escape');
+  await board.waitFor({ state: 'hidden' });
+
+  await ui.getByRole('tab', { name: '流程', exact: true }).click();
+  await scheme.selectOption(before);
+  await expect.poll(() => scheme.inputValue()).toBe(before);
 });
 
 it('「更多」菜单与网络设置打开时内嵌页面换成原位置的画面，关掉后恢复；连点不乱；期间重开浏览器也不挡住', async () => {

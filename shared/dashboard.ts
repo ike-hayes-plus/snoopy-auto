@@ -1,0 +1,194 @@
+/**
+ * 看板（通用，不认任何业务字段）：包声明用哪个数据集、哪些字段，这里对全部记录算出
+ * 参与与没参与的条数、赢输、累计曲线、实际与预期之差、分组对比和最近明细。在主进程计算。
+ */
+import { z } from 'zod';
+import { valueKey } from './dataset-stats';
+
+export const DashboardSchema = z.object({
+  title: z.string().default(''),
+  /** 标题下的说明 */
+  note: z.string().default(''),
+  dataset: z.string(),
+  /** 一条记录的叫法，如“单”“次” */
+  unit: z.string().default(''),
+  /** 参与（投入大于 0）的叫法，如“下单” */
+  acted: z.string().default(''),
+  /** 毫秒时间字段：按时间范围筛选、按天分组、排先后；空为按记录顺序 */
+  time: z.string().default(''),
+  /** 输赢（正为赢、负为输、0 为平；为空的是还没结算）、投入、预期输赢、方差。后两个可以不填 */
+  value: z.string(),
+  amount: z.string(),
+  expected: z.string().default(''),
+  variance: z.string().default(''),
+  /** 输赢以外的所得（如返利）：单独列出，也列出合计 */
+  bonus: z.object({ field: z.string(), label: z.string() }).optional(),
+  /** 没参与的理由 */
+  reason: z.string().default(''),
+  /** 必须分开看的字段（如模拟与实盘）；第一个值为默认。字段为空的记录算“没有决定” */
+  split: z.object({ field: z.string(), values: z.array(z.string()).min(1) }),
+  filters: z.array(z.object({ field: z.string(), label: z.string() })).default([]),
+  /** 分组对比；list 为数组字段时，统计其中的每一项（输赢与投入取每一项里的同名字段） */
+  groups: z.array(z.object({ label: z.string(), field: z.string(), list: z.string().default('') })).default([]),
+  /** 明细的列；items 不为空时字段是数组，取每一项的这些字段连起来 */
+  columns: z.array(z.object({ label: z.string(), field: z.string(), items: z.array(z.string()).default([]), format: z.enum(['text', 'time', 'number', 'signed']).default('text') })).default([]),
+});
+export type Dashboard = z.infer<typeof DashboardSchema>;
+
+export const DashboardQuerySchema = z.object({
+  split: z.string().max(200),
+  /** 只看这个时间（毫秒）及以后的；null 为全部 */
+  since: z.number().nullable().default(null),
+  filters: z.record(z.string().max(200), z.string().max(2000)).default({}),
+});
+export type DashboardQuery = z.infer<typeof DashboardQuerySchema>;
+
+export interface DashboardGroupRow {
+  key: string;
+  acted: number;
+  wins: number;
+  losses: number;
+  ties: number;
+  amount: number;
+  value: number;
+  expected: number | null;
+  /** 没声明、或统计的是数组里的每一项时为 null */
+  bonus: number | null;
+}
+
+export interface DashboardStats {
+  /** 时间与筛选范围内的全部记录，不分 split */
+  total: number;
+  /** 其中 split 字段为空的 */
+  undecided: number;
+  /** 以下都只算所选的 split */
+  acted: number;
+  skipped: number;
+  unsettled: number;
+  wins: number;
+  losses: number;
+  ties: number;
+  /** 已结算的合计 */
+  amount: number;
+  /** 其中分出输赢的（平的不算） */
+  decided: number;
+  value: number;
+  expected: number | null;
+  bonus: number | null;
+  /** 实际比预期差几个标准差 */
+  z: number | null;
+  maxDrawdown: number;
+  longestWin: number;
+  longestLoss: number;
+  /** 已结算的累计；抽样到不超过 MAX_CURVE 个点 */
+  curve: { n: number; y: number; ref?: number }[];
+  reasons: { key: string; count: number }[];
+  /** 按天（新的在前） */
+  days: DashboardGroupRow[];
+  groups: DashboardGroupRow[][];
+  /** 最近参与的记录（新的在前），只含声明的列 */
+  recent: unknown[][];
+  /** 各筛选字段在时间范围内的取值 */
+  options: Record<string, string[]>;
+}
+
+const MAX_CURVE = 400;
+const MAX_ROWS = 50;
+const MAX_RECENT = 200;
+
+type Row = Record<string, unknown>;
+const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+const dayOf = (ms: number) => {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
+export function dashboardStats(rows: Row[], spec: Dashboard, q: DashboardQuery): DashboardStats {
+  const num = (r: Row, field: string) => (isNum(r[field]) ? (r[field] as number) : 0);
+  const sum = (list: Row[], field: string) => list.reduce((a, r) => a + num(r, field), 0);
+  const settledOf = (list: Row[]) => list.filter((r) => num(r, spec.amount) > 0 && isNum(r[spec.value]));
+
+  const ranged = spec.time && q.since !== null ? rows.filter((r) => num(r, spec.time) >= q.since!) : rows;
+  const options = Object.fromEntries(spec.filters.map((f) => [f.field, [...new Set(ranged.map((r) => valueKey(r[f.field])))].filter(Boolean).sort()]));
+  const scope = ranged.filter((r) => spec.filters.every((f) => !q.filters[f.field] || valueKey(r[f.field]) === q.filters[f.field]));
+  const mine = scope.filter((r) => valueKey(r[spec.split.field]) === q.split);
+  if (spec.time) mine.sort((a, b) => num(a, spec.time) - num(b, spec.time));
+  const acted = mine.filter((r) => num(r, spec.amount) > 0);
+  const settled = settledOf(acted);
+
+  const tally = (key: string, list: Row[], whole: boolean): DashboardGroupRow => {
+    const done = settledOf(list);
+    return {
+      key,
+      acted: list.length,
+      wins: done.filter((r) => num(r, spec.value) > 0).length,
+      losses: done.filter((r) => num(r, spec.value) < 0).length,
+      ties: done.filter((r) => num(r, spec.value) === 0).length,
+      amount: sum(done, spec.amount),
+      value: sum(done, spec.value),
+      expected: whole && spec.expected ? sum(done, spec.expected) : null,
+      bonus: whole && spec.bonus ? sum(done, spec.bonus.field) : null,
+    };
+  };
+  const groupBy = (list: Row[], keyOf: (r: Row) => string, whole: boolean) => {
+    const by = new Map<string, Row[]>();
+    for (const r of list) {
+      const key = keyOf(r);
+      const same = by.get(key);
+      if (same) same.push(r);
+      else by.set(key, [r]);
+    }
+    return [...by].map(([key, l]) => tally(key, l, whole));
+  };
+
+  let y = 0, ref = 0, peak = 0, maxDrawdown = 0, run = 0, longestWin = 0, longestLoss = 0;
+  const all: DashboardStats['curve'] = [{ n: 0, y: 0, ...(spec.expected ? { ref: 0 } : {}) }];
+  for (const r of settled) {
+    const v = num(r, spec.value);
+    y += v;
+    ref += num(r, spec.expected);
+    peak = Math.max(peak, y);
+    maxDrawdown = Math.max(maxDrawdown, peak - y);
+    // 平的不打断连赢连输
+    if (v > 0) longestWin = Math.max(longestWin, (run = run > 0 ? run + 1 : 1));
+    else if (v < 0) longestLoss = Math.max(longestLoss, -(run = run < 0 ? run - 1 : -1));
+    all.push({ n: all.length, y, ...(spec.expected ? { ref } : {}) });
+  }
+  const step = Math.ceil(all.length / MAX_CURVE);
+  const reasons = new Map<string, number>();
+  for (const r of mine) if (!(num(r, spec.amount) > 0)) reasons.set(valueKey(r[spec.reason]), (reasons.get(valueKey(r[spec.reason])) ?? 0) + 1);
+
+  const total = tally('', acted, true);
+  const variance = sum(settled, spec.variance);
+  return {
+    total: scope.length,
+    undecided: scope.filter((r) => valueKey(r[spec.split.field]) === '').length,
+    acted: acted.length,
+    skipped: mine.length - acted.length,
+    unsettled: acted.length - settled.length,
+    wins: total.wins,
+    losses: total.losses,
+    ties: total.ties,
+    amount: total.amount,
+    decided: sum(settled.filter((r) => num(r, spec.value) !== 0), spec.amount),
+    value: total.value,
+    expected: total.expected,
+    bonus: total.bonus,
+    z: total.expected !== null && variance > 0 ? (total.value - total.expected) / Math.sqrt(variance) : null,
+    maxDrawdown,
+    longestWin,
+    longestLoss,
+    curve: all.filter((_, i) => i % step === 0 || i === all.length - 1),
+    reasons: spec.reason ? [...reasons].map(([key, count]) => ({ key, count })).sort((a, b) => b.count - a.count).slice(0, MAX_ROWS) : [],
+    days: spec.time ? groupBy(acted, (r) => dayOf(num(r, spec.time)), true).reverse().slice(0, MAX_ROWS) : [],
+    groups: spec.groups.map((g) => {
+      const items = g.list ? acted.flatMap((r) => (Array.isArray(r[g.list]) ? (r[g.list] as Row[]) : [])) : acted;
+      return groupBy(items, (r) => valueKey(r[g.field]), !g.list).sort((a, b) => b.acted - a.acted || a.key.localeCompare(b.key)).slice(0, MAX_ROWS);
+    }),
+    recent: acted
+      .slice(-MAX_RECENT)
+      .reverse()
+      .map((r) => spec.columns.map((c) => (c.items.length ? (Array.isArray(r[c.field]) ? (r[c.field] as Row[]) : []).map((x) => c.items.map((k) => valueKey(x[k])).join(' ')).join('、') : (r[c.field] ?? null)))),
+    options,
+  };
+}

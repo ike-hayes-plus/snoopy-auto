@@ -5,6 +5,8 @@
  * 并负责补齐缺省字段（旧配置文件缺字段时 parse 即补全）。
  * 嵌套对象的缺省用 `.prefault({})`，这样内部字段的 default 仍会生效。
  */
+import { DashboardSchema } from './dashboard';
+import { ResearchSchema } from './research';
 import semver from 'semver';
 import { z } from 'zod';
 import { DATA_OPS } from './data-match';
@@ -577,6 +579,8 @@ export const PACK_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
  */
 export const PanelSchema = z.object({
   title: z.string().default(''),
+  /** 看板：面板顶部显示今天的概况，点开看全部 */
+  dashboard: DashboardSchema.optional(),
   sections: z
     .array(
       z.object({
@@ -591,7 +595,8 @@ export const PanelSchema = z.object({
         /** 显示观察模式开关 */
         observeToggle: z.boolean().default(false),
         /** 运行数据的字段，实时刷新；fields 为字段路径（点分），空为整个值 */
-        readouts: z.array(z.object({ label: z.string().default(''), data: z.string(), fields: z.array(z.string()).default([]) })).default([]),
+        /** big：大字显示，用于要一眼看清的数；grid：名称在上、值在下，按面板宽度排成多列，用于很多个短值 */
+        readouts: z.array(z.object({ label: z.string().default(''), data: z.string(), fields: z.array(z.string()).default([]), big: z.boolean().default(false), grid: z.boolean().default(false) })).default([]),
         /** 数据集统计：value 为数值字段（合计、平均、累计曲线），filter / groupBy 同统计页 */
         stats: z
           .object({
@@ -646,6 +651,10 @@ export const PackSchema = z.object({
   /** 归本包所有的数据集名：引用本包的方案写进同一份数据 */
   datasets: z.array(z.string()).default([]),
   panel: PanelSchema.optional(),
+  /** 分析模式：收集哪些数据、怎么评分（见 shared/research） */
+  research: ResearchSchema.optional(),
+  /** 术语：显示在「更多 → 术语解释」里；group 为分组标题 */
+  glossary: z.array(z.object({ term: z.string().min(1), text: z.string().min(1), group: z.string().default('') })).default([]),
 });
 export type Pack = z.infer<typeof PackSchema>;
 

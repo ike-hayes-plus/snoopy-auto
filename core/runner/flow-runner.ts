@@ -27,11 +27,11 @@ import type { DialogGuard } from '../browser/dialogs';
 import type { ScriptHost } from '../browser/scripts';
 import type { BrowserSession } from '../browser/sessions';
 import type { RuntimeData } from '../runtime-data';
-import { ObserveStop, sleep, StopError, type RunContext, type StepComputeJob } from './context';
+import { duration, ObserveStop, sleep, StopError, type RunContext, type StepComputeJob } from './context';
 import { PopupGuard } from './popup-guard';
 import { describeCondition, describeStep } from '../../shared/describe';
 import { MAX_FLOW_DEPTH } from '../../shared/packs';
-import { executeStep, readPlan } from './steps';
+import { describePlan, executeStep, readPlan } from './steps';
 import { checkCondition, ConfigError, resolveText } from './targets';
 import { t } from '../../shared/i18n';
 
@@ -59,6 +59,8 @@ export interface FlowRunnerDeps {
   compute?(job: StepComputeJob, timeoutMs: number, signal: AbortSignal): Promise<unknown>;
   /** 文字识别 */
   ocr?(png: Buffer, mode: OcrMode): Promise<string>;
+  /** 一律按观察模式执行（分析模式自己启动的流程），不管方案的观察模式开没开 */
+  forceObserve?(): boolean;
   /** 系统通知（运行中止、失效恢复、空闲告警） */
   notify?(title: string, body: string): void;
   /** 每一步结束时的结果（运行报告用） */
@@ -147,8 +149,8 @@ const MAX_ONCE_KEYS = 1000;
 
 type Gate = { skip: string; key: string | null } | { skip: null; key: string | null };
 
-const duration = (ms: number) =>
-  ms >= 60_000 ? t(`${Math.round(ms / 6000) / 10} 分钟`, `${Math.round(ms / 6000) / 10} min`) : t(`${Math.round(ms / 1000)} 秒`, `${Math.round(ms / 1000)}s`);
+/** 一步超过这么久还没完，写一条日志说明卡在哪 */
+const SLOW_STEP_MS = 30_000;
 
 interface Deferred {
   promise: Promise<void>;
@@ -225,7 +227,7 @@ export class FlowRunner {
         return deps.getData?.() ?? null;
       },
       config,
-      observing: () => deps.getConfig().observeMode,
+      observing: () => deps.getConfig().observeMode || !!deps.forceObserve?.(),
       screenshotDir: this.deps.screenshotDir,
       signal: this.abort.signal,
       log: (level, message) => this.log(level, message),
@@ -356,12 +358,13 @@ export class FlowRunner {
         if (repeat.stopWhen) {
           const r = await checkCondition(ctx, repeat.stopWhen);
           if (r.ok) {
-            const cond = describeCondition(ctx.config, repeat.stopWhen);
+            // 脚本条件是一段代码，不写进日志
+            const cond = repeat.stopWhen.kind === 'script' ? t('脚本判断成立', 'script returned true') : describeCondition(ctx.config, repeat.stopWhen);
             this.log(
               'info',
               t(
-                `${top ? '' : `子流程「${flow.name}」`}满足停止条件「${cond}」，结束循环`,
-                `${top ? 'Stop condition' : `Sub-flow "${flow.name}" stop condition`} "${cond}" met; ending the loop`,
+                `满足停止条件（${cond}），不再循环`,
+                `Stop condition met (${cond}); ending the loop`,
               ),
             );
             break;
@@ -374,14 +377,12 @@ export class FlowRunner {
           stepStatuses: { ...this.state.stepStatuses, ...Object.fromEntries(flow.steps.map((s, k) => [s.id, k < level.index ? 'skipped' : 'pending'] as const)) },
         });
         this.syncStack();
-        const where = top ? '' : `子流程「${flow.name || flow.id}」`;
-        const whereEn = top ? 'Round' : `Sub-flow "${flow.name || flow.id}" round`;
         if (repeat.mode !== 'once') {
           this.log(
             'info',
             level.index > 0
-              ? t(`${where}本轮开始（从步骤 ${level.index + 1} 循环）`, `${whereEn} started (looping from step ${level.index + 1})`)
-              : t(`${where}本轮开始`, `${whereEn} started`),
+              ? t(`本轮开始（从步骤 ${level.index + 1} 起）`, `Round started (from step ${level.index + 1})`)
+              : t('本轮开始', 'Round started'),
           );
         }
         if (configChanged) this.log('info', t('配置已更新，本轮起使用新配置', 'Configuration updated; using it from this round on'));
@@ -513,7 +514,7 @@ export class FlowRunner {
   private async runStep(ctx: RunContext, step: Step, index: number, guard: PopupGuard, monitor: Monitor | null): Promise<void> {
     const label = step.name
       ? t(`步骤 ${index + 1}「${step.name}」`, `Step ${index + 1} "${step.name}"`)
-      : t(`步骤 ${index + 1} · ${describeStep(ctx.config, step)}`, `Step ${index + 1} · ${describeStep(ctx.config, step)}`);
+      : t(`步骤 ${index + 1}「${describeStep(ctx.config, step)}」`, `Step ${index + 1} · ${describeStep(ctx.config, step)}`);
     const { policy, retries, retryIntervalMs } = step.onFailure;
     this.currentLabel = label;
     this.syncStack();
@@ -531,17 +532,25 @@ export class FlowRunner {
         if (gate.skip !== null) {
           if (gate.key !== null) this.remember(step.id, gate.key);
           this.setStepStatus(step.id, 'skipped');
-          this.log('info', t(`${label} 跳过：${gate.skip}`, `${label} skipped: ${gate.skip}`));
+          this.log('info', t(`${label}跳过，${gate.skip}`, `${label} skipped: ${gate.skip}`));
           report(attempt, 'skipped', { reason: gate.skip });
           return;
         }
-        if (attempt === 0) this.log('info', t(`${label} 开始`, `${label} started`));
         // 调用子流程不受超时与卡死检测约束：子流程的每一步各自受检测，失效检测也在子流程里进行（含外层规则）
+        // 进入、结束子流程有自己的日志
         if (step.type === 'runFlow') await this.callFlow(ctx, step, guard);
-        else await this.watched(ctx, step, guard, monitor);
+        else {
+          const began = Date.now();
+          const slow = setTimeout(() => {
+            if (this.state.status === 'running') this.log('info', t(`${label}还在进行，已 ${duration(SLOW_STEP_MS)}`, `${label} is still running after ${duration(SLOW_STEP_MS)}`));
+          }, SLOW_STEP_MS);
+          const detail = await this.watched(ctx, step, guard, monitor).finally(() => clearTimeout(slow));
+          const took = Date.now() - began;
+          const time = took >= 1000 ? t(`（用时 ${duration(took)}）`, ` (${duration(took)})`) : '';
+          this.log('info', t(`${label}完成${time}${detail ? `，${detail}` : ''}`, `${label} done${time}${detail ? `: ${detail}` : ''}`));
+        }
         if (gate.key !== null) this.remember(step.id, gate.key);
         this.setStepStatus(step.id, 'done');
-        this.log('info', t(`${label} 完成`, `${label} done`));
         report(attempt, 'done');
         return;
       } catch (e) {
@@ -549,25 +558,25 @@ export class FlowRunner {
         if (e instanceof ObserveStop) {
           if (key !== null) this.remember(step.id, key); // 可能已经点了一部分，同一个键不再执行
           this.setStepStatus(step.id, 'skipped');
-          this.log('warn', t(`${label} 中途停止：${e.message}`, `${label} stopped midway: ${e.message}`));
+          this.log('warn', t(`${label}中途停止：${e.message}`, `${label} stopped midway: ${e.message}`));
           report(attempt, 'skipped', { reason: e.message });
           return;
         }
         if (e instanceof RecoveryNeeded) {
           this.setStepStatus(step.id, 'skipped');
-          this.log('warn', t(`${label} 已中断：${e.message}`, `${label} interrupted: ${e.message}`));
+          this.log('warn', t(`${label}已中断：${e.message}`, `${label} interrupted: ${e.message}`));
           report(attempt, 'interrupted', { reason: e.message });
           throw e;
         }
         if (e instanceof PageLost) {
           this.setStepStatus(step.id, 'failed');
-          this.log('error', t(`${label} 失败：${e.message}`, `${label} failed: ${e.message}`));
+          this.log('error', t(`${label}失败：${e.message}`, `${label} failed: ${e.message}`));
           report(attempt, 'interrupted', { reason: e.message });
           throw e;
         }
         const reason = (e as Error).message.split('\n')[0] ?? t('未知错误', 'Unknown error');
         if (policy === 'retry' && attempt < retries) {
-          this.log('warn', t(`${label} 失败：${reason}，${retryIntervalMs}ms 后第 ${attempt + 1}/${retries} 次重试`, `${label} failed: ${reason}; retry ${attempt + 1}/${retries} in ${retryIntervalMs}ms`));
+          this.log('warn', t(`${label}失败：${reason}，${retryIntervalMs ? `${duration(retryIntervalMs)}后` : '马上'}重试（第 ${attempt + 1}/${retries} 次）`, `${label} failed: ${reason}; retry ${attempt + 1}/${retries} in ${duration(retryIntervalMs)}`));
           await sleep(ctx, retryIntervalMs);
           continue;
         }
@@ -575,23 +584,23 @@ export class FlowRunner {
         const screenshot = await this.failureShot(ctx, `步骤${index + 1}_${step.name || step.type}`);
         report(attempt, 'failed', { reason, screenshot, continued: policy === 'skip' || undefined });
         if (policy === 'skip') {
-          this.log('warn', t(`${label} 失败，已跳过：${reason}`, `${label} failed, skipped: ${reason}`));
+          this.log('warn', t(`${label}失败，已跳过：${reason}`, `${label} failed, skipped: ${reason}`));
           return;
         }
         if (policy === 'pause' && !this.deps.noHumanResume) {
           await this.waitForHuman(ctx, label, reason);
           this.setStepStatus(step.id, 'running');
-          this.log('info', t(`${label} 重新执行`, `${label} rerunning`));
+          this.log('info', t(`${label}重新执行`, `${label} rerunning`));
           continue;
         }
-        throw new AbortRun(t(`${label} 失败：${reason}`, `${label} failed: ${reason}`));
+        throw new AbortRun(t(`${label}失败：${reason}`, `${label} failed: ${reason}`));
       }
     }
   }
 
   /** 失败暂停：通知并等待人工处理，点「继续」（或单步）后返回；停止则抛 StopError */
   private async waitForHuman(ctx: RunContext, label: string, reason: string): Promise<void> {
-    const message = t(`${label} 失败：${reason}`, `${label} failed: ${reason}`);
+    const message = t(`${label}失败：${reason}`, `${label} failed: ${reason}`);
     this.log(
       'warn',
       t(
@@ -611,7 +620,7 @@ export class FlowRunner {
    * 执行步骤并看守：停止立即生效；页面崩溃、步骤超时后仍未结束（卡死）抛 PageLost；
    * 对话框“视为失败”时让步骤失败。被放弃的步骤 Promise 在后台自行结束。
    */
-  private watched(ctx: RunContext, step: Step, guard: PopupGuard, monitor: Monitor | null): Promise<void> {
+  private watched(ctx: RunContext, step: Step, guard: PopupGuard, monitor: Monitor | null): Promise<string | void> {
     const dialogs = this.deps.getDialogs?.();
     dialogs?.takeFailure(); // 清掉步骤开始前的旧记录
     // 不限时的轮询步骤、滚动步骤：按“多久没有进展”判断卡死；其余按“超时 + 宽限”
@@ -624,19 +633,19 @@ export class FlowRunner {
     const stepAbort = new AbortController();
     const stepCtx: RunContext = Object.create(ctx, { signal: { value: AbortSignal.any([ctx.signal, stepAbort.signal]) } });
     const work = executeStep(stepCtx, step, guard);
-    return new Promise<void>((resolve, reject) => {
+    return new Promise<string | void>((resolve, reject) => {
       let active = 0;
       let lastTick = this.progressTick;
       let stalled = 0;
       let sinceCheck = 0;
       let checking = false;
       let done = false;
-      const finish = (err?: unknown) => {
+      const finish = (err?: unknown, detail?: string | void) => {
         if (done) return;
         done = true;
         clearInterval(timer);
         stepAbort.abort();
-        if (err === undefined) resolve();
+        if (err === undefined) resolve(detail);
         // 失效中断：等被打断的步骤真正停下（如点击计划点完当前这一下）再恢复，最多等一个宽限期
         else if (err instanceof RecoveryNeeded) void Promise.race([work.catch(() => undefined), new Promise((r) => setTimeout(r, HANG_GRACE_MS))]).then(() => reject(err));
         else reject(err);
@@ -670,10 +679,10 @@ export class FlowRunner {
         }
       }, WATCH_INTERVAL_MS);
       work.then(
-        () => {
+        (detail) => {
           // 步骤结束前刚弹出的“视为失败”对话框也要算上
           const dialog = this.deps.getDialogs?.()?.takeFailure();
-          finish(dialog ? new Error(dialog) : undefined);
+          finish(dialog ? new Error(dialog) : undefined, detail);
         },
         (e: unknown) => finish(this.deps.getSession()?.crashed ? new PageLost(t('页面崩溃', 'Page crashed')) : e),
       );
@@ -691,20 +700,14 @@ export class FlowRunner {
     }
     if (step.runIf) {
       const r = await checkCondition(ctx, step.runIf);
-      if (!r.ok) return { skip: t(`执行条件不成立（${r.reason}）`, `Run condition not met (${r.reason})`), key: null };
+      if (!r.ok) return { skip: r.reason, key: null };
     }
+    // 点击计划有误时照常报错
+    const plan = step.type === 'clickPlan' ? readPlan(ctx, step) : null;
+    if (typeof plan === 'string') return { skip: plan, key };
     if (step.observed && ctx.observing()) {
-      // 点击计划：说明本来要点什么（计划有误时照常报错）
-      let what = '';
-      if (step.type === 'clickPlan') {
-        const plan = readPlan(ctx, step);
-        if (typeof plan === 'string') what = t(`（${plan}）`, ` (${plan})`);
-        else {
-          const list = plan.map((p) => `${p.name}${p.times > 1 ? ` ×${p.times}` : ''}`).join(' → ');
-          what = t(`（本应点击：${list}）`, ` (would have clicked: ${list})`);
-        }
-      }
-      return { skip: t(`观察模式，满足执行要求但未执行${what}`, `Observe mode: requirements met but not executed${what}`), key };
+      const what = plan ? t(`不点击，本来会点：${describePlan(plan)}`, `not clicking; would have clicked: ${describePlan(plan)}`) : t('只记录不执行', 'recorded only, not executed');
+      return { skip: t(`观察模式${what}`, `observe mode: ${what}`), key };
     }
     return { skip: null, key };
   }
@@ -892,7 +895,7 @@ export class FlowRunner {
       const stamp = new Date().toISOString().replace(/[:.]/g, '-');
       const file = join(dir, `${FAILURE_SHOT_PREFIX}${stamp}_${what.replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 60)}.png`);
       await ctx.page.screenshot({ path: file, timeout: 5000 });
-      this.log('info', t(`已保存失败截图：${file}`, `Saved failure screenshot: ${file}`), file);
+      this.log('info', t('已保存失败截图', 'Saved a screenshot of the failure'), file);
       void this.pruneShots(dir);
       return file;
     } catch (e) {
@@ -924,9 +927,10 @@ export class FlowRunner {
   }
 
   private log(level: LogLevel, message: string, file?: string): void {
-    // 各层的轮次：[第 3 轮 › 第 12 轮]（只跑一轮的层不显示）
-    const rounds = this.state.status === 'idle' ? [] : this.state.stack.filter((f) => f.totalIterations !== 1 && f.iteration > 0).map((f) => t(`第${f.iteration}轮`, `Round ${f.iteration}`));
-    const prefix = rounds.length ? `[${rounds.join(' › ')}] ` : '';
+    // 正在执行的是哪个流程、它自己的第几轮：[处理订单 · 第 12 轮]（只跑一轮的不写轮次）
+    const now = this.levels.at(-1);
+    const name = now && (now.flow.name || now.flow.id);
+    const prefix = !now?.iteration ? '' : totalOf(now.flow) === 1 ? `[${name}] ` : t(`[${name} · 第 ${now.iteration} 轮] `, `[${name} · round ${now.iteration}] `);
     this.deps.onLog({ time: Date.now(), level, message: prefix + message, ...(file ? { file } : {}) });
   }
 }

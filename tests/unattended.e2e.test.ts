@@ -68,7 +68,7 @@ describe('循环起点', () => {
     try {
       await h.runner.start('f');
       expect(await h.session.page.evaluate('[window.logins, window.bets]')).toEqual([1, 3]);
-      expect(h.text()).toContain('本轮开始（从步骤 3 循环）');
+      expect(h.text()).toContain('本轮开始（从步骤 3 起）');
       // 后续轮次中起点之前的步骤显示为已跳过
       expect(h.states.at(-1)?.stepStatuses).toMatchObject({ open: 'skipped', login: 'skipped', bet: 'done' });
     } finally {
@@ -266,7 +266,7 @@ describe('滚动', () => {
       const [y, top] = (await h.session.page.evaluate('[window.scrollY, document.getElementById("box").scrollTop]')) as [number, number];
       expect(y).toBe(position[0]);
       expect(Math.abs(top - position[1])).toBeLessThanOrEqual(antiDetect ? 15 : 0);
-      expect(h.text()).toContain('滚动 4 次后条件成立');
+      expect(h.text()).toContain('滚动了 4 次');
       await expect(h.runner.start('never')).rejects.toThrow(/滚动 2 次后条件仍未满足/);
     } finally {
       await h.session.close();

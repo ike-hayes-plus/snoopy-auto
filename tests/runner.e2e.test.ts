@@ -130,7 +130,7 @@ describe('断言', () => {
     try {
       await h.runner.start('ok');
       expect(Object.values(h.runner.getState().stepStatuses).every((s) => s === 'done')).toBe(true);
-      await expect(h.runner.start('bad')).rejects.toThrow('DOM「输入框」 个数至少 3 不成立（当前 2 个）');
+      await expect(h.runner.start('bad')).rejects.toThrow('条件不满足：DOM「输入框」 个数至少 3（当前 2 个）');
     } finally {
       await h.session.close();
     }
@@ -204,7 +204,7 @@ describe('文字识别', () => {
     try {
       await h.runner.start('read');
       expect(data.get('balance')?.value).toBe(1234.5);
-      expect(h.text()).toContain('识别「amount」：1,234.50 → balance');
+      expect(h.text()).toContain('识别出 1,234.50，已存入运行数据「balance」');
       await expect(h.runner.start('wrong')).rejects.toThrow(/识别出「88」/);
     } finally {
       await h.session.close();
@@ -229,8 +229,8 @@ describe('循环、暂停、单步、失败策略', () => {
       await h.runner.start('loop');
       expect(await h.session.page.evaluate('window.claims')).toBe(3);
       expect(h.text()).toContain('满足停止条件');
-      expect(h.text()).toContain('[第2轮] 满足停止条件');
-      expect(h.text()).not.toContain('[第3轮]');
+      expect(h.text()).toContain(' · 第 2 轮] 满足停止条件');
+      expect(h.text()).not.toContain('第 3 轮]');
     } finally {
       await h.session.close();
     }
@@ -324,7 +324,7 @@ describe('循环、暂停、单步、失败策略', () => {
     try {
       await h.session.page.goto(`${fx.host}/index.html`);
       await expect(h.runner.start('r')).rejects.toThrow(/失败/);
-      expect(h.text().match(/次重试/g)).toHaveLength(2);
+      expect(h.text().match(/重试（第/g)).toHaveLength(2);
       // 报告：重试耗尽的步骤记一次失败，执行了 3 次，带失败截图
       expect(results).toEqual([expect.objectContaining({ flowId: 'r', stepId: 'r-1', index: 0, round: 1, depth: 0, outcome: 'failed', attempts: 3, screenshot: expect.stringMatching(/\.png$/) })]);
       expect(results[0]!.continued).toBeUndefined();

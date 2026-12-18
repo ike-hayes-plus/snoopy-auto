@@ -3,6 +3,7 @@
  * 首次使用时创建。脚本在其中执行，只能经预加载暴露的 __computeHost 调回主进程（日志、运行数据、数据集）。
  * 超时或停止时强制结束该进程，下次使用时重建，死循环不会拖住主进程或被测页面。
  */
+import { duration } from '../core/runner/context';
 import { fileURLToPath } from 'node:url';
 import { BrowserWindow, ipcMain, session } from 'electron';
 import { handleHostCall, type HostCallDeps } from '../core/compute/host-calls';
@@ -58,7 +59,7 @@ export class ComputeHost {
           this.kill();
           reject(new Error(reason));
         };
-        const timer = timeoutMs > 0 ? setTimeout(() => fail(t(`计算超时（${timeoutMs}ms），已结束计算进程`, `Compute timed out (${timeoutMs}ms); the compute process was ended`)), timeoutMs) : null;
+        const timer = timeoutMs > 0 ? setTimeout(() => fail(t(`计算超时（${duration(timeoutMs)}），已结束计算进程`, `Compute timed out (${duration(timeoutMs)}); the compute process was ended`)), timeoutMs) : null;
         const onAbort = () => fail(t('已停止', 'Stopped'));
         signal?.addEventListener('abort', onAbort, { once: true });
         win.webContents

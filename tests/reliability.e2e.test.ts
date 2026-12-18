@@ -137,7 +137,7 @@ it('原生对话框视为失败：步骤立即失败并按策略重试，失败�
   const started = Date.now();
   await expect(runner.start('t')).rejects.toThrow(/页面弹出提示框「网络错误」/);
   expect(Date.now() - started).toBeLessThan(5000); // 没有等到 8 秒超时
-  expect(text()).toContain('第 1/1 次重试');
+  expect(text()).toContain('重试（第 1/1 次）');
   const shots = (await readdir(shotDir)).filter((f) => f.startsWith('失败_'));
   expect(shots).toHaveLength(1);
   expect(logs.find((l) => l.message.includes('已保存失败截图'))?.file).toContain('失败_');
@@ -146,7 +146,7 @@ it('原生对话框视为失败：步骤立即失败并按策略重试，失败�
 it('页面崩溃：恢复页面后重跑本轮', async () => {
   flow([open, { id: 'sleep', type: 'sleep', durationMs: 1500 }, { id: 'ok', type: 'assert', condition: { kind: 'script', expression: 'document.readyState !== "loading"' } }]);
   const run = runner.start('t');
-  await waitFor(() => text().includes('等待 1500ms 开始') || /步骤 2 .*开始/.test(text()));
+  await waitFor(() => runner.getState().stepStatuses.sleep === 'running');
   const cdp = await session.page.context().newCDPSession(session.page);
   void cdp.send('Page.crash').catch(() => undefined);
   await run;
@@ -164,7 +164,7 @@ it('页面卡死：步骤超时后结束页面并恢复', async () => {
   ]);
   let hung = false;
   const run = runner.start('t');
-  await waitFor(() => /步骤 2 .*开始/.test(text()));
+  await waitFor(() => runner.getState().stepStatuses.sleep === 'running');
   if (!hung) {
     hung = true;
     await session.page.evaluate(() => void setTimeout(() => { for (;;) {} }, 0));
@@ -185,7 +185,7 @@ async function waitFor(pred: () => boolean, ms = 10_000) {
 it('运行中修改配置：下一轮起生效，无需停止', async () => {
   flow([{ id: 'nap', type: 'sleep', durationMs: 300 }], { repeat: { mode: 'times', times: 5 } });
   const run = runner.start('t');
-  await waitFor(() => text().includes('[第1轮] 步骤 1'));
+  await waitFor(() => runner.getState().stepStatuses.nap === 'running');
   // 第 1 轮进行中：改成只跑 2 轮，并加一个步骤
   const f = config.flows[0]!;
   config = AppConfigSchema.parse({
@@ -193,8 +193,8 @@ it('运行中修改配置：下一轮起生效，无需停止', async () => {
     flows: [{ ...f, repeat: { ...f.repeat, times: 2 }, steps: [...f.steps, { id: 'added', name: '新增步骤', type: 'sleep', durationMs: 10 }] }],
   });
   await run;
-  expect(text()).toContain('[第2轮] 配置已更新，本轮起使用新配置');
-  expect(text()).not.toContain('[第1轮] 步骤 2「新增步骤」');
-  expect(text()).toContain('[第2轮] 步骤 2「新增步骤」 完成');
-  expect(text()).not.toContain('[第3轮]');
+  expect(text()).toContain('[测试 · 第 2 轮] 配置已更新，本轮起使用新配置');
+  expect(text()).not.toContain('第 1 轮] 步骤 2「新增步骤」');
+  expect(text()).toContain('第 2 轮] 步骤 2「新增步骤」完成');
+  expect(text()).not.toContain('第 3 轮]');
 });

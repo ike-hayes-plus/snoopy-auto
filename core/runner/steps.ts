@@ -61,6 +61,8 @@ export function describeResult(value: unknown): string {
   return value === undefined ? t('执行完成', 'finished') : t(`返回：${preview(value, 300)}`, `returned: ${preview(value, 300)}`);
 }
 
+export const describePlan = (plan: PlanItem[]) => plan.map((p) => `${p.name}${p.times > 1 ? ` ×${p.times}` : ''}`).join(' → ');
+
 export const MAX_PLAN_CLICKS = 200;
 
 interface PlanItem {
@@ -84,9 +86,9 @@ export function readPlan(ctx: Pick<RunContext, 'config' | 'data'>, step: { key: 
   const entry = requireData(ctx).get(key);
   if (!entry) throw new Error(t(`运行数据「${key}」不存在或已失效`, `Runtime data "${key}" doesn't exist or has expired`));
   const value = entry.value as { act?: unknown; reason?: unknown } | null;
-  if (value && typeof value === 'object' && value.act === false) return t(`决定不执行，不点击${value.reason ? `：${String(value.reason)}` : ''}`, `Decided not to act; no clicks${value.reason ? `: ${String(value.reason)}` : ''}`);
+  if (value && typeof value === 'object' && value.act === false) return t('决定不执行', 'the decision is not to act'); // 理由在做决定的那一步写过了
   const raw = step.path.trim() ? getPath(entry.value, step.path.trim()) : entry.value;
-  if (raw === undefined || raw === null || (Array.isArray(raw) && raw.length === 0)) return t('点击计划为空，不点击', 'Click plan is empty; no clicks');
+  if (raw === undefined || raw === null || (Array.isArray(raw) && raw.length === 0)) return t('点击计划为空', 'the click plan is empty');
   if (!Array.isArray(raw)) throw new Error(
       t(
         `「${key}${step.path ? `.${step.path}` : ''}」应为数组，如 [{ click: '组件名', times: 2 }]`,
@@ -123,7 +125,8 @@ export function readPlan(ctx: Pick<RunContext, 'config' | 'data'>, step: { key: 
 /** 拟人滚动没生效、改用脚本滚动的提示：每次运行只写一次 */
 const scrollFallbackWarned = new WeakSet<RunContext>();
 
-export async function executeStep(ctx: RunContext, step: Step, guard: PopupGuard): Promise<void> {
+/** 执行一步；返回的说明（结果、数据等）接在“完成”后面写进日志 */
+export async function executeStep(ctx: RunContext, step: Step, guard: PopupGuard): Promise<string | void> {
   const guardOn = popupEnabled(ctx, step.autoClosePopup);
   const sweep = async () => {
     if (guardOn) await guard.sweep();
@@ -197,7 +200,6 @@ export async function executeStep(ctx: RunContext, step: Step, guard: PopupGuard
 
     case 'sleep': {
       const ms = sleepDuration(step);
-      if (step.maxDurationMs > step.durationMs) ctx.log('info', t(`随机延时 ${ms}ms`, `Random wait ${ms}ms`));
       await sleep(ctx, ms);
       return;
     }
@@ -247,8 +249,7 @@ export async function executeStep(ctx: RunContext, step: Step, guard: PopupGuard
         const r = await checkCondition(ctx, step.until);
         ctx.progress?.();
         if (r.ok) {
-          if (n > 0) ctx.log('info', t(`滚动 ${n} 次后条件成立`, `Condition met after scrolling ${n} time${n === 1 ? '' : 's'}`));
-          return;
+          return n > 0 ? t(`滚动了 ${n} 次`, `scrolled ${n} time${n === 1 ? '' : 's'}`) : undefined;
         }
         if (n >= step.maxTimes) throw new Error(t(`滚动 ${step.maxTimes} 次后条件仍未满足：${r.reason}`, `Condition still not met after scrolling ${step.maxTimes} time${step.maxTimes === 1 ? '' : 's'}: ${r.reason}`));
         await scrollOnce();
@@ -280,15 +281,13 @@ export async function executeStep(ctx: RunContext, step: Step, guard: PopupGuard
       await sweep();
       const result = await ctx.scripts.apply(script, step.timeoutMs);
       if (script.timing === 'beforeLoad') {
-        ctx.log('info', t(`已注入脚本「${script.name}」，之后打开的页面会先执行它`, `Injected script "${script.name}"; pages opened from now on will run it first`));
-        return;
+        return t('之后打开的页面会先执行这个脚本', 'pages opened from now on will run this script first');
       }
-      if (result !== undefined) ctx.log('info', t(`脚本「${script.name}」返回：${JSON.stringify(result)?.slice(0, 500)}`, `Script "${script.name}" returned: ${JSON.stringify(result)?.slice(0, 500)}`));
-      if (step.saveAs.trim()) {
-        requireData(ctx).set(step.saveAs.trim(), result === undefined ? null : result);
-        ctx.log('info', t(`已存入运行数据「${step.saveAs.trim()}」`, `Saved to runtime data "${step.saveAs.trim()}"`));
-      }
-      return;
+      const saveAs = step.saveAs.trim();
+      if (saveAs) requireData(ctx).set(saveAs, result === undefined ? null : result);
+      // 返回文字的直接写，不带引号
+      const shown = result === undefined ? '' : (typeof result === 'string' ? result : JSON.stringify(result)).slice(0, 500);
+      return shown + (saveAs ? t(`（已存入运行数据「${saveAs}」）`, ` (saved to runtime data "${saveAs}")`) : '');
     }
 
     case 'compute': {
@@ -298,17 +297,13 @@ export async function executeStep(ctx: RunContext, step: Step, guard: PopupGuard
       if (script.timing !== 'compute') throw new Error(t(`脚本「${script.name}」不是计算脚本`, `Script "${script.name}" is not a compute script`));
       if (!ctx.compute) throw new Error(t('计算脚本不可用', 'Compute scripts are unavailable'));
       const value = await ctx.compute(computeJob(ctx, script), step.timeoutMs, ctx.signal);
-      ctx.log('info', t(`计算脚本「${script.name}」${describeResult(value)}`, `Compute script "${script.name}" ${describeResult(value)}`));
       if (step.saveAs.trim()) requireData(ctx).set(step.saveAs.trim(), value === undefined ? null : value);
-      return;
+      return value === undefined ? undefined : describeResult(value);
     }
 
     case 'clickPlan': {
       const plan = readPlan(ctx, step);
-      if (typeof plan === 'string') {
-        ctx.log('info', plan);
-        return;
-      }
+      if (typeof plan === 'string') return plan;
       // 观察模式下做的决策只供记录（可能用了真实执行时不允许的规则），之后关掉观察模式也不能照它点
       if (step.observed && (requireData(ctx).get(step.key.trim())?.value as { observing?: unknown } | null)?.observing === true) {
         ctx.log('warn', t('这个决策是在观察模式下做的，不点击；下一次决策起生效', 'This decision was made in observe mode, so nothing is clicked; real execution starts with the next decision'));
@@ -316,8 +311,7 @@ export async function executeStep(ctx: RunContext, step: Step, guard: PopupGuard
       }
       const total = plan.reduce((n, p) => n + p.times, 0);
       let clicked = 0;
-      const list = plan.map((p) => `${p.name}${p.times > 1 ? ` ×${p.times}` : ''}`).join(' → ');
-      ctx.log('info', t(`点击计划：${list}`, `Click plan: ${list}`));
+      ctx.log('info', t(`准备点击：${describePlan(plan)}`, `About to click: ${describePlan(plan)}`));
       // 看门狗按进展看守本步骤：等待切成小段并报告进展
       const pause = async (ms: number) => {
         for (let left = ms; left > 0; left -= 1000) {
@@ -377,8 +371,7 @@ export async function executeStep(ctx: RunContext, step: Step, guard: PopupGuard
       // 取用后删除：只删刚匹配的这一条，更新的数据已经写入时保留
       if (step.consume && data.get(key)?.seq === hit.seq) data.delete(key);
       const shown = preview(getPath(hit.value, step.path));
-      ctx.log('info', t(`数据「${key}」已更新：${shown}${step.consume ? '（已取用删除）' : ''}`, `Data "${key}" updated: ${shown}${step.consume ? ' (consumed and deleted)' : ''}`));
-      return;
+      return t(`收到数据「${key}」${shown}${step.consume ? '（用完已删除）' : ''}`, `received data "${key}" ${shown}${step.consume ? ' (deleted after use)' : ''}`);
     }
 
     case 'clearData': {
@@ -398,8 +391,7 @@ export async function executeStep(ctx: RunContext, step: Step, guard: PopupGuard
       // 数字方式：去掉千分位逗号后是数字就存数字，方便比较大小
       const num = step.mode === 'digits' && /^[-+]?\d+(\.\d+)?$/.test(text.replace(/,/g, '')) ? Number(text.replace(/,/g, '')) : null;
       data.set(key, num ?? text);
-      ctx.log('info', t(`识别「${r.name}」：${text || '（空）'} → ${key}`, `Recognized "${r.name}": ${text || '(empty)'} → ${key}`));
-      return;
+      return t(`识别出 ${text || '（空）'}，已存入运行数据「${key}」`, `recognized ${text || '(empty)'}, saved to runtime data "${key}"`);
     }
 
     case 'screenshot': {
@@ -408,8 +400,7 @@ export async function executeStep(ctx: RunContext, step: Step, guard: PopupGuard
       const name = (step.name || 'screenshot').replace(/[\\/:*?"<>|\s]+/g, '_');
       const path = join(ctx.screenshotDir, `${stamp}-${name}.png`);
       await ctx.page.screenshot({ path, timeout: step.timeoutMs });
-      ctx.log('info', t(`截图已保存：${path}`, `Screenshot saved: ${path}`));
-      return;
+      return t(`截图保存到 ${path}`, `screenshot saved to ${path}`);
     }
   }
 }

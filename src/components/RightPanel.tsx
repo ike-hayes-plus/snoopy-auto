@@ -980,7 +980,7 @@ export function RightPanel() {
   const [tab, setTab] = useState<'flow' | 'panel'>('flow');
   const current = hasPanel ? tab : 'flow';
   return (
-    <aside className="flex w-[380px] shrink-0 flex-col border-l border-line bg-panel">
+    <aside className="flex max-w-[800px] min-w-[380px] grow-[1000] basis-[380px] flex-col border-l border-line bg-panel">
       {hasPanel && (
         <div className="flex gap-3 border-b border-line px-4 pt-2.5 pb-2" role="tablist">
           {(

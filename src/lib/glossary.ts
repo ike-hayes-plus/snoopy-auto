@@ -1,0 +1,32 @@
+import { t } from '../../shared/i18n';
+
+/** 应用自己的用语（「更多 → 术语解释」）；场景里的术语由包声明（pack.json 的 glossary） */
+export const appGlossary = (): [string, string][] => [
+  [t('方案', 'Scheme'), t('一个项目的全部配置：网址、变量、账号、组件、脚本和流程。在「管理」里切换、复制、导入导出；每个方案的登录状态分开保存。', 'The whole configuration of one project: URLs, variables, accounts, components, scripts and flows. Switch, duplicate, import and export in "Manage"; each scheme keeps its own login state.')],
+  [t('包', 'Pack'), t('一组可以被多个方案共用的脚本、组件、流程和变量。方案引用包以后就能用里面的东西；包更新了，所有引用它的方案一起更新。', 'Scripts, components, flows and variables shared by several schemes. A scheme that references a pack can use everything in it, and updating the pack updates every scheme that uses it.')],
+  [t('变量', 'Variable'), t('会变的值（网址、账号、金额等）取个名字存起来，别处写 {{变量名}} 引用。改一处，所有用到的地方都跟着变。', 'A named value (URL, username, amount…). Reference it elsewhere as {{name}}; change it once and every use follows.')],
+  [t('账号', 'Account'), t('同一个方案换着用几套登录信息时添加。每个账号可以有自己的变量值，登录状态分开保存。', 'Add these to rotate between several logins in one scheme. Each can override variable values and keeps its own login state.')],
+  [t('流程', 'Flow'), t('按顺序自动执行的一串步骤，如打开网页、点击、等待。点「运行流程」开始，可以设成循环。', 'A list of steps run in order, such as open a page, click, wait. Start it with "Run flow"; it can loop.')],
+  [t('子流程', 'Sub-flow'), t('被别的流程用「调用子流程」步骤调用的流程，用来把常用的一段抽出来重复用。', 'A flow called from another flow by a "Call sub-flow" step, so a common sequence can be reused.')],
+  [t('单步', 'Step'), t('一次只执行一个步骤就停下，用来看流程在哪一步出问题。', 'Runs one step at a time, to find where a flow goes wrong.')],
+  [t('观察模式', 'Observe mode'), t('打开后流程照常判断和记录，但不会真的点击执行，用来先看看它会怎么做。开关立即生效，存在方案里。', 'Flows decide and record as usual but do not perform the real clicks, so you can see what would happen. Takes effect immediately and is saved in the scheme.')],
+  [t('内置浏览器', 'Built-in browser'), t('应用中间那块区域里的浏览器，不用另开窗口。', 'The browser shown in the center of this app.')],
+  [t('外部 Chrome', 'External Chrome'), t('用电脑上装的 Chrome 单独开一个窗口来跑，适合内置浏览器打不开的网站。它用的是单独的资料，不动你平时用的 Chrome。', 'Runs in a separate window of the Chrome installed on this computer, for sites the built-in browser cannot open. It uses its own profile, not your everyday one.')],
+  [t('H5 模式 / 标准 Web', 'H5 mode / Standard Web'), t('H5 模式按手机打开网页，标准 Web 按电脑打开。很多网站两种页面长得不一样，组件也要分别采集。', 'H5 mode opens pages as a phone, Standard Web as a computer. Many sites differ between the two, so components are picked separately.')],
+  [t('直连 / 代理', 'Direct / Proxy'), t('直连就是用本机的网络；代理是经过另一台服务器上网，网站看到的是那台服务器的地址。', 'Direct uses this computer\'s own network. A proxy goes through another server, and the site sees that server\'s address.')],
+  [t('DOM 组件', 'DOM component'), t('网页上一个能找到的元素，如按钮、输入框。用取色器在页面上点一下就能采集，流程靠它知道点哪里。', 'An element on the page, such as a button or input. Pick it by clicking on the page; flows use it to know where to act.')],
+  [t('Canvas 组件', 'Canvas component'), t('画在画布上、没有网页元素可找的东西（常见于游戏）。在页面上画个框记下位置，流程按位置点击。', 'Something drawn on a canvas with no element to find (common in games). Draw a box to record its position; flows click by position.')],
+  [t('绑定网址', 'Bound URL'), t('组件在哪些页面上有效。网址对不上时不会去找它，避免点错页面。', 'The pages a component applies to. It is ignored on other URLs, so the wrong page is never clicked.')],
+  [t('入口框架', 'Entry frame'), t('包里的内容嵌在网页的哪一层小窗口（iframe）里。直接打开游戏页面时留空。', 'Which embedded frame (iframe) the pack\'s content lives in. Leave empty when the page is opened directly.')],
+  [t('标记框', 'Markers'), t('在页面上给采集过的组件画框，方便核对位置对不对。只是显示，不影响运行。', 'Draws boxes around picked components so you can check their positions. Display only.')],
+  [t('自动关弹窗', 'Auto-close popups'), t('页面弹出你设过规则的窗口时自动关掉，免得挡住点击。', 'Closes popups that match your rules so they do not block clicks.')],
+  [t('失效规则', 'Recovery rules'), t('长时间运行时，用来判断“出问题了”（登录过期、断线、被踢回首页）的条件，以及出问题后怎么恢复。', 'Conditions that mean something went wrong during long runs (login expired, disconnected, sent back to the home page), and how to recover.')],
+  [t('会话保持', 'Keep-alive'), t('隔一段时间自动访问一次网站，防止长时间不操作被退出登录。', 'Visits the site periodically so you are not logged out for inactivity.')],
+  [t('反检测', 'Anti-detection'), t('让自动化的浏览器更像真人在用，用来测试网站的机器人识别。', 'Makes the automated browser look more like a real user, for testing a site\'s bot detection.')],
+  [t('脚本', 'Script'), t('一小段 JavaScript 代码，做流程步骤做不到的事，比如读取页面数据。', 'A piece of JavaScript for things flow steps cannot do, such as reading page data.')],
+  [t('计算脚本', 'Compute script'), t('不碰网页、只处理数据的脚本，比如根据读到的数据决定下一步。可以在数据变化时自动运行。', 'A script that only processes data and never touches the page, e.g. deciding the next action. It can run automatically when data changes.')],
+  [t('库', 'Library'), t('给别的脚本调用的公共代码，自己不会单独运行。', 'Shared code called by other scripts; it does not run on its own.')],
+  [t('运行数据', 'Runtime data'), t('运行时的最新数据，比如当前页面的状态。只在内存里，关掉浏览器或切换方案就清空。', 'The latest data while running, such as the current page state. Memory only; cleared when the browser closes or the scheme changes.')],
+  [t('数据集', 'Dataset'), t('长期保存的记录，存在硬盘上，关掉应用也在，可以统计和导出。', 'Records kept on disk. They survive closing the app and can be summarized and exported.')],
+  [t('操作面板', 'Panel'), t('包提供的控制台，在右栏的「面板」标签页：改设置、看状态和统计。', 'A console provided by a pack, in the "Panel" tab on the right: change settings, watch status and stats.')],
+];

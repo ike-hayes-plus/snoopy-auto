@@ -1,0 +1,156 @@
+/**
+ * 分析模式端到端：打开开关 → 自己用流程登录进去 → 在隐藏页面里旁听 WebSocket 入库、评分 → 看板里能看；用户运行流程时照常收集。需先 pnpm build。
+ */
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import electronPath from 'electron';
+import { _electron, type ElectronApplication, type Page } from 'playwright-core';
+import { afterAll, beforeAll, expect, it } from 'vitest';
+import { WebSocketServer } from 'ws';
+import { appEnv } from './helpers/app-env';
+
+// 两个页面用同一份；房间要等画面真的渲染、看得见才订阅（同真实页面），不显示的窗口也要能做到
+const HALL = `<!doctype html><meta name="viewport" content="width=device-width"><body style="margin:0"><div id="top">大厅</div><ul id="hall"></ul><script>
+  const ws = new WebSocket(location.href.replace('http', 'ws'));
+  const me = () => JSON.stringify({ ua: navigator.userAgent, platform: navigator.platform, touch: navigator.maxTouchPoints, size: [innerWidth, innerHeight, devicePixelRatio], zone: Intl.DateTimeFormat().resolvedOptions().timeZone, visible: document.visibilityState });
+  ws.onopen = () => new IntersectionObserver((list) => list[0].isIntersecting && requestAnimationFrame(() => ws.send(me()))).observe(document.querySelector('#top'));
+  ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.type === 'hall.rooms') hall.innerHTML = Object.keys(m.rooms).map((id) => '<li id="' + id + '">房间 ' + id + '</li>').join(''); };
+</script>`;
+
+let server: Server;
+let wss: any;
+const seenBy: Record<string, { agent: string; me: string }> = {};
+const push = (rooms: object) => wss.clients.forEach((c: any) => c.path === '/collect' && c.send(JSON.stringify({ type: 'hall.rooms', rooms })));
+let app: ElectronApplication;
+let ui: Page;
+
+beforeAll(async () => {
+  // 收集的页面要带着主页面登录得到的 cookie 才能打开
+  server = createServer((q, r) =>
+    q.url === '/' ? r.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><meta name="viewport" content="width=device-width"><body style="margin:0"><iframe id="game" src="/hall" style="display:block;border:0;width:100vw;height:100vh"></iframe>') : q.url === '/collect' && !q.headers.cookie?.includes('in=1') ? r.writeHead(403).end() : r.writeHead(200, { 'content-type': 'text/html; charset=utf-8', ...(q.url === '/hall' ? { 'set-cookie': 'in=1; HttpOnly' } : {}) }).end(HALL),
+  );
+  wss = new WebSocketServer({ server });
+  wss.on('connection', (c: any, q: any) => {
+    c.path = q.url;
+    c.on('message', (m: any) => {
+      seenBy[q.url] = { agent: q.headers['user-agent'], me: String(m) };
+      c.send(JSON.stringify({ type: 'hall.rooms', rooms: { a: 'XXOX', b: 'OO' } }));
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+
+  const dataDir = await mkdtemp(join(tmpdir(), 'test-research-'));
+  await mkdir(join(dataDir, 'schemes'));
+  await mkdir(join(dataDir, 'packs', 'hall01'), { recursive: true });
+  await writeFile(
+    join(dataDir, 'packs', 'hall01', 'pack.json'),
+    JSON.stringify({
+      id: 'hall01',
+      name: '大厅包',
+      datasets: ['订单'],
+      variables: [{ id: 'side', name: '押哪边', value: 'X' }],
+      scripts: [
+        { id: 'parse', name: '读消息', timing: 'compute', code: "return { list: data.messages.flatMap((m) => Object.entries(JSON.parse(m.text).rooms).map(([code, s]) => ({ code, seq: [...s].map((x) => [x]), live: true }))) };" },
+        { id: 'link', name: '大厅地址', timing: 'now', code: "return { url: document.querySelector('#hall li') ? location.origin + '/collect' : '' };" },
+        { id: 'spy', name: '页面脚本', timing: 'beforeLoad', scope: 'all', autoInject: true, code: "if (location.pathname === '/collect') auto.log('页面脚本跑到收集页面里了');" },
+        { id: 'ready', name: '在大厅', timing: 'now', code: "return { ok: !!document.querySelector('#hall li') };" },
+        { id: 'sweep', name: '走一遍', timing: 'now', code: "return { names: Object.fromEntries([...document.querySelectorAll('#hall li')].map((li) => [li.id, li.textContent])) };" },
+        { id: 'read', name: '读记录', timing: 'compute', code: "return data.rows.map((r) => ({ id: r.id, vendor: '甲', code: 'a', name: '房间 a', at: r.at, road: [...r.road], index: r.road.length, values: [r.road.at(-1)], act: { mode: r.mode, plan: '固定一边', amount: r.cost, value: r.net, expected: 0 } }));" },
+        { id: 'score', name: '评分', timing: 'compute', code: "return data.series.map(({ id, items }) => { const w = items.filter(([x]) => x === vars.押哪边).length, l = items.length - w; return { id, scores: [['固定一边', items.length, w, l, items.length * 10, (w - l) * 10, 0]] }; });" },
+      ],
+      panel: { dashboard: { title: '看板', dataset: '订单', value: 'net', amount: 'cost', split: { field: 'mode', values: ['模拟', '实盘'] } } },
+      research: { store: 'demo', vendor: '甲', note: '两个房间的说明', units: { source: '房间', series: '组', item: '条' }, messages: '"hall.', fields: ['r'], parse: 'parse', link: 'link', ready: 'ready', sweep: 'sweep', score: 'score', scoreVars: ['押哪边'], kinds: [{ name: '甲类', match: 'a$', base: true }, { name: '乙类', base: false }], kindsLabel: '规则一样的', records: { dataset: '订单', read: 'read' }, intervalMs: 1000, silentMs: 600_000 },
+    }),
+  );
+  await writeFile(
+    join(dataDir, 'schemes', 'main01.json'),
+    JSON.stringify({
+      observeMode: false,
+      packs: [{ id: 'hall01', framePath: ['#game'] }], // 同真实页面：主页面上在入口框架里，隐藏页面直接打开里面那一页
+      activeFlowId: 'go',
+      scripts: [{ id: 'bet', name: '下单', timing: 'compute', code: "await dataset('订单').add({ id: '1', at: Date.now(), road: 'XXOXX', mode: '实盘', cost: 10, net: 10 });" }, { id: 'say', name: '报告', timing: 'compute', code: "log('观察模式：' + (observing ? '是' : '否'));" }],
+      flows: [{ id: 'bet', name: '下单', steps: [{ id: 'b', type: 'compute', scriptId: 'bet' }] }, { id: 'go', name: '进大厅', steps: [{ id: 's', type: 'compute', scriptId: 'say' }, { id: 'n', type: 'navigate', url }, { id: 'w', type: 'sleep', durationMs: 4000 }] }],
+    }),
+  );
+  await writeFile(join(dataDir, 'app.json'), JSON.stringify({ version: 1, activeId: 'main01', schemes: [{ id: 'main01', name: '大厅' }] }));
+  app = await _electron.launch({ executablePath: electronPath as unknown as string, args: [join(import.meta.dirname, '..'), `--user-data-dir=${join(dataDir, 'electron')}`], env: appEnv({ DATA_DIR: dataDir }) });
+  ui = await app.firstWindow();
+  await ui.getByText('环境与变量配置').waitFor();
+  ui.setDefaultTimeout(20_000);
+}, 60_000);
+
+afterAll(async () => {
+  await app?.close();
+  wss?.close();
+  server?.close();
+});
+
+const logs = () => ui.evaluate(() => document.body.innerText);
+
+it('收集、评分、在看板里看；进去的流程按观察模式执行；用户运行流程时照常收集', async () => {
+  await ui.evaluate(() => {
+    (window as any).seen = [];
+    window.api.onLogs((l) => (window as any).seen.push(...l.map((x) => x.message)));
+  });
+  const seen = () => ui.evaluate(() => ((window as any).seen as string[]).join('\n'));
+  const view = () => ui.evaluate(() => window.api.researchView({ since: null, vendor: '', source: '', kind: '*' }).then((v) => v.report));
+  const state = () => ui.evaluate(() => window.api.getResearchState());
+  await ui.getByRole('switch', { name: '分析模式' }).click();
+  await expect.poll(async () => (await state()).phase, { timeout: 30_000 }).toBe('collecting');
+  expect(await seen()).toContain('观察模式：是');
+  expect(await seen()).not.toContain('观察模式：否');
+  await expect.poll(async () => (await state()).items).toBe(6);
+  // 隐藏页面和主页面报的身份一致；包的页面脚本没有跑进去；窗口没有显示
+  expect(seenBy['/collect']).toEqual(seenBy['/hall']);
+  expect(await seen()).not.toContain('页面脚本跑到收集页面里了');
+  expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().filter((w) => w.isVisible()).length)).toBe(1);
+
+  await ui.getByRole('tab', { name: '面板', exact: true }).click();
+  await ui.getByText('正在收集 · 2 房间 · 2 组 · 6 条').waitFor();
+  await ui.getByRole('button', { name: '查看看板' }).click();
+  const board = ui.getByRole('dialog', { name: '看板' });
+  await board.getByRole('button', { name: '分析', exact: true }).click();
+  await board.getByText('两个房间的说明').waitFor();
+  await board.getByLabel('类型').selectOption({ label: '全部类型' });
+  const row = () => board.locator('tbody tr').first().innerText();
+  await expect.poll(row).toMatch(/^固定一边\s+6\s+50\.0%\s+0\s/);
+  await board.getByLabel('类型').selectOption('乙类');
+  await expect.poll(row).toMatch(/^固定一边\s+2\s+0\.0%\s+-100\s/);
+  await board.getByLabel('类型').selectOption({ label: '规则一样的' });
+  await board.getByLabel('房间', { exact: true }).selectOption('房间 a');
+  await expect.poll(row).toMatch(/^固定一边\s+4\s+75\.0%\s+\+50\s+—/);
+  await ui.screenshot({ path: join(tmpdir(), 'ui-research.png') });
+  await board.getByRole('button', { name: '模拟', exact: true }).click();
+  await board.getByText('两个房间的说明').waitFor({ state: 'hidden' });
+  await ui.keyboard.press('Escape');
+
+  // 用户运行流程：照方案的观察模式（关着）执行，收集不停
+  await ui.evaluate(() => window.api.runFlow('go'));
+  await expect.poll(seen).toContain('观察模式：否');
+  push({ b: 'OOX' });
+  await expect.poll(async () => (await view()).items).toBe(7);
+  expect(await ui.evaluate(() => window.api.getRunnerState().then((s) => s.status))).toBe('running');
+  expect((await state()).phase).toBe('collecting');
+
+  // 自己的记录自动进库：和收集到的前 4 条是同一组，只多出第 5 条，不另起一组；和同一方案放在一起比
+  await ui.evaluate(() => window.api.stop());
+  await ui.evaluate(() => window.api.runFlow('bet'));
+  await expect.poll(async () => (await view()).acts.length).toBe(1);
+  expect(await view()).toMatchObject({ series: 2, items: 8, acts: [{ mode: '实盘', name: '固定一边', acted: 1, value: 10 }] });
+  await ui.getByRole('button', { name: '查看看板' }).click();
+  await board.getByRole('button', { name: '分析', exact: true }).click();
+  await expect.poll(() => board.locator('table').nth(1).locator('tbody tr').first().innerText()).toMatch(/^实盘\s+固定一边\s+1\s+100\.0%\s+\+100\s/);
+  expect(await row()).toMatch(/^固定一边\s+5\s/); // 默认只比规则一样的
+  await ui.screenshot({ path: join(tmpdir(), 'ui-research.png') });
+  await ui.keyboard.press('Escape');
+
+  await ui.getByRole('switch', { name: '分析模式' }).click();
+  await expect.poll(async () => (await state()).on).toBe(false);
+  expect(await ui.evaluate(() => window.api.getRunnerState().then((s) => s.status))).not.toBe('paused');
+  expect(await logs()).not.toContain('分析模式出错');
+  await expect.poll(() => [...wss.clients].filter((c: any) => c.path === '/collect').length).toBe(0); // 隐藏页面关掉了
+}, 90_000);

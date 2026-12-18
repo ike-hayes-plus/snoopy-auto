@@ -24,7 +24,7 @@ beforeAll(async () => {
   fx = await startFixtures();
   app = await _electron.launch({
     executablePath: electronPath as unknown as string,
-    args: [join(import.meta.dirname, '..')],
+    args: [join(import.meta.dirname, '..'), `--user-data-dir=${await mkdtemp(join(tmpdir(), 'test-electron-'))}`],
     env: appEnv({ DATA_DIR: await mkdtemp(join(tmpdir(), 'test-data-')) }),
   });
   ui = await app.firstWindow();
@@ -156,7 +156,7 @@ it('内置浏览器：区域颜色条件、对话框自动确定、页面崩溃�
   const text = () => logs.map((l) => l.message).join('\n');
   expect(state.error, text()).toBeUndefined();
   expect(text()).toContain('页面弹出确认框「继续吗？」，已点确定');
-  expect(text()).toMatch(/步骤 3 · 等待 Canvas「领奖按钮」 颜色接近 #ff9900（≥50%） 完成/);
+  expect(text()).toMatch(/步骤 3「等待 Canvas「领奖按钮」 颜色接近 #ff9900（≥50%）」完成/);
 
   const color: string = await ui.evaluate(() => (window as any).api.sampleRegionColor('claim'));
   expect(color).toMatch(/^#(f[0-9a-f])(9[0-9a-f]|8[0-9a-f]|a[0-9a-f])(0[0-9a-f]|1[0-9a-f])$/);
@@ -370,7 +370,7 @@ it('英文界面：新数据目录下主界面、「更多」菜单、管理对�
   await app.close();
   const en = await _electron.launch({
     executablePath: electronPath as unknown as string,
-    args: [join(import.meta.dirname, '..')],
+    args: [join(import.meta.dirname, '..'), `--user-data-dir=${await mkdtemp(join(tmpdir(), 'test-electron-'))}`],
     env: appEnv({ DATA_DIR: await mkdtemp(join(tmpdir(), 'test-data-')), LANG: 'en' }),
   });
   try {

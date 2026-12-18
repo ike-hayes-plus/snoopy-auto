@@ -3,13 +3,14 @@
  * 面板不存任何自己的状态；改的变量值存在方案里，和变量面板是同一份。
  */
 import { useEffect, useState } from 'react';
+import { DashboardCard } from './Dashboard';
 import type { DatasetStats } from '../../shared/dataset-stats';
 import { packOf, prefixed } from '../../shared/packs';
 import type { Panel } from '../../shared/types';
 import { api } from '../lib/api';
 import { useStore } from '../store';
 import { Curve, Tile } from './DatasetStatsView';
-import { libraryNote, setPackVariable, VariableValue } from './packs-ui';
+import { LibraryNote, setPackVariable, VariableValue } from './packs-ui';
 import { Button, cx, Toggle } from './ui';
 import { t } from '../../shared/i18n';
 
@@ -102,10 +103,9 @@ function PanelView({ packId, panel }: { packId: string; panel: Panel }) {
   /** 一个变量的控件；label 为面板上的名称（普通函数而不是组件：组件每次渲染都会重新挂载，输入框会丢焦点） */
   const control = (name: string, label: string) => {
     const v = varByName(name);
-    const note = v?.kind === 'library' ? libraryNote(view, v.value) : '';
     const row = (
-      <div key={name} className="flex items-center gap-2" title={v?.description || undefined}>
-        <span className="w-24 shrink-0 truncate text-[12.5px] text-slate-400">{label}</span>
+      <div key={name} className="flex items-center gap-2" title={(v?.kind !== 'library' && v?.description) || undefined}>
+        <span className="w-[38%] max-w-[144px] shrink-0 truncate text-[12.5px] text-slate-400" title={v?.description ? `${label}\n${v.description}` : label}>{label}</span>
         {v ? (
           <VariableValue variable={v} view={view} label={name} value={v.value} onChange={(value) => update((d) => setPackVariable(d, v, value))} />
         ) : (
@@ -113,11 +113,11 @@ function PanelView({ packId, panel }: { packId: string; panel: Panel }) {
         )}
       </div>
     );
-    if (!note) return row;
+    if (v?.kind !== 'library') return row;
     return (
       <div key={name} className="space-y-1">
         {row}
-        <p className="text-[12px] leading-relaxed text-slate-400">{note}</p>
+        <LibraryNote variable={v} view={view} />
       </div>
     );
   };
@@ -135,6 +135,7 @@ function PanelView({ packId, panel }: { packId: string; panel: Panel }) {
 
   return (
     <div className="space-y-3 px-4 pb-4">
+      {panel.dashboard && <DashboardCard spec={panel.dashboard} />}
       {panel.sections.map((s, i) => (
         <div key={i} className="space-y-2 rounded-md border border-line bg-panel-2 p-2.5">
           {s.title && <h3 className="text-[13px] font-semibold text-slate-200">{s.title}</h3>}
@@ -153,12 +154,14 @@ function PanelView({ packId, panel }: { packId: string; panel: Panel }) {
             return (
               <div key={k} className="space-y-0.5 text-[12px]">
                 {r.label && <div className="text-slate-500">{r.label}</div>}
-                {fields.map((f) => (
-                  <div key={f} className="flex gap-2">
-                    <span className="w-24 shrink-0 truncate font-mono text-slate-500">{f || r.data}</span>
-                    <span className={cx('min-w-0 break-all', entry ? 'text-slate-200' : 'text-slate-600')}>{readField(entry?.preview, f)}</span>
-                  </div>
-                ))}
+                <div className={r.grid ? 'grid grid-cols-[repeat(auto-fill,minmax(136px,1fr))] gap-x-3 gap-y-2 pt-1' : 'space-y-0.5'}>
+                  {fields.map((f) => (
+                    <div key={f} className={r.grid ? 'min-w-0' : cx('flex gap-2', r.big && 'items-baseline')}>
+                      <span className={cx('truncate font-mono text-slate-500', r.grid ? 'block' : 'w-24 shrink-0')}>{f || r.data}</span>
+                      <span className={cx('min-w-0 break-all', entry ? 'text-slate-200' : 'text-slate-600', r.big && 'text-2xl font-semibold tabular-nums')}>{readField(entry?.preview, f)}</span>
+                    </div>
+                  ))}
+                </div>
               </div>
             );
           })}

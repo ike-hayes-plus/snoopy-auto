@@ -1,14 +1,20 @@
 /**
  * 主进程状态中枢：配置、浏览器会话、内嵌视图布局与流程执行器。IPC 层只做参数校验后转发到这里。
  */
+import { createHash } from 'node:crypto';
+import { createWriteStream } from 'node:fs';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { SecretBox } from '../core/secrets';
 import { LoginState } from './login-state';
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { basename, join, relative, isAbsolute } from 'node:path';
-import { app, dialog, Notification, powerSaveBlocker, screen, session, shell, WebContentsView, type BrowserWindow } from 'electron';
+import { app, dialog, Notification, powerSaveBlocker, screen, session, shell, WebContentsView, BrowserWindow } from 'electron';
 import { DATASET_SRC_FIELD, type BrowserState, type DataEntryView, type DatasetInfo, type LoadConfigResult, type LogEntry, type LogLevel, type RunnerState, type ViewArea, type ViewSnapshot, type ViewZoom, type WorkspaceState } from '../shared/ipc';
+import { dashboardStats, type Dashboard, type DashboardQuery, type DashboardStats } from '../shared/dashboard';
+import type { ResearchQuery, ResearchState, ResearchView } from '../shared/research';
 import { datasetStats, type DatasetStats, type StatsQuery } from '../shared/dataset-stats';
-import { blockingIssues, callTree, composeConfig, datasetOwners, retargetPack, type Composition } from '../shared/packs';
+import { blockingIssues, callTree, composeConfig, datasetOwners, packOf, researchOf, retargetPack, type Composition } from '../shared/packs';
 import type { ComponentStatuses, OverlayEvent, PickMode } from '../shared/overlay';
 import { acceptedClientHints, clientHintHeaders, sendsClientHints, type BrowserIdentity } from '../shared/devices';
 import { activeProxy, proxyLabel, regionOf, resolveNetwork, type ExitInfo, type NetworkPlan, type ProxyConfig, type Region } from '../shared/network';
@@ -28,6 +34,9 @@ import { AutoCompute } from '../core/compute/auto-compute';
 import type { HighlightItem } from '../core/compute/host-calls';
 import { DatasetRouter, MAX_DATASET_ROWS, toCsv, type Datasets } from '../core/datasets';
 import { PackStore } from '../core/packs';
+import { Analysis, type CollectPage, type ResearchPlan } from '../core/research/analysis';
+import { syncRecords } from '../core/research/records';
+import { ResearchStore } from '../core/research/store';
 import { KeepAliveTimer } from '../core/keep-alive';
 import { FlowRunner } from '../core/runner/flow-runner';
 import { RuntimeData } from '../core/runtime-data';
@@ -47,6 +56,7 @@ export interface ControllerEvents {
   componentStatus(s: ComponentStatuses): void;
   runtimeData(entries: DataEntryView[]): void;
   datasets(list: DatasetInfo[]): void;
+  research(s: ResearchState): void;
   packs(list: PackInfo[]): void;
 }
 
@@ -132,6 +142,35 @@ export class AppController {
   private readonly ocr: OcrEngine;
   private readonly tryHost = new ComputeHost(this.computeDeps());
   private readonly autoHost = new ComputeHost(this.computeDeps());
+  private readonly researchHost = new ComputeHost({ getData: () => null, getDatasets: () => null, log: (level, message) => this.log(level, message) });
+  private researchSync: Promise<void> = Promise.resolve();
+  private research: { key: string; store: ResearchStore } | null = null;
+  /** 分析模式：在隐藏页面里收集，和流程同时进行 */
+  readonly analysis = new Analysis({
+    plan: () => this.researchPlan(),
+    store: () => this.researchStore(),
+    main: () => {
+      const { session, scripts } = this;
+      return session && scripts && !this.recovering ? { run: (script, timeoutMs) => scripts.apply(script, timeoutMs), leave: async () => void (await session.page.goto('about:blank').catch(() => undefined)) } : null;
+    },
+    openBrowser: () => this.openBrowser(),
+    openSide: () => this.openSide(),
+    compute: (script, data, vars) => this.computeResearch(script, data, vars),
+    runner: {
+      status: () => this.runner.getState().status,
+      start: () => {
+        const cfg = this.effectiveConfig();
+        const flow = cfg.flows.find((f) => f.id === cfg.activeFlowId) ?? cfg.flows[0];
+        return flow ? this.runner.start(flow.id) : Promise.reject(new Error(t('方案里还没有流程', 'The scheme has no flows yet')));
+      },
+      stop: () => this.runner.stop(),
+    },
+    log: (level, message) => this.log(level, message),
+    onState: (s) => {
+      this.events.research(s);
+      this.syncSleepBlock();
+    },
+  });
   private loadIssue: string | undefined;
 
   private get screenshotRoot(): string {
@@ -173,11 +212,12 @@ export class AppController {
         return ctl.screenshotDir;
       },
       onLog: (e) => events.log(this.tagged(e)),
+      forceObserve: () => this.analysis.forceObserve,
       notify: (title, body) => this.notify(title, body),
       onState: (s) => {
         events.runnerState(s);
         void this.overlay?.setLocked(s.status !== 'idle');
-        this.blockSleep(s.status !== 'idle');
+        this.syncSleepBlock();
       },
     });
     win.on('resize', () => void this.layout());
@@ -319,12 +359,17 @@ export class AppController {
     return datasetStats(rows, query);
   }
 
+  dashboardStats(spec: Dashboard, query: DashboardQuery): DashboardStats {
+    return dashboardStats(this.datasets.rows(spec.dataset, MAX_DATASET_ROWS).map((r) => r.row), spec, query);
+  }
+
   /** 合并推送数据集变化到界面 */
   private pushDatasets(): void {
     if (this.datasetPush) return;
     this.datasetPush = setTimeout(() => {
       this.datasetPush = null;
       this.events.datasets(this.datasets.list());
+      void this.syncResearch();
     }, DATA_PUSH_MS);
   }
 
@@ -339,6 +384,125 @@ export class AppController {
     await writeFile(r.filePath, toCsv(rows));
     this.log('info', t(`已导出数据集「${name}」（${rows.length} 条）到 ${r.filePath}`, `Exported dataset "${name}" (${rows.length} row${rows.length === 1 ? '' : 's'}) to ${r.filePath}`));
     return r.filePath;
+  }
+
+  // ───────────── 分析模式 ─────────────
+
+  private researchPlan(): ResearchPlan {
+    const cfg = this.effectiveConfig();
+    const { packs } = this.composition();
+    const spec = researchOf(packs);
+    if (!spec) throw new Error(t('引用的包里没有声明分析模式', 'None of the referenced packs declares an analysis mode'));
+    const script = (id: string) => {
+      const s = cfg.scripts.find((x) => x.id === id);
+      if (!s) throw new Error(t(`分析模式用的脚本不存在（${id || '未填'}）`, `A script used by analysis mode does not exist (${id || 'not set'})`));
+      return s;
+    };
+    // 隐藏页面打开的就是入口框架里的那一页：去掉合成时加在前面的入口框架
+    const inSide = (id: string) => {
+      const s = script(id);
+      const entry = packs.find((u) => u.pack.id === packOf(id))?.framePath.length ?? 0;
+      return { ...s, framePath: s.framePath.slice(entry) };
+    };
+    const score = script(spec.score);
+    const wanted = (name: string) => spec.scoreVars.some((p) => (p.endsWith('*') ? name.startsWith(p.slice(0, -1)) : name === p));
+    const { vars, libs } = computeJob({ config: cfg, data: null, observing: () => true }, score);
+    const used = Object.fromEntries(Object.entries(vars).filter(([k]) => wanted(k)));
+    const version = createHash('sha1').update(JSON.stringify([score.code, libs, used, spec.fields, spec.kinds])).digest('hex');
+    return { spec, parse: script(spec.parse), link: script(spec.link), ready: inSide(spec.ready), sweep: inSide(spec.sweep), score, vars: used, version };
+  }
+
+  private researchStore(): ResearchStore {
+    const { store, fields, kinds } = this.researchPlan().spec;
+    const key = JSON.stringify([store, fields, kinds]);
+    if (this.research?.key !== key) {
+      this.research?.store.close();
+      this.research = { key, store: new ResearchStore(join(this.dataDir, 'research', `${store}.db`), fields, kinds) };
+    }
+    return this.research.store;
+  }
+
+  /** 自己的记录也进研究库；和分析模式开没开无关。数据集一有变化就同步，一次一批 */
+  private syncResearch(): Promise<void> {
+    return (this.researchSync = this.researchSync.then(async () => {
+      try {
+        const records = researchOf(this.composition().packs)?.records;
+        if (!records) return;
+        const script = this.effectiveConfig().scripts.find((s) => s.id === records.read);
+        if (!script) throw new Error(t('读取记录的脚本不存在', 'The script that reads records does not exist'));
+        const owner = this.datasets.owner(records.dataset);
+        const key = `${owner ? `pack-${owner}` : this.ws.state().activeId}/${records.dataset}`;
+        await syncRecords(this.researchStore(), key, this.datasets.rows(records.dataset, MAX_DATASET_ROWS), (rows) => this.computeResearch(script, { rows }, {}));
+      } catch (e) {
+        this.log('warn', t(`记录没能存进研究库：${(e as Error).message}`, `Records could not be saved to the research database: ${(e as Error).message}`));
+      }
+    }));
+  }
+
+  private computeResearch(script: UserScript, data: Record<string, unknown>, vars: Record<string, string>): Promise<unknown> {
+    return this.researchHost.run({ ...computeJob({ config: this.effectiveConfig(), data: null, observing: () => true }, script), data, vars, account: '' }, 120_000);
+  }
+
+  async setResearch(on: boolean): Promise<void> {
+    if (on) this.analysis.start();
+    else await this.analysis.stop();
+  }
+
+  /** 收集用的隐藏页面：只挂执行脚本要的通道，不注入包的页面脚本，免得它们把这个页面当成主页面、改写运行数据 */
+  private async openSide(): Promise<CollectPage> {
+    if (!this.session) throw new Error(t('请先打开浏览器', 'Open the browser first'));
+    const side = await this.session.openSide();
+    try {
+      const { page } = side;
+      const scripts = await ScriptHost.attach(page, await PageBridge.attach(page), (level, message) => this.log(level, message), null, () => null, this.account?.name ?? '');
+      await side.seal();
+      return { page, run: (script, timeoutMs) => scripts.apply(script, timeoutMs), close: () => side.close() };
+    } catch (e) {
+      await side.close();
+      throw e;
+    }
+  }
+
+  /** 用户运行流程：分析模式正用流程进页面时先停下它 */
+  async runFlow(flowId: string): Promise<void> {
+    await this.analysis.yieldToUser();
+    void this.runner.start(flowId).catch(() => undefined);
+  }
+
+  async stepFlow(flowId: string): Promise<void> {
+    await this.analysis.yieldToUser();
+    await this.runner.step(flowId);
+  }
+
+  async researchView(query: ResearchQuery): Promise<ResearchView> {
+    await this.syncResearch();
+    const { vars } = this.researchPlan();
+    const store = this.researchStore();
+    const scoring = this.analysis.score();
+    const view: ResearchView = { report: store.report(query), params: Object.entries(vars).map(([k, v]) => `${k}=${v}`).join('，'), saved: store.saved() };
+    void scoring.then(
+      () => view.report.pending > 0 && this.events.research(this.analysis.view()),
+      (e: Error) => this.log('warn', t(`策略评分出错：${e.message}`, `Scoring failed: ${e.message}`)),
+    );
+    return view;
+  }
+
+  async exportResearch(): Promise<string | null> {
+    const store = this.researchStore();
+    const r = await dialog.showSaveDialog(this.win, { title: t('导出研究数据', 'Export research data'), defaultPath: `${this.researchPlan().spec.store}.csv`, filters: [{ name: 'CSV', extensions: ['csv'] }] });
+    if (r.canceled || !r.filePath) return null;
+    const cell = (v: unknown) => (v === null ? '' : /[",\r\n]/.test(String(v)) ? `"${String(v).replaceAll('"', '""')}"` : String(v));
+    const text = function* () {
+      yield '\ufeff';
+      for (const line of store.lines()) yield `${line.map(cell).join(',')}\n`;
+    };
+    await pipeline(Readable.from(text()), createWriteStream(r.filePath));
+    this.log('info', t(`已导出研究数据到 ${r.filePath}`, `Exported research data to ${r.filePath}`));
+    return r.filePath;
+  }
+
+  private syncSleepBlock(): void {
+    this.blockSleep(this.analysis.on || this.runner.getState().status !== 'idle');
   }
 
   private blockSleep(on: boolean): void {
@@ -566,6 +730,7 @@ export class AppController {
     const ws = this.ws;
     const { config, issue } = await ws.load(id);
     const wasOpen = !!this.session;
+    await this.analysis.stop();
     await this.closeBrowser();
     await ws.setActive(id);
     this.config = config;
@@ -873,6 +1038,7 @@ export class AppController {
       this.scripts = null;
       this.dialogs = null;
       this.runtimeData?.clear();
+      await this.analysis.closePage();
       await old.close().catch(() => undefined);
       await this.destroyView();
       try {
@@ -934,6 +1100,7 @@ export class AppController {
       if (!session) throw new Error(t('浏览器未打开', 'Browser is not open'));
       const url = session.page.url();
       this.log('warn', t(`${reason}，正在恢复页面…`, `${reason}, recovering the page…`));
+      await this.analysis.closePage(); // 恢复时调试连接会换掉
       if (!session.crashed) await session.kill();
       await session.recover(url);
       if (this.session !== session) return;
@@ -1039,6 +1206,16 @@ export class AppController {
               wc.reload();
             }),
           forceCrash: () => view.webContents.forcefullyCrashRenderer(),
+          openHidden: async ({ width, height }) => {
+            const win = new BrowserWindow({ show: false, width, height, useContentSize: true, webPreferences: { sandbox: true, contextIsolation: true, partition, backgroundThrottling: false } });
+            const wc = win.webContents;
+            wc.setWebRTCIPHandlingPolicy(proxy ? WEBRTC_PROXY_ONLY : 'default');
+            wc.setAudioMuted(true);
+            wc.on('will-prevent-unload', (e) => e.preventDefault());
+            wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+            await win.loadURL('about:blank');
+            return () => void (win.isDestroyed() || win.destroy());
+          },
         },
       });
       await session.setRegion(region); // 记下，布局时随身份一起应用
@@ -1054,6 +1231,7 @@ export class AppController {
 
   async closeBrowser(): Promise<void> {
     if (!this.session) return;
+    void this.analysis.stop(); // 不等它：分析模式自己也会重开浏览器
     if (this.runner.getState().status !== 'idle') await this.runner.stop();
     await this.dropSession();
   }
@@ -1075,6 +1253,7 @@ export class AppController {
     this.runtimeData?.dispose();
     this.runtimeData = null;
     this.pushRuntimeData();
+    await this.analysis.closePage();
     await session.close().catch(() => undefined);
     await this.destroyView();
     this.log('info', t('浏览器已关闭', 'Browser closed'));
@@ -1181,7 +1360,11 @@ export class AppController {
     this.computeHost.dispose();
     this.tryHost.dispose();
     this.autoHost.dispose();
+    await this.analysis.stop();
+    await this.researchSync;
+    this.researchHost.dispose();
     await this.closeBrowser();
+    this.research?.store.close();
   }
 
   async sampleRegionColor(regionId: string): Promise<string> {
@@ -1257,7 +1440,8 @@ export class AppController {
     const win = this.win;
     if (win.isDestroyed() || win.isMaximized() || win.isFullScreen() || this.config.browser.responsive) return;
     const { width: vw, height: vh } = this.config.browser.viewport;
-    const dw = Math.max(0, Math.ceil(vw - area.width));
+    // 中间的宽度跟着页面显示的大小走：只是高度不够、页面被缩小时，窗口不用加宽
+    const dw = area.width < Math.floor(vw * Math.min(1, area.height / vh)) ? Math.ceil(vw - area.width) : 0;
     const dh = Math.max(0, Math.ceil(vh - area.height));
     if (!dw && !dh) return;
     const b = win.getBounds();

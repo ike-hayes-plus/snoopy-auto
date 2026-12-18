@@ -1,6 +1,7 @@
 /**
  * 界面状态：配置（界面为准，自动保存到主进程）、浏览器/执行器状态、日志、组件就绪状态、采集流程。
  */
+import { RESEARCH_OFF, type ResearchState } from '../shared/research';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { BrowserState, DataEntryView, DatasetInfo, LoadConfigResult, LogEntry, RunnerState, WorkspaceState } from '../shared/ipc';
 import type { ComponentStatuses, OverlayEvent, PickMode } from '../shared/overlay';
@@ -71,6 +72,8 @@ interface Store {
   runtimeData: DataEntryView[];
   /** 当前方案的持久数据集（主进程推送） */
   datasets: DatasetInfo[];
+  /** 分析模式的状态（主进程推送） */
+  research: ResearchState;
   /** 正在查看的数据集名；打开期间隐藏内嵌页面视图 */
   datasetDialog: string | null;
   setDatasetDialog(name: string | null): void;
@@ -126,6 +129,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [logs, setLogs] = useState<UiLog[]>([]);
   const [runtimeData, setRuntimeData] = useState<DataEntryView[]>([]);
   const [datasets, setDatasets] = useState<DatasetInfo[]>([]);
+  const [research, setResearch] = useState<ResearchState>(RESEARCH_OFF);
   const [datasetDialog, setDatasetDialog] = useState<string | null>(null);
   const [statuses, setStatuses] = useState<ComponentStatuses>({});
   const [pick, setPick] = useState<PickTarget | null>(null);
@@ -324,11 +328,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     void s.getRunnerState().then(setRunner);
     void s.getRuntimeData().then(setRuntimeData);
     void s.listDatasets().then(setDatasets);
+    void s.getResearchState().then(setResearch);
     const offs = [
       s.onLogs((entries) => setLogs((l) => appendLogs(l, entries))),
       s.onRunnerState(setRunner),
       s.onRuntimeData(setRuntimeData),
       s.onDatasets(setDatasets),
+      s.onResearchState(setResearch),
       s.onPacks(setPacks),
       s.onBrowserState((b) => {
         setBrowser(b);
@@ -509,6 +515,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         focusId,
         runtimeData,
         datasets,
+        research,
         datasetDialog,
         setDatasetDialog,
         scriptDialog,
@@ -516,7 +523,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         closeScripts,
         run,
       },
-    [config, composition, packs, packLabel, editingPack, editPack, runtimeId, dataDir, update, flush, setObserve, saveError, browser, runner, logs, log, statuses, pick, startPick, cancelPick, editingRegionId, setEditingRegion, focusId, runtimeData, datasets, datasetDialog, scriptDialog, openScripts, closeScripts, workspace, applyScheme, schemeDialog, run],
+    [config, composition, packs, packLabel, editingPack, editPack, runtimeId, dataDir, update, flush, setObserve, saveError, browser, runner, logs, log, statuses, pick, startPick, cancelPick, editingRegionId, setEditingRegion, focusId, runtimeData, datasets, research, datasetDialog, scriptDialog, openScripts, closeScripts, workspace, applyScheme, schemeDialog, run],
   );
 
   if (!value) return <div className="grid h-full place-items-center text-slate-500">{t('正在加载配置…', 'Loading configuration…')}</div>;

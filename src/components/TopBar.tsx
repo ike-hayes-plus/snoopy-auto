@@ -1,17 +1,19 @@
 /**
  * 顶部栏：浏览器 / H5 / 分辨率 / 网址 / 开关 / 运行控制与状态。
  */
-import { ArrowLeft, Eraser, Eye, Fingerprint, UserRound, FileCode2, FolderOpen, Globe, Languages, Layers, Monitor, Pause, Play, Power, ScanSearch, ShieldCheck, Square, StepForward, X, ZoomIn } from 'lucide-react';
+import { ArrowLeft, BookOpen, ChartLine, Eraser, Eye, Fingerprint, UserRound, FileCode2, FolderOpen, Globe, Languages, Layers, Monitor, Pause, Play, Power, ScanSearch, ShieldCheck, Square, StepForward, X, ZoomIn } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { lang, t } from '../../shared/i18n';
 import { DEVICE_PRESETS } from '../../shared/devices';
 import { VIEW_ZOOMS, type ViewZoom } from '../../shared/ipc';
 import type { BrowserSettings } from '../../shared/types';
+import { researchOf } from '../../shared/packs';
 import { proxyLabel } from '../../shared/network';
 import { resolveAccount } from '../../shared/variables';
 import { api } from '../lib/api';
 import { IssuesButton, PackBadge } from './packs-ui';
 import { useStore, type PickTarget } from '../store';
+import { GlossaryDialog } from './GlossaryDialog';
 import { NetworkDialog } from './NetworkDialog';
 import { MoreMenu } from './MoreMenu';
 import { UpdateNotice, updateMenuItems, useUpdateState } from './Update';
@@ -26,8 +28,6 @@ function pickHint(): Record<Exclude<PickTarget['kind'], 'record'>, string> {
   };
 }
 
-const ZOOM_KEY = 'viewZoom';
-
 const autoCloseHint = () =>
   t(
     '识别到“弹窗关闭”规则中的弹窗即自动关闭；测试目标本身是弹窗时请关闭，或在步骤中单独设置',
@@ -35,21 +35,10 @@ const autoCloseHint = () =>
   );
 const isResponsive = (s: BrowserSettings) => s.responsive && s.kind === 'builtin';
 
-/** 显示比例是本机界面偏好，存在 localStorage，不写入方案 */
-function readZoom(): ViewZoom {
-  const v = Number(localStorage.getItem(ZOOM_KEY));
-  return (VIEW_ZOOMS as readonly number[]).includes(v) ? v : 'fit';
-}
-
-export function TopBar() {
+export function TopBar({ zoom, setZoom }: { zoom: ViewZoom; setZoom(zoom: ViewZoom): void }) {
   const store = useStore();
   const { config, update, flush, setObserve, browser, runner, run, saveError, statuses, pick, cancelPick } = store;
   const updateState = useUpdateState();
-  const [zoom, setZoom] = useState<ViewZoom>(readZoom);
-  useEffect(() => {
-    localStorage.setItem(ZOOM_KEY, String(zoom));
-    api().setViewZoom(zoom);
-  }, [zoom]);
   const hasVisibleMarker = Object.values(statuses).includes('ready');
   const markerNote = config.showMarkers ? (hasVisibleMarker ? t('可见', 'visible') : t('等待就绪', 'waiting until ready')) : undefined;
   const embedded = browser.open && browser.kind === 'builtin';
@@ -64,6 +53,7 @@ export function TopBar() {
   const isPreset = DEVICE_PRESETS.some((p) => `${p.w}x${p.h}` === presetKey);
   const [custom, setCustom] = useState(!isPreset);
   const [networkOpen, setNetworkOpen] = useState(false);
+  const [glossaryOpen, setGlossaryOpen] = useState(false);
   const exit = browser.network?.exit;
   const net = settings.network;
   // 选中的代理已被删除时也显示为直连之外的一项，打开浏览器时会报错
@@ -377,6 +367,21 @@ export function TopBar() {
           {t('观察模式', 'Observe mode')}
           <Toggle color="blue" checked={config.observeMode} label={t('观察模式', 'Observe mode')} onChange={setObserve} />
         </label>
+        {(store.research.on || researchOf(store.composition.packs)) && (
+          <label
+            className="flex items-center gap-2 whitespace-nowrap text-slate-300"
+            title={
+              t(
+                '开启后在后台的隐藏页面里收集数据，用来比较各个方案；只看不操作，可以同时运行流程。还没登录进去时，会先用当前流程进去一次（这一段不会真的执行观察步骤）。结果在面板的看板里看',
+                "When on, a hidden background page collects data for comparing plans; it only watches, and you can run flows at the same time. If you are not signed in yet, it first uses the current flow to get in (observed steps are never carried out then). See the results in the panel's dashboard",
+              ) + (store.research.on ? t(`\n现在：${store.research.message}`, `\nNow: ${store.research.message}`) : '')
+            }
+          >
+            <ChartLine size={14} className={store.research.on ? 'text-green-400' : 'text-slate-400'} />
+            {t('分析模式', 'Analysis mode')}
+            <Toggle color="blue" checked={store.research.on} label={t('分析模式', 'Analysis mode')} onChange={(v) => void run(() => api().setResearch(v))} />
+          </label>
+        )}
         <span className="h-4 w-px bg-line" />
         <Button className="h-7 px-2.5" onClick={() => store.openScripts()}>
           <FileCode2 size={14} className="text-blue-400" />
@@ -459,8 +464,14 @@ export function TopBar() {
               ],
             },
             {
-              title: t('关于', 'About'),
+              title: t('帮助与关于', 'Help and about'),
               items: [
+                {
+                  icon: <BookOpen size={14} />,
+                  label: t('术语解释', 'Glossary'),
+                  title: t('界面、变量、选项和包里用到的词是什么意思，可以搜索', 'What the words in the UI, variables, options and packs mean; searchable'),
+                  onClick: () => setGlossaryOpen(true),
+                },
                 ...updateMenuItems(updateState, run),
                 {
                   icon: <Languages size={14} />,
@@ -477,6 +488,7 @@ export function TopBar() {
             },
           ]}
         />
+        {glossaryOpen && <GlossaryDialog onClose={() => setGlossaryOpen(false)} />}
         {saveError && (
           <span className="truncate text-[12px] text-red-400" title={saveError}>
             {t('配置未保存：', 'Config not saved: ')}

@@ -282,7 +282,7 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
 ```
 包 = { id, name, description, version, requires: { 包 id: 版本范围 },
        variables, scripts, domComponents, canvasRegions, popupRules, flows,   // 沿用方案里的 schema
-       datasets: [数据集名],  panel? }
+       datasets: [数据集名],  panel?,  glossary: [{ term, text, group }] }
 方案.packs = [{ id, framePath }]
 ```
 
@@ -333,15 +333,23 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
 
 ```
 Panel = { title,
+          dashboard?: { dataset, value, amount, expected?, variance?, time?, bonus?, reason?, split, filters?, groups?, columns?, title?, note?, unit?, acted? },
           sections: [{ title, controls?: [变量名], observeToggle?,
-                       readouts?: [{ label, data: 运行数据名, fields: [字段路径] }],
+                       readouts?: [{ label, data: 运行数据名, fields: [字段路径], big?: 大字显示, grid?: 多列显示 }],
                        paramsOf?: 选库变量名,
                        stats?: { dataset, value?, label?, groupBy?, filter?, chart? } }],
           actions?: [{ label, run?: 'start' | 'stop', runScript?, setVariable? }] }
 ```
 
+- 看板（`shared/dashboard.ts`、`Dashboard.tsx`）：包只声明数据集的哪些字段是输赢、投入、预期、时间，统计由工具在主进程对全部记录算。面板顶部是今天的概况，点开是大窗口：筛选、汇总、实际与预期的累计曲线、分组对比、没参与的理由、最近明细。`split` 的各个值（如模拟与实盘）永远分开统计。`bonus` 是输赢以外的所得（如返利），单独列出，也列出合计。
+- 分析模式（`shared/research.ts`、`core/research/`、`ResearchBody.tsx`）：包用 `research` 声明从哪些 WebSocket 消息取数据、怎么解析、怎么判断在不在收集的页面、怎么走一遍页面、怎么评分。只读旁听（Playwright 的 `websocket` 事件，不包页面的 WebSocket、不发消息）。
+  - 在单独的隐藏页面里收集，和流程同时进行。地址由包的 `link` 脚本从主页面取，用同一个登录会话直接打开（`BrowserSession.openSide`，与主页面共用一条调试连接，身份一致）；不注入包的页面脚本，免得它们改写运行数据。主页面还没进去时：流程在跑就等，没有流程在跑就运行方案当前的流程，一进去立刻停，这一段一律按观察模式执行（`forceObserve`）。隐藏页面一打开主页面就失效的，关掉它，流程结束前不再收集。主页面换账号、崩溃恢复、关闭时隐藏页面一起关，开关还开着就重新打开。
+  - 数据存 `research/名称.db`（SQLite），不设上限：`sources` 来源 → `series` 序列 → `items` 条目。消息给的是整条序列，接得上只补新增的，接不上算新的一条，所以重复收到不会重复存。
+  - 自己的记录（`research.records` 指定的数据集）也进同一个库，和分析模式开没开无关，数据集一变就同步。条目不管从哪看到都只存一份：同一来源、时间对得上、走势一致的并到同一条序列，只补细节；自己的记录单独存在 `records`，指向对应的条目。看板里自己的记录和同一方案在收集数据上的成绩并排比，不混在一起算。
+  - `research.kinds` 按名称给来源分类型，查询时现算，不存库。默认只比标了 `base` 的（规则相同）；评分脚本拿到类型，派彩规则不同又算不出金额的只给输赢次数。
+  - 评分按序列缓存，只算新增、变长和补过细节的；没从头看起的序列不评分；评分代码或参数变了，先把上一版结论存进 `reports` 再全部重算。误差按序列算（同一序列里的输赢互相牵连）。
 - 按名称引用变量、运行数据和数据集，不走前缀规则；找不到时面板上显示“未找到”，不列为问题（运行数据运行前不存在是正常的）。`runScript` 是脚本 id，照常加前缀。
 - “开始”“停止”作用于方案当前选中的流程（包不知道平台的流程叫什么）。面板不保存自己的状态。
-- 变量的三种类型（数值、下拉、选库）是通用能力，面板和变量面板共用；值仍是字符串。
+- 变量的三种类型（数值、下拉、选库）是通用能力，面板和变量面板共用；值仍是字符串。选库的控件下面显示所选的库的说明（`LibraryNote`，取自代码开头的注释，`{名字}` 换成变量现在的值）。
 - `paramsOf`：显示所选的库的参数，即名称以“库名去掉该变量的前缀，再加 ·”开头的变量，标签去掉这个前缀（如“模式”选了「模式·快速」，显示「快速·超时」并标为“超时”）。
 - **规则在脚本里执行，面板只改变量**：不开面板、面板出错、直接在变量面板改值，规则都照样生效；回测调用同一份代码，也受同样的约束。

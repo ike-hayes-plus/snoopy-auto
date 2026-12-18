@@ -1,19 +1,25 @@
 /**
  * 中央视口：内置浏览器的页面由主进程以原生视图叠放在 #view-slot 区域内；这里负责上报区域（缩放与采集提示在顶栏）。
  * 加载提示（启动浏览器、检查出口、加载页面）画在区域上方的边距里：原生视图盖在区域上，界面元素画不到它上面。
+ * 视口大小固定时中间只占页面显示出来的宽度，窗口多出来的宽度先给两侧面板，面板到了最大宽度才留在页面两边。
  */
 import { AppWindow, Globe, LoaderCircle } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api';
 import { usePageSnapshot } from '../lib/hide-page';
 import { useStore } from '../store';
 import { Button } from './ui';
 import { t } from '../../shared/i18n';
+import type { ViewZoom } from '../../shared/ipc';
 
-export function Viewport() {
-  const { browser, run, flush } = useStore();
+/** 页面四周的边距（#view-slot 的 m-4） */
+const MARGIN = 16;
+
+export function Viewport({ zoom }: { zoom: ViewZoom }) {
+  const { config, browser, run, flush } = useStore();
   const snapshot = usePageSnapshot();
   const slot = useRef<HTMLDivElement>(null);
+  const [height, setHeight] = useState(0);
 
   // 上报中央区域位置，主进程据此等比缩放放置页面
   useEffect(() => {
@@ -21,6 +27,7 @@ export function Viewport() {
     if (!el) return;
     const report = () => {
       const r = el.getBoundingClientRect();
+      setHeight(r.height);
       if (r.width > 0 && r.height > 0) api().setViewArea({ x: r.left, y: r.top, width: r.width, height: r.height });
     };
     report();
@@ -35,8 +42,12 @@ export function Viewport() {
 
   const embedded = browser.open && browser.kind === 'builtin';
 
+  const { responsive, kind, viewport } = config.browser;
+  // 高度放不下时主进程会把页面等比缩小，这里按缩小后的宽度留位置
+  const pageWidth = kind === 'builtin' && !responsive ? Math.ceil(viewport.width * Math.min(zoom === 'fit' ? 1 : zoom, height ? height / viewport.height : 1)) : null;
+
   return (
-    <main className="relative flex min-w-0 flex-1 flex-col bg-[#0a0d14]">
+    <main className="relative flex min-w-0 flex-col bg-[#0a0d14]" style={{ flex: pageWidth === null ? '100000 1 0' : `1 1 ${pageWidth + MARGIN * 2}px` }}>
       {browser.loading && (
         <div role="status" aria-label={t('加载中', 'Loading')} className="pointer-events-none absolute inset-x-4 top-0 h-4">
           <div className="absolute inset-x-0 top-0 h-[2px] overflow-hidden rounded-full bg-blue-500/15">

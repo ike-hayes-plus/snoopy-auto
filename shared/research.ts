@@ -1,0 +1,163 @@
+/**
+ * 分析模式（通用，不认任何业务字段）：在单独的隐藏页面上持续收集，和流程同时进行、互不影响；收集多个来源的序列（如每台设备、每一批的结果），
+ * 存进研究库，再让包里的评分脚本对每条序列算出各方案的成绩，这里汇总比较。包声明从哪些消息取、怎么读、怎么算。
+ */
+import { z } from 'zod';
+
+/** 引用脚本的字段，合成包时据此加前缀（见 types 的 FieldMeta） */
+const script = () => z.string().meta({ ref: 'script' }).default('');
+const Name = z.string().regex(/^[a-z][a-z0-9_]{0,39}$/i);
+
+const isRegex = (s: string) => {
+  try {
+    return !!new RegExp(s);
+  } catch {
+    return false;
+  }
+};
+
+export const ResearchSchema = z.object({
+  /** 研究库的名称（数据目录 research/名称.db）；几个包可以共用一个 */
+  store: z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/),
+  /** 这个包收集的数据记在哪个厂商名下 */
+  vendor: z.string().min(1),
+  title: z.string().default(''),
+  note: z.string().default(''),
+  /** 叫法：来源（如“设备”）、序列（如“批”）、条（如“件”） */
+  units: z.object({ source: z.string().default(''), series: z.string().default(''), item: z.string().default('') }).prefault({}),
+  /** 只取含有这段文字的 WebSocket 消息（只读旁听，不改、不发） */
+  messages: z.string().min(1),
+  /** 每一条存哪些字段，第一个用来判断序列有没有接上 */
+  fields: z.array(Name).min(1).max(20),
+  /**
+   * 计算脚本：data.messages 为一批消息 [{ at, text }]，data.state 为上一批返回的 state，返回 { list: [{ code, seq, live }], state }：
+   * code 为来源的编号，seq 为当前序列从头到现在的全部条目（每条按 fields 的顺序给值），live 为是否是实时推送（不是补发的）
+   */
+  parse: script(),
+  /**
+   * 立即执行的脚本，在主页面（跑流程的那个）里执行：已经登录进去时返回 { url }，为收集页面的地址，在隐藏页面里直接打开（对应主页面上包的入口框架那一层）；
+   * 还没进去返回 { url: '' }；进去过但已失效（会话过期、被别处顶掉）返回 { url: '', dead: true, reason }
+   */
+  link: script(),
+  /** 立即执行的脚本，在隐藏页面里执行：能收集时返回 { ok: true }，否则 { ok: false, reason } */
+  ready: script(),
+  /** 立即执行的脚本，在隐藏页面里执行：把页面走一遍，让它依次订阅各个来源；返回 { names: { 编号: 名称 } } */
+  sweep: script(),
+  /** 走完一遍后隔多久再走 */
+  intervalMs: z.number().int().min(1000).default(90_000),
+  /** 这么久没有新消息就当作断线，重新进页面 */
+  silentMs: z.number().int().min(5000).default(90_000),
+  /**
+   * 计算脚本：data.series 为一批序列 [{ id, name, vendor, kind, items }]（kind 为来源的类型），返回 [{ id, scores: [[方案, 参与, 赢, 输, 投入, 输赢, 预期输赢]] }]；
+   * 不适用的序列 scores 为空；只知道输赢次数、算不出金额的，投入、输赢、预期都写 0
+   */
+  score: script(),
+  /** 评分脚本能用的变量名，以 * 结尾的按开头匹配；它们的值变了就全部重算 */
+  scoreVars: z.array(z.string()).default([]),
+  /**
+   * 来源的类型，按名称判断：从上往下第一个对得上的算数（match 为正则，不分大小写；留空的什么都对得上，放最后）。
+   * 看板默认只比 base 的：它们的规则相同，合在一起才有意义
+   */
+  kinds: z.array(z.object({ name: z.string().min(1), match: z.string().default('').refine(isRegex, '不是正确的正则'), base: z.boolean().default(false) })).default([]),
+  /** base 那些合起来叫什么，如“标准型号” */
+  kindsLabel: z.string().default(''),
+  /**
+   * 自己的记录也进库：dataset 为数据集名；read 为计算脚本，data.rows 为一批记录的内容，返回 [{ id, vendor, code, name, at, group, road, index, values, act }]：
+   * road 为这条序列从头到这一条的走势（第一个字段的值，不知道的为 null），index 为其中第几条；拿不准位置时 index 为 null，只算自己的记录。
+   * values 按 fields 的顺序给这一条的细节；act 为 { mode, plan, amount, value（还没结算为 null）, expected }，没参与为 null
+   */
+  records: z.object({ dataset: z.string().min(1), read: script() }).optional(),
+});
+export type Research = z.infer<typeof ResearchSchema>;
+
+/** 这个名称属于哪个类型；没有对得上的、还不知道名称的为空 */
+export const kindOf = (kinds: Research['kinds'], name: string): string => (name && kinds.find((k) => new RegExp(k.match, 'i').test(name))?.name) || '';
+
+/** 查询类型时的“全部” */
+export const ALL_KINDS = '*';
+
+export interface ResearchState {
+  on: boolean;
+  /** entering：正在进入收集的页面；collecting：正在收集；waiting：还不能收集，等流程进到页面，或等一会儿再试 */
+  phase: 'off' | 'entering' | 'collecting' | 'waiting';
+  message: string;
+  /** 研究库里的总数 */
+  sources: number;
+  series: number;
+  items: number;
+}
+export const RESEARCH_OFF: ResearchState = { on: false, phase: 'off', message: '', sources: 0, series: 0, items: 0 };
+
+export const ResearchQuerySchema = z.object({
+  /** 只看这个时间（毫秒）及以后开始的序列；null 为全部 */
+  since: z.number().nullable().default(null),
+  vendor: z.string().max(200).default(''),
+  source: z.string().max(200).default(''),
+  /** 类型名；空为规则相同、默认一起比的那些，ALL_KINDS 为全部 */
+  kind: z.string().max(200).default(''),
+});
+export type ResearchQuery = z.infer<typeof ResearchQuerySchema>;
+
+const Cell = z.union([z.string(), z.number(), z.null()]);
+export const ResearchRecordSchema = z.object({
+  id: z.string().min(1),
+  vendor: z.string().min(1),
+  code: z.string().min(1),
+  name: z.string().default(''),
+  at: z.number(),
+  /** 记录方自己认的序列编号：走势不完整（有 null）的只按它归在一起，不和别处看到的合并 */
+  group: z.string().default(''),
+  road: z.array(Cell).default([]),
+  index: z.number().int().min(1).nullable(),
+  values: z.array(Cell).default([]),
+  act: z.object({ mode: z.string(), plan: z.string(), amount: z.number(), value: z.number().nullable(), expected: z.number() }).nullable(),
+}).refine((r) => r.index === null || r.road.length === r.index, 'road 的长度要等于 index');
+export type ResearchRecord = z.infer<typeof ResearchRecordSchema>;
+
+export interface ResearchRow {
+  name: string;
+  acted: number;
+  wins: number;
+  losses: number;
+  amount: number;
+  value: number;
+  /** 以下都是每投入 100 的输赢，没有金额的为 null；margin 为 95% 误差，按序列算 */
+  per100: number | null;
+  margin: number | null;
+  expected: number | null;
+  firstHalf: number | null;
+  secondHalf: number | null;
+}
+
+/** 自己参与的：同样的算法，按方式（如意向、实盘）和方案分 */
+export interface ResearchAct extends ResearchRow {
+  mode: string;
+}
+
+export interface ResearchReport {
+  sources: number;
+  series: number;
+  items: number;
+  /** 还没算完的序列数 */
+  pending: number;
+  from: number | null;
+  to: number | null;
+  rows: ResearchRow[];
+  acts: ResearchAct[];
+  vendors: string[];
+  sourceNames: string[];
+  /** 库里有的类型，按声明的顺序 */
+  kinds: string[];
+}
+/** 换了评分代码或参数前，上一版的结论 */
+export interface SavedReport {
+  id: number;
+  at: number;
+  params: string;
+  report: ResearchReport;
+}
+export interface ResearchView {
+  report: ResearchReport;
+  params: string;
+  saved: SavedReport[];
+}

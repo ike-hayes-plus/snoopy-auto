@@ -35,16 +35,57 @@ export function ReadOnly({ on, children }: { on: boolean; children: ReactNode })
 export const libraryChoices = (config: AppConfig, prefix: string) =>
   [...new Set(config.scripts.filter((s) => s.timing === 'library' && s.name.trim().startsWith(prefix)).map((s) => s.name.trim()))].filter(Boolean);
 
-/** 库的说明：代码开头的注释，去掉“库「名称」：”，到空行、代码或“参数”为止；没有为空 */
-export function libraryNote(config: AppConfig, name: string): string {
+/**
+ * 库的说明，逐行：代码开头的注释，去掉“库「名称」：”，到空行、代码或“参数”为止。
+ * 里面的 {名字} 换成现在填的值：先找参数变量（库名去掉前缀 + · + 名字），再找同名变量；都没有时原样留着
+ */
+export function libraryNote(config: AppConfig, name: string, prefix = ''): string[] {
   const code = config.scripts.find((s) => s.timing === 'library' && s.name.trim() === name.trim())?.code ?? '';
+  const short = name.trim().slice(name.trim().startsWith(prefix) ? prefix.length : 0);
+  const value = (key: string) => [`${short}·${key}`, key].map((n) => config.variables.find((v) => v.name.trim() === n)?.value).find((x) => x !== undefined);
   const lines: string[] = [];
   for (const line of code.split('\n')) {
     const text = /^\/\/\s*(.+)$/.exec(line.trim())?.[1];
     if (!text || /^(参数|Parameters)/.test(text)) break;
-    lines.push(text);
+    lines.push(text.replace(/^(库「[^」]*」：|Library "[^"]*":)\s*/, '').replace(/\{([^{}]+)\}/g, (all, key: string) => value(key.trim()) ?? all));
   }
-  return lines.join(' ').replace(/^(库「[^」]*」：|Library "[^"]*":)\s*/, '');
+  return lines;
+}
+
+/** 从库里选的变量：控件下面写出所选的库是什么意思，可以展开看全部选项 */
+export function LibraryNote({ variable: v, view }: { variable: Variable; view: AppConfig }) {
+  const [all, setAll] = useState(false);
+  if (v.kind !== 'library') return null;
+  const prefix = v.prefix ?? '';
+  const choices = libraryChoices(view, prefix).map((name) => ({ name, note: libraryNote(view, name, prefix)[0] ?? '' }));
+  if (!choices.some((c) => c.note)) return null;
+  const short = (name: string) => (name.startsWith(prefix) ? name.slice(prefix.length) : name);
+  const current = libraryNote(view, v.value, prefix);
+  return (
+    <div className="space-y-1 rounded border border-line/70 bg-black/20 px-2 py-1.5 text-[12px] leading-relaxed text-slate-300">
+      {v.value && (
+        <p aria-label={t(`${v.name}的说明`, `About ${v.name}`)}>
+          <b className="text-slate-100">{short(v.value)}</b>
+          {t('：', ': ')}
+          {current.join(' ') || t('没有写说明', 'No description')}
+        </p>
+      )}
+      <button type="button" className="text-[11.5px] text-blue-300 hover:text-blue-200" aria-expanded={all} onClick={() => setAll(!all)}>
+        {all ? t('收起', 'Collapse') : t(`看全部 ${choices.length} 个选项的说明`, `Show all ${choices.length} options`)}
+      </button>
+      {all && (
+        <ul className="space-y-1">
+          {choices.map((c) => (
+            <li key={c.name} className={cx(c.name === v.value ? 'text-slate-200' : 'text-slate-400')}>
+              <b className="font-medium text-slate-200">{short(c.name)}</b>
+              {t('：', ': ')}
+              {c.note || t('没有写说明', 'No description')}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
 }
 
 /** 按变量类型输入取值（值一律是字符串） */

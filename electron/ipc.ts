@@ -7,6 +7,8 @@ import { IPC } from '../shared/ipc';
 import { lang, t } from '../shared/i18n';
 import type { AppController } from './app-controller';
 import type { Updater } from './updater';
+import { DashboardQuerySchema, DashboardSchema } from '../shared/dashboard';
+import { ResearchQuerySchema } from '../shared/research';
 import { StatsQuerySchema } from '../shared/dataset-stats';
 import { PACK_ID } from '../shared/types';
 import { MAX_LIST } from '../core/datasets';
@@ -69,6 +71,11 @@ export function registerIpc(win: BrowserWindow, ctl: AppController, updater: Upd
   handle(IPC.datasetStats, (name: unknown, query: unknown) =>
     ctl.datasetStats(z.string().parse(name), StatsQuerySchema.parse(query)),
   );
+  handle(IPC.dashboardStats, (spec: unknown, query: unknown) => ctl.dashboardStats(DashboardSchema.parse(spec), DashboardQuerySchema.parse(query)));
+  handle(IPC.setResearch, (on: unknown) => ctl.setResearch(z.boolean().parse(on)));
+  handle(IPC.getResearchState, () => ctl.analysis.view());
+  handle(IPC.researchView, (query: unknown) => ctl.researchView(ResearchQuerySchema.parse(query)));
+  handle(IPC.exportResearch, () => ctl.exportResearch());
   handle(IPC.exportDataset, (name: unknown) => ctl.exportDataset(z.string().parse(name)));
   handle(IPC.clearDataset, (name: unknown) => ctl.datasets.clear(z.string().parse(name)));
   const PackId = z.string().regex(PACK_ID);
@@ -100,10 +107,8 @@ export function registerIpc(win: BrowserWindow, ctl: AppController, updater: Upd
   });
 
   // 运行在后台进行，结果通过状态/日志事件推送，这里只等待启动校验
-  handle(IPC.runFlow, (flowId: unknown) => {
-    void ctl.runner.start(FlowId.parse(flowId)).catch(() => undefined);
-  });
-  handle(IPC.step, (flowId: unknown) => ctl.runner.step(FlowId.parse(flowId)));
+  handle(IPC.runFlow, (flowId: unknown) => ctl.runFlow(FlowId.parse(flowId)));
+  handle(IPC.step, (flowId: unknown) => ctl.stepFlow(FlowId.parse(flowId)));
   handle(IPC.pause, () => ctl.runner.pause());
   handle(IPC.resume, () => ctl.runner.resume());
   handle(IPC.stop, () => ctl.runner.stop());

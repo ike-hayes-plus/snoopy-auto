@@ -554,5 +554,5 @@ export async function checkCondition(ctx: RunContext, c: Condition): Promise<Pro
     return fail(t(`${describeCondition(ctx.config, c)}：${(e as Error).message.split('\n')[0]}`, `${describeCondition(ctx.config, c)}: ${(e as Error).message.split('\n')[0]}`));
   }
   const value = c.negate ? !r.value : r.value;
-  return value ? ok(undefined) : fail(t(`${describeCondition(ctx.config, c)} 不成立（${r.detail}）`, `${describeCondition(ctx.config, c)} not met (${r.detail})`));
+  return value ? ok(undefined) : fail(t(`条件不满足：${describeCondition(ctx.config, c)}（${r.detail}）`, `condition not met: ${describeCondition(ctx.config, c)} (${r.detail})`));
 }
