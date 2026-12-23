@@ -231,6 +231,8 @@ export interface AppApi {
   /** 研究库的汇总（含自己的意向、实盘）；没算完的会在后台接着算，算完推送一次状态 */
   researchView(query: ResearchQuery): Promise<ResearchView>;
   /** 导出全部原始数据为 CSV，返回保存的路径（取消为 null） */
+  /** 划分训练 / 验证；false 为取消划分 */
+  splitResearch(on: boolean): Promise<void>;
   exportResearch(): Promise<string | null>;
   /** 选择保存位置后导出；取消时返回 null */
   exportDataset(name: string): Promise<string | null>;
@@ -320,6 +322,7 @@ export const IPC = {
   setResearch: 'research:set',
   getResearchState: 'research:state',
   researchView: 'research:view',
+  splitResearch: 'research:split',
   exportResearch: 'research:export',
   evResearch: 'research:ev',
   exportDataset: 'dataset:export',

@@ -2,9 +2,9 @@
  * 看板里的「分析」：分析模式收集的全部数据上，各方案的成绩对比。和意向、实盘放在同一个窗口里看，数据各存各的。
  */
 import { Download } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { t } from '../../shared/i18n';
-import { ALL_KINDS, type Research, type ResearchRow, type ResearchState, type ResearchView } from '../../shared/research';
+import { ALL_KINDS, stillNeeded, type Research, type ResearchQuery, type ResearchRow, type ResearchState, type ResearchView } from '../../shared/research';
 import { api, errorText } from '../lib/api';
 import { useStore } from '../store';
 import { num, signed, Table, winRate } from './Dashboard';
@@ -27,22 +27,49 @@ function verdict(r: ResearchRow): string {
   return t('还看不出', 'Unclear');
 }
 
+/** 验证段的结论：训练段先说得上赚，验证段又赚，才算数 */
+function checked(r: ResearchRow, trained: ResearchRow | undefined): string {
+  const ahead = (x: ResearchRow | undefined) => !!x && x.per100 !== null && x.margin !== null && x.per100 - x.margin > 0;
+  if (!ahead(trained)) return t('训练段就没过', 'Failed in training');
+  if (r.margin === null || r.per100 === null) return t('数据太少', 'Too little data');
+  if (ahead(r)) return t('验证通过', 'Confirmed');
+  return r.per100 + r.margin < 0 ? t('没通过', 'Not confirmed') : t('还看不出', 'Unclear');
+}
+
 export function ResearchBody({ spec, since }: { spec: Research; since: number | null }) {
   const { research: state, run } = useStore();
   const [vendor, setVendor] = useState('');
   const [kind, setKind] = useState('');
   const [source, setSource] = useState('');
+  const [part, setPart] = useState<ResearchQuery['part']>('train');
+  const [splits, setSplits] = useState(0);
   const [view, setView] = useState<ResearchView | null>(null);
   const [error, setError] = useState('');
+  // 每走完一遍、评分算完都会推送一次状态，都要重新取。推送比取得快时不能丢掉在路上的结果，否则永远刷新不了：条件没变、比显示着的新，就用
+  const query = JSON.stringify([since, vendor, source, kind, part, splits]);
+  const wanted = useRef(query);
+  wanted.current = query;
+  const asked = useRef(0);
+  const shown = useRef(0);
   useEffect(() => {
-    let live = true;
+    const n = ++asked.current;
+    const use = (fn: () => void) => {
+      if (wanted.current !== query || n < shown.current) return;
+      shown.current = n;
+      fn();
+    };
     api()
-      .researchView({ since, vendor, source, kind })
-      .then((v) => live && (setView(v), setError('')))
-      .catch((e: unknown) => live && setError(errorText(e)));
-    return () => void (live = false);
-  }, [since, vendor, source, kind, state]); // 每走完一遍、评分算完都会推送一次状态
+      .researchView({ since, vendor, source, kind, part })
+      .then((v) => use(() => (setView(v), setError(''))))
+      .catch((e: unknown) => use(() => setError(errorText(e))));
+  }, [query, state]);
 
+  const split = async (on: boolean) => {
+    if (!on && !confirm(t('要把训练和验证两段合回一份吗？\n\n点“OK”：不再分段，数据一条都不会删。以后可以重新划分，分界会按那时的数据重新算。\n点“Cancel”：保持现在的分段。\n\n如果已经看过验证段的成绩，建议不要取消：重新划分后，看过的数据可能又被拿来当验证，结果就不可信了。', 'Merge training and validation back into one?\n\nOK: no more split. No data is deleted. You can split again later; the cut-off is then worked out from the data at that time.\nCancel: keep the current split.\n\nIf you have already looked at the validation results, it is better not to: after splitting again, data you have seen may be used for validation, and the result would not be reliable.'))) return;
+    await run(() => api().splitResearch(on));
+    setPart('train');
+    setSplits((n) => n + 1);
+  };
   const u = units(spec.units);
   const r = view?.report;
   const hours = r?.from && r.to ? (r.to - r.from) / 3600_000 : 0;
@@ -73,6 +100,18 @@ export function ResearchBody({ spec, since }: { spec: Research; since: number | 
             <option key={v}>{v}</option>
           ))}
         </Select>
+        {r?.split && (
+          <Select aria-label={t('数据分段', 'Data split')} className="w-52" value={part} onChange={(e) => setPart(e.target.value as ResearchQuery['part'])}>
+            <option value="train">{t(`训练：找规则用（${num(r.split.train)} ${u.item}）`, `Training (${num(r.split.train)}${u.item})`)}</option>
+            <option value="test">{t(`验证：选定后再看（${num(r.split.test)} ${u.item}）`, `Validation (${num(r.split.test)}${u.item})`)}</option>
+            <option value="all">{t('两段合起来', 'Both')}</option>
+          </Select>
+        )}
+        {r && (
+          <Button className="h-7 px-2.5 text-[12px]" title={r.split ? t('把两段合回一份，不删数据', 'Merge both parts back into one; no data is deleted') : t('按时间分：前七成用来找规则、调参数，之后的和以后新收的只用来验证。分界定下来就不动', 'Split by time: the first 70% is for finding and tuning rules; the rest, plus anything collected later, is only for validation. The cut-off stays fixed')} onClick={() => void split(!r.split)}>
+            {r.split ? t('取消划分', 'Remove split') : t('划分训练 / 验证', 'Split training / validation')}
+          </Button>
+        )}
         <span className="text-slate-400">{state.on ? state.message : t('分析模式没有开启，下面是已经收集的数据', 'Analysis mode is off; showing data collected so far')}</span>
         <Button className="ml-auto h-7 px-2.5 text-[12px]" onClick={() => void run(() => api().exportResearch())}>
           <Download size={13} />
@@ -89,7 +128,17 @@ export function ResearchBody({ spec, since }: { spec: Research; since: number | 
             <Tile title={t('时间跨度（小时）', 'Time span (hours)')} value={hours.toFixed(1)} />
             {r.pending > 0 && <Tile title={t('还在计算', 'Still scoring')} value={`${num(r.pending)} ${u.series}`} />}
           </div>
-          {r.rows.length ? <Rows rows={r.rows} /> : <p className="text-slate-500">{t('还没有能比较的数据。', 'Nothing to compare yet.')}</p>}
+          {r.split && (
+            <p className="text-slate-400">
+              {t(`分界：${new Date(r.split.at).toLocaleString('zh-CN', { hour12: false })}。`, `Cut-off: ${new Date(r.split.at).toLocaleString('en-US')}. `)}
+              {part === 'test'
+                ? t('照验证段再改规则，它就不再是没见过的数据了；要改就等新数据。', 'If you change rules based on this segment, it is no longer unseen data; wait for new data instead.')
+                : part === 'train'
+                  ? t('在这一段里挑规则、调参数，“还差”都够了、选定以后再去看验证段。', 'Pick and tune rules here; look at validation only once “Still needed” is met and your choice is final.')
+                  : ''}
+            </p>
+          )}
+          {r.rows.length ? <Rows rows={r.rows} trained={r.split && part === 'test' ? r.trained : undefined} /> : <p className="text-slate-500">{t('还没有能比较的数据。', 'Nothing to compare yet.')}</p>}
           {r.acts.length > 0 && (
             <section>
               <h3 className="mb-1.5 text-[13px] font-medium text-slate-200">{t('自己的记录，和同一方案在收集数据上的成绩对比', 'Your own records, next to the same plan on collected data')}</h3>
@@ -104,8 +153,8 @@ export function ResearchBody({ spec, since }: { spec: Research; since: number | 
           )}
           <p className="text-slate-500">
             {t(
-              `“误差”是 95% 的范围：每 100 的输赢加减误差之后仍大于 0，且前后两半都赚，才写“目前是赚的”。同时比较 ${r.rows.length} 个，碰巧有一个超出误差并不稀奇，要看它在之后新收集的数据上是否还成立。`,
-              `"Margin" is the 95% range: a plan is "Ahead so far" only if its result per 100 stays above 0 after the margin and both halves are positive. With ${r.rows.length} plans compared at once, one exceeding the margin by chance is not unusual; check that it still holds on data collected later.`,
+              `“误差”是 95% 的范围：每 100 的输赢加减误差之后仍大于 0，且前后两半都赚，才写“目前是赚的”。同时比较 ${r.rows.length} 个，碰巧有一个超出误差并不稀奇，要看它在之后新收集的数据上是否还成立。“还差”是大约还要参与多少次才能下结论。`,
+              `"Margin" is the 95% range: a plan is "Ahead so far" only if its result per 100 stays above 0 after the margin and both halves are positive. With ${r.rows.length} plans compared at once, one exceeding the margin by chance is not unusual; check that it still holds on data collected later. "Still needed" is roughly how many more times a plan must act before it can be judged.`,
             )}
             {view.params && t(` 参数：${view.params}。`, ` Parameters: ${view.params}.`)}
           </p>
@@ -129,12 +178,20 @@ export function ResearchBody({ spec, since }: { spec: Research; since: number | 
 const per100 = (v: number | null) => (v === null ? '—' : signed(v));
 const margin = (r: ResearchRow) => (r.margin === null ? '—' : num(r.margin));
 
-function Rows({ rows }: { rows: ResearchRow[] }) {
-  const head = [t('方案', 'Plan'), t('参与', 'Acted'), t('胜率', 'Win rate'), t('每 100 输赢', 'Per 100'), t('误差 ±', 'Margin ±'), t('理论', 'Theory'), t('前一半', '1st half'), t('后一半', '2nd half'), t('结论', 'Verdict')];
+const needed = (r: ResearchRow) => {
+  const n = stillNeeded(r);
+  return n === null ? '—' : n ? t(`约 ${num(n)}`, `~${num(n)}`) : t('够了', 'Enough');
+};
+
+function Rows({ rows, trained }: { rows: ResearchRow[]; trained?: ResearchRow[] }) {
+  const head = [t('方案', 'Plan'), t('参与', 'Acted'), t('胜率', 'Win rate'), t('每 100 输赢', 'Per 100'), t('误差 ±', 'Margin ±'), t('理论', 'Theory'), t('前一半', '1st half'), t('后一半', '2nd half'), t('还差', 'Still needed'), ...(trained ? [t('训练段', 'Training')] : []), t('结论', 'Verdict')];
   return (
     <Table
-      head={head.map((label, i) => ({ label, right: i > 0 && i < 8 }))}
-      rows={rows.map((r) => [r.name, num(r.acted), winRate(r), per100(r.per100), margin(r), per100(r.expected), per100(r.firstHalf), per100(r.secondHalf), verdict(r)])}
+      head={head.map((label, i) => ({ label, right: i > 0 && i < head.length - 1 }))}
+      rows={rows.map((r) => {
+        const before = trained?.find((x) => x.name === r.name);
+        return [r.name, num(r.acted), winRate(r), per100(r.per100), margin(r), per100(r.expected), per100(r.firstHalf), per100(r.secondHalf), needed(r), ...(trained ? [before ? per100(before.per100) : '—'] : []), trained ? checked(r, before) : verdict(r)];
+      })}
     />
   );
 }

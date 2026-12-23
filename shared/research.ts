@@ -27,6 +27,11 @@ export const ResearchSchema = z.object({
   units: z.object({ source: z.string().default(''), series: z.string().default(''), item: z.string().default('') }).prefault({}),
   /** 只取含有这段文字的 WebSocket 消息（只读旁听，不改、不发） */
   messages: z.string().min(1),
+  /**
+   * 运行数据名，可选：主页面自己就收得到各来源的数据时，由包的页面脚本写到这里，不用开隐藏页面。分析模式开着时每写一次就入库一次：
+   * { vendor, names: { 编号: 名称 }, list: [{ code, seq, live }] }，seq、live 同 parse 的返回。一次写不下就分几次写
+   */
+  feed: z.string().default(''),
   /** 每一条存哪些字段，第一个用来判断序列有没有接上 */
   fields: z.array(Name).min(1).max(20),
   /**
@@ -95,6 +100,8 @@ export const ResearchQuerySchema = z.object({
   source: z.string().max(200).default(''),
   /** 类型名；空为规则相同、默认一起比的那些，ALL_KINDS 为全部 */
   kind: z.string().max(200).default(''),
+  /** 划分过训练 / 验证的：只看哪一段；没划分过时都是全部 */
+  part: z.enum(['all', 'train', 'test']).default('all'),
 });
 export type ResearchQuery = z.infer<typeof ResearchQuerySchema>;
 
@@ -129,6 +136,16 @@ export interface ResearchRow {
   secondHalf: number | null;
 }
 
+/**
+ * 还差参与多少次才能下结论：几十个方案一起比时，把“理论上的输赢”和“不输不赢”分清楚要的次数（z 取 3，八成把握）减去已有的。
+ * 误差按现在的估，数据少时只是大概；没有误差或理论值的为 null，够了为 0
+ */
+export function stillNeeded(r: Pick<ResearchRow, 'acted' | 'margin' | 'expected'>): number | null {
+  if (r.margin === null || !r.expected) return null;
+  const need = r.acted * ((r.margin / 1.96) * (3 + 0.84) / r.expected) ** 2;
+  return Math.max(0, Math.ceil(need - r.acted));
+}
+
 /** 自己参与的：同样的算法，按方式（如意向、实盘）和方案分 */
 export interface ResearchAct extends ResearchRow {
   mode: string;
@@ -148,6 +165,10 @@ export interface ResearchReport {
   sourceNames: string[];
   /** 库里有的类型，按声明的顺序 */
   kinds: string[];
+  /** 训练 / 验证的分界（这时及以后开始的序列为验证）和两段各有多少条；没划分过为 null */
+  split: { at: number; train: number; test: number } | null;
+  /** 看验证段时，同样的方案在训练段的成绩；其他时候为空 */
+  trained: ResearchRow[];
 }
 /** 换了评分代码或参数前，上一版的结论 */
 export interface SavedReport {

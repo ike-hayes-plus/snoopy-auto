@@ -99,6 +99,7 @@ async function createWindow(): Promise<void> {
   });
 
   await win.loadURL(RENDERER_URL);
+  await ctl.resumeResearch();
 }
 
 app.on('second-instance', () => BrowserWindow.getAllWindows()[0]?.focus());

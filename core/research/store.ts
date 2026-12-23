@@ -7,6 +7,7 @@
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
+import { t } from '../../shared/i18n';
 import { ALL_KINDS, kindOf, type Research, type ResearchAct, type ResearchQuery, type ResearchRecord, type ResearchReport, type SavedReport } from '../../shared/research';
 
 export type Cell = string | number | null;
@@ -240,7 +241,8 @@ export class ResearchStore {
   useVersion(version: string, params: string): void {
     const meta = new Map(this.all<{ key: string; value: string }>('SELECT key, value FROM meta').map((m) => [m.key, m.value]));
     if (meta.get('version') === version) return;
-    const old = this.report({ since: null, vendor: '', source: '', kind: '' });
+    // 划分过的只存训练段的：调参数时不能看到验证段的成绩
+    const old = this.report({ since: null, vendor: '', source: '', kind: '', part: 'train' });
     this.tx(() => {
       if (old.rows.length) this.db.prepare('INSERT INTO reports (at, params, report) VALUES (?, ?, ?)').run(Date.now(), meta.get('params') ?? '', JSON.stringify(old));
       this.db.exec('DELETE FROM scores; DELETE FROM scored');
@@ -273,16 +275,40 @@ export class ResearchStore {
     });
   }
 
-  report({ since, vendor, source, kind }: ResearchQuery): ResearchReport {
+  /** 训练 / 验证的分界；没划分过为 null */
+  splitAt(): number | null {
+    const v = this.all<{ value: string }>("SELECT value FROM meta WHERE key = 'split'")[0]?.value;
+    return v === undefined ? null : Number(v);
+  }
+
+  /**
+   * 按时间划分：前七成的条目用来找规则、调参数，之后的（包括以后新收的）只用来验证。
+   * 分界定下来就不动，整条序列归在一段里；on 为 false 时取消划分
+   */
+  setSplit(on: boolean): void {
+    if (!on) return void this.db.exec("DELETE FROM meta WHERE key = 'split'");
+    const at = this.all<{ at: number | null }>(
+      `SELECT MIN(started) at FROM (SELECT started, SUM(count - holes) OVER (ORDER BY started RANGE UNBOUNDED PRECEDING) upto, SUM(count - holes) OVER () total FROM series WHERE count > 0) WHERE upto > total * 0.7
+       AND started > (SELECT MIN(started) FROM series WHERE count > 0)`)[0]!.at;
+    if (at === null) throw new Error(t('数据太少，还不能划分', 'Not enough data to split yet'));
+    this.db.prepare("INSERT INTO meta VALUES ('split', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(String(at));
+  }
+
+  report(query: ResearchQuery): ResearchReport {
+    const { vendor, source, kind } = query;
+    const split = this.splitAt();
+    const part = split === null ? 'all' : query.part;
+    const since = part === 'test' ? Math.max(query.since ?? 0, split!) : query.since;
+    const until = part === 'train' ? split : null;
     const sources = this.all<{ id: number; vendor: string; name: string }>('SELECT id, vendor, name FROM sources ORDER BY name').map((s) => ({ ...s, kind: kindOf(this.kinds, s.name) }));
     const base = new Set(this.kinds.filter((k) => k.base).map((k) => k.name));
     const ofKind = (s: { kind: string }) => kind === ALL_KINDS || (kind ? s.kind === kind : !base.size || base.has(s.kind));
     const chosen = `AND src.id IN (${sources.filter(ofKind).map((s) => s.id).join(',')})`;
-    const where = `s.count > 0${since === null ? '' : ' AND s.started >= ?'}${vendor ? ' AND src.vendor = ?' : ''}${source ? ' AND src.name = ?' : ''} ${chosen}`;
-    const recordWhere = `1${since === null ? '' : ' AND r.at >= ?'}${vendor ? ' AND src.vendor = ?' : ''}${source ? ' AND src.name = ?' : ''} ${chosen}`;
-    const args: SQLInputValue[] = [...(since === null ? [] : [since]), ...(vendor ? [vendor] : []), ...(source ? [source] : [])];
+    const where = `s.count > 0${since === null ? '' : ' AND s.started >= ?'}${until === null ? '' : ' AND s.started < ?'}${vendor ? ' AND src.vendor = ?' : ''}${source ? ' AND src.name = ?' : ''} ${chosen}`;
+    const recordWhere = `1${since === null ? '' : ' AND r.at >= ?'}${until === null ? '' : ' AND r.at < ?'}${vendor ? ' AND src.vendor = ?' : ''}${source ? ' AND src.name = ?' : ''} ${chosen}`;
+    const args: SQLInputValue[] = [...(since === null ? [] : [since]), ...(until === null ? [] : [until]), ...(vendor ? [vendor] : []), ...(source ? [source] : [])];
     const from = 'series s JOIN sources src ON src.id = s.source_id';
-    const t = this.all<{ sources: number; series: number; items: number; start: number | null; stop: number | null }>(
+    const sum = this.all<{ sources: number; series: number; items: number; start: number | null; stop: number | null }>(
       `SELECT COUNT(DISTINCT s.source_id) sources, COUNT(*) series, COALESCE(SUM(s.count - s.holes), 0) items, MIN(s.started) start, MAX(s.updated) stop FROM ${from} WHERE ${where}`, ...args)[0]!;
     const pending = this.all<{ n: number }>(`SELECT COUNT(*) n FROM ${from} LEFT JOIN scored d ON d.series_id = s.id WHERE ${where} AND s.holes = 0 AND src.name <> '' AND (d.count IS NULL OR d.count <> s.count)`, ...args)[0]!.n;
     const scores = `SELECT c.name, '' mode, s.id grp, s.started at, c.acted, c.wins, c.losses, c.amount, c.value, c.expected FROM scores c JOIN series s ON s.id = c.series_id JOIN sources src ON src.id = s.source_id WHERE ${where}`;
@@ -290,18 +316,28 @@ export class ResearchStore {
     const acts = `SELECT r.plan name, r.mode, COALESCE('s' || r.series_id, r.id) grp, MIN(r.at) at, COUNT(*) acted, SUM(r.value > 0) wins, SUM(r.value < 0) losses, SUM(r.amount) amount, SUM(r.value) value, SUM(r.expected) expected
       FROM records r JOIN sources src ON src.id = r.source_id WHERE r.amount > 0 AND r.value IS NOT NULL AND ${recordWhere} GROUP BY r.plan, r.mode, COALESCE('s' || r.series_id, r.id)`;
     return {
-      sources: t.sources,
-      series: t.series,
-      items: t.items,
+      sources: sum.sources,
+      series: sum.series,
+      items: sum.items,
       pending,
-      from: t.start,
-      to: t.stop,
+      from: sum.start,
+      to: sum.stop,
+      split: split === null ? null : { at: split, ...this.splitItems(split, chosen, query) },
+      trained: part === 'test' ? this.report({ ...query, part: 'train' }).rows : [],
       rows: this.compare(scores, args),
       acts: this.compare(acts, args),
       vendors: [...new Set(sources.map((x) => x.vendor))].sort(),
       sourceNames: [...new Set(sources.filter((x) => x.name && (!vendor || x.vendor === vendor) && ofKind(x)).map((x) => x.name))],
       kinds: [...new Set(this.kinds.map((k) => k.name))].filter((k) => sources.some((x) => x.kind === k)),
     };
+  }
+
+  /** 选中的来源里，分界前后各有多少条 */
+  private splitItems(at: number, chosen: string, { since, vendor, source }: ResearchQuery): { train: number; test: number } {
+    return this.all<{ train: number; test: number }>(
+      `SELECT COALESCE(SUM(CASE WHEN s.started < ? THEN s.count - s.holes END), 0) train, COALESCE(SUM(CASE WHEN s.started >= ? THEN s.count - s.holes END), 0) test
+       FROM series s JOIN sources src ON src.id = s.source_id WHERE s.count > 0 AND s.started >= ?${vendor ? ' AND src.vendor = ?' : ''}${source ? ' AND src.name = ?' : ''} ${chosen}`,
+      at, at, since ?? 0, ...(vendor ? [vendor] : []), ...(source ? [source] : []))[0]!;
   }
 
   /** 各方案的成绩。per 为每个方案在每组（序列）里的合计：name、mode、grp、at、acted、wins、losses、amount、value、expected */

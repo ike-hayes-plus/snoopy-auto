@@ -26,6 +26,7 @@ const seenBy: Record<string, { agent: string; me: string }> = {};
 const push = (rooms: object) => wss.clients.forEach((c: any) => c.path === '/collect' && c.send(JSON.stringify({ type: 'hall.rooms', rooms })));
 let app: ElectronApplication;
 let ui: Page;
+let open: () => Promise<void>; // 用同一个数据目录启动应用
 
 beforeAll(async () => {
   // 收集的页面要带着主页面登录得到的 cookie 才能打开
@@ -77,10 +78,13 @@ beforeAll(async () => {
     }),
   );
   await writeFile(join(dataDir, 'app.json'), JSON.stringify({ version: 1, activeId: 'main01', schemes: [{ id: 'main01', name: '大厅' }] }));
-  app = await _electron.launch({ executablePath: electronPath as unknown as string, args: [join(import.meta.dirname, '..'), `--user-data-dir=${join(dataDir, 'electron')}`], env: appEnv({ DATA_DIR: dataDir }) });
-  ui = await app.firstWindow();
-  await ui.getByText('环境与变量配置').waitFor();
-  ui.setDefaultTimeout(20_000);
+  open = async () => {
+    app = await _electron.launch({ executablePath: electronPath as unknown as string, args: [join(import.meta.dirname, '..'), `--user-data-dir=${join(dataDir, 'electron')}`], env: appEnv({ DATA_DIR: dataDir }) });
+    ui = await app.firstWindow();
+    await ui.getByText('环境与变量配置').waitFor();
+    ui.setDefaultTimeout(20_000);
+  };
+  await open();
 }, 60_000);
 
 afterAll(async () => {
@@ -97,7 +101,7 @@ it('收集、评分、在看板里看；进去的流程按观察模式执行；�
     window.api.onLogs((l) => (window as any).seen.push(...l.map((x) => x.message)));
   });
   const seen = () => ui.evaluate(() => ((window as any).seen as string[]).join('\n'));
-  const view = () => ui.evaluate(() => window.api.researchView({ since: null, vendor: '', source: '', kind: '*' }).then((v) => v.report));
+  const view = () => ui.evaluate(() => window.api.researchView({ since: null, vendor: '', source: '', kind: '*', part: 'all' }).then((v) => v.report));
   const state = () => ui.evaluate(() => window.api.getResearchState());
   await ui.getByRole('switch', { name: '分析模式' }).click();
   await expect.poll(async () => (await state()).phase, { timeout: 30_000 }).toBe('collecting');
@@ -146,6 +150,23 @@ it('收集、评分、在看板里看；进去的流程按观察模式执行；�
   await expect.poll(() => board.locator('table').nth(1).locator('tbody tr').first().innerText()).toMatch(/^实盘\s+固定一边\s+1\s+100\.0%\s+\+100\s/);
   expect(await row()).toMatch(/^固定一边\s+5\s/); // 默认只比规则一样的
   await ui.screenshot({ path: join(tmpdir(), 'ui-research.png') });
+
+  // 训练 / 验证：只有同时开始的两组时分不出前后；房间 b 换了新的一组后，新的那组算验证
+  await board.getByRole('button', { name: '划分训练 / 验证' }).click();
+  await expect.poll(logs).toContain('数据太少，还不能划分');
+  push({ b: 'XXXXXX' });
+  await expect.poll(async () => (await view()).series).toBe(3);
+  await board.getByLabel('类型').selectOption({ label: '全部类型' });
+  await board.getByRole('button', { name: '划分训练 / 验证' }).click();
+  await board.getByLabel('数据分段').waitFor();
+  await expect.poll(row).toMatch(/^固定一边\s+8\s/);
+  await board.getByLabel('数据分段').selectOption('test');
+  await expect.poll(row).toMatch(/^固定一边\s+6\s[\s\S]*训练段就没过$/);
+  await ui.screenshot({ path: join(tmpdir(), 'ui-research-split.png') });
+  // 等一会儿再点确定：内置浏览器开着时，应用自己的确认框不能被它的连接自动关掉
+  ui.once('dialog', (d) => setTimeout(() => void d.accept().catch(() => undefined), 1000));
+  await board.getByRole('button', { name: '取消划分' }).click();
+  await board.getByLabel('数据分段').waitFor({ state: 'hidden' });
   await ui.keyboard.press('Escape');
 
   await ui.getByRole('switch', { name: '分析模式' }).click();
@@ -154,3 +175,37 @@ it('收集、评分、在看板里看；进去的流程按观察模式执行；�
   expect(await logs()).not.toContain('分析模式出错');
   await expect.poll(() => [...wss.clients].filter((c: any) => c.path === '/collect').length).toBe(0); // 隐藏页面关掉了
 }, 90_000);
+
+it('「分析模式」保持用户最后的选择：重启、关掉浏览器再打开都还开着，用户运行流程后接着收集，不会自己运行；关掉的重启后还是关的', async () => {
+  const state = () => ui.evaluate(() => window.api.getResearchState());
+  const collecting = () => expect.poll(async () => (await state()).phase, { timeout: 30_000 }).toBe('collecting');
+  const toggle = () => ui.getByRole('switch', { name: '分析模式' });
+  const restart = async () => {
+    await app.close();
+    await open();
+  };
+  await toggle().click();
+  await collecting();
+  /** 开着，但没有自己去运行流程 */
+  const waits = async () => {
+    await expect.poll(async () => (await state()).message).toBe('运行流程后开始收集');
+    await ui.waitForTimeout(3000);
+    expect((await state()).phase).toBe('waiting');
+    expect(await ui.evaluate(() => window.api.getRunnerState().then((s) => s.status))).toBe('idle');
+  };
+  await restart();
+  await waits();
+  expect(await toggle().getAttribute('aria-checked')).toBe('true');
+  await ui.evaluate(() => window.api.openBrowser());
+  await ui.evaluate(() => window.api.runFlow('go'));
+  await collecting();
+  await ui.evaluate(() => window.api.closeBrowser());
+  await expect.poll(async () => (await state()).on).toBe(false);
+  await ui.evaluate(() => window.api.openBrowser());
+  await waits();
+  await toggle().click();
+  await expect.poll(async () => (await state()).on).toBe(false);
+  await restart();
+  await ui.waitForTimeout(3000);
+  expect((await state()).on).toBe(false);
+}, 120_000);

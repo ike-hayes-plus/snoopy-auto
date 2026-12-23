@@ -766,6 +766,10 @@
                 "type": "string",
                 "minLength": 1
               },
+              "feed": {
+                "default": "",
+                "type": "string"
+              },
               "fields": {
                 "minItems": 1,
                 "maxItems": 20,

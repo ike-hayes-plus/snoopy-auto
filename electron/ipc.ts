@@ -75,6 +75,7 @@ export function registerIpc(win: BrowserWindow, ctl: AppController, updater: Upd
   handle(IPC.setResearch, (on: unknown) => ctl.setResearch(z.boolean().parse(on)));
   handle(IPC.getResearchState, () => ctl.analysis.view());
   handle(IPC.researchView, (query: unknown) => ctl.researchView(ResearchQuerySchema.parse(query)));
+  handle(IPC.splitResearch, (on: unknown) => ctl.splitResearch(on === true));
   handle(IPC.exportResearch, () => ctl.exportResearch());
   handle(IPC.exportDataset, (name: unknown) => ctl.exportDataset(z.string().parse(name)));
   handle(IPC.clearDataset, (name: unknown) => ctl.datasets.clear(z.string().parse(name)));

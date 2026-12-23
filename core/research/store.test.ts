@@ -2,13 +2,13 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
-import type { ResearchRecord } from '../../shared/research';
+import { stillNeeded, type ResearchRecord } from '../../shared/research';
 import { syncRecords } from './records';
 import { ResearchStore, type Cell } from './store';
 
 const FIELDS = ['result', 'point'];
 const seq = (s: string): Cell[][] => [...s].map((c, i) => [c, i]);
-const ALL = { since: null, vendor: '', source: '', kind: '' };
+const ALL = { since: null, vendor: '', source: '', kind: '', part: 'all' as const };
 const items = (s: ResearchStore) => [...s.lines()].slice(1).map((r) => `${r[2]}#${r[3]}.${r[4]}=${r[6]}`);
 
 it('滚走期间的条目补得上；同一份重复来不会重复存；接不上就是新的一条', () => {
@@ -145,4 +145,38 @@ it('类型：默认只比规则相同的，可以单独看或全部看；没有�
   expect(r('特殊')).toMatchObject({ sources: 1, sourceNames: ['X Table'], rows: [{ acted: 2, wins: 2, per100: null, margin: null, expected: null, firstHalf: null }] });
   expect(r('*')).toMatchObject({ sources: 4, rows: [{ acted: 4, wins: 3, per100: 10 }] });
   expect(r('没有')).toMatchObject({ sources: 0, rows: [], from: null });
+});
+
+it('训练 / 验证：前七成为训练，分界定下来不动，新收的都算验证；换参数前存下的结论只含训练段', () => {
+  const s = new ResearchStore(':memory:', FIELDS);
+  const T = 1e12;
+  const add = (n: number, value: number) => {
+    s.take('V', [{ code: `t${n}`, seq: seq('BP'), live: true }], T + n * MIN);
+    s.setNames('V', { [`t${n}`]: `Table ${n}` });
+    s.saveScores([{ id: n + 1, count: 2, scores: [['跟', 2, 1, 1, 100, value, -1]] }]);
+  };
+  expect(() => s.setSplit(true)).toThrow('数据太少');
+  s.useVersion('v1', 'p1');
+  for (let i = 0; i < 10; i++) add(i, i < 7 ? 10 : -20);
+  const r = (part: 'all' | 'train' | 'test') => s.report({ ...ALL, part });
+  expect(r('train')).toMatchObject({ split: null, series: 10 }); // 没划分过：都是全部
+  s.setSplit(true);
+  expect(r('train')).toMatchObject({ split: { at: T + 7 * MIN, train: 14, test: 6 }, series: 7, rows: [{ per100: 10 }], trained: [] });
+  expect(r('test')).toMatchObject({ series: 3, rows: [{ per100: -20 }], trained: [{ per100: 10 }] });
+  expect(r('all')).toMatchObject({ series: 10, rows: [{ per100: 1 }] });
+  expect(s.report({ ...ALL, since: T + 5 * MIN, part: 'train' })).toMatchObject({ series: 2, split: { train: 4, test: 6 } });
+  for (let i = 10; i < 20; i++) add(i, 5);
+  expect(r('train')).toMatchObject({ split: { at: T + 7 * MIN, train: 14, test: 26 }, series: 7 });
+  s.useVersion('v2', 'p2');
+  expect(s.saved()[0]!.report).toMatchObject({ series: 7, rows: [{ per100: 10 }] });
+  expect(r('test').split).not.toBeNull(); // 换参数不影响划分
+  s.setSplit(false);
+  expect(r('test')).toMatchObject({ split: null, series: 20 });
+});
+
+it('还差多少次：误差越大、理论越接近不输不赢，要的越多；够了为 0', () => {
+  expect(stillNeeded({ acted: 1000, margin: 5.88, expected: -1.15 })).toBe(Math.ceil(1000 * ((3 * 3.84) / 1.15) ** 2 - 1000));
+  expect(stillNeeded({ acted: 200_000, margin: 0.41, expected: -1.15 })).toBe(0);
+  expect(stillNeeded({ acted: 10, margin: null, expected: -1 })).toBeNull();
+  expect(stillNeeded({ acted: 10, margin: 3, expected: null })).toBeNull();
 });

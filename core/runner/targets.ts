@@ -134,9 +134,10 @@ async function checkBinding(ctx: Env, binding: UrlBinding): Promise<Probe> {
   const frame = binding.framePath.length ? await resolveFrame(ctx.page, binding.framePath) : ctx.page.mainFrame();
   if (!frame) return fail(t(`绑定网址所在的框架（${binding.framePath.join(' → ')}）还没有出现`, `The frame of the bound URL (${binding.framePath.join(' → ')}) hasn't appeared yet`));
   const url = frame.url();
+  const shown = binding.ignoreQuery ? url.split(/[?#]/)[0] : url; // 参数不参与比较时不写进日志：有的平台带着上千字的会话参数
   return matchUrl(url, { ...binding, pattern: pattern.value })
     ? ok(undefined)
-    : fail(t(`当前${binding.framePath.length ? '框架' : '页面'} ${url} 不匹配绑定网址 ${pattern.value}`, `Current ${binding.framePath.length ? 'frame' : 'page'} ${url} doesn't match the bound URL ${pattern.value}`));
+    : fail(t(`当前${binding.framePath.length ? '框架' : '页面'} ${shown} 不匹配绑定网址 ${pattern.value}`, `Current ${binding.framePath.length ? 'frame' : 'page'} ${shown} doesn't match the bound URL ${pattern.value}`));
 }
 
 export class ConfigError extends Error {}

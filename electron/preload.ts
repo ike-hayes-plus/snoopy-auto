@@ -57,6 +57,7 @@ const api: AppApi = {
   getResearchState: () => ipcRenderer.invoke(IPC.getResearchState),
   onResearchState: (cb) => subscribe(IPC.evResearch, cb),
   researchView: (query) => ipcRenderer.invoke(IPC.researchView, query),
+  splitResearch: (on) => ipcRenderer.invoke(IPC.splitResearch, on),
   exportResearch: () => ipcRenderer.invoke(IPC.exportResearch),
   exportDataset: (name) => ipcRenderer.invoke(IPC.exportDataset, name),
   clearDataset: (name) => ipcRenderer.invoke(IPC.clearDataset, name),

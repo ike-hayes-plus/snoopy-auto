@@ -3,6 +3,7 @@
  * 只读旁听隐藏页面的 WebSocket（Playwright 的事件，不包页面的 WebSocket、不发消息）→ 解析脚本 → 研究库；每隔一段时间把页面走一遍，
  * 让它自己订阅各个来源。地址从主页面取：主页面已经登录进去，隐藏页面用同一个会话直接打开，不重新登录（重新登录会把主页面顶掉）。
  * 主页面还没进去时：流程在跑就等它进去；没有流程在跑就运行方案当前的流程，一进去立刻停住，这一段一律按观察模式执行。
+ * 有的网站主页面自己就收得到全部来源（包的 feed）：直接入库，不用开隐藏页面，也不用走页面。
  * 网站不让同一个会话开两个页面时（隐藏页面一打开，主页面就失效），以主页面为准：这次流程结束前不再收集。
  */
 import type { Page } from 'playwright-core';
@@ -51,7 +52,9 @@ const Link = z.object({ url: z.union([z.literal(''), z.url({ protocol: /^https?$
 const Ready = z.object({ ok: z.boolean(), reason: z.string().default('') });
 const Sweep = z.object({ names: z.record(z.string(), z.string()).default({}) });
 const Cell = z.union([z.string(), z.number(), z.null()]);
-const Parsed = z.object({ list: z.array(z.object({ code: z.string().min(1), seq: z.array(z.array(Cell)), live: z.boolean() })), state: z.unknown().optional() });
+const Snapshots = z.array(z.object({ code: z.string().min(1), seq: z.array(z.array(Cell)), live: z.boolean() }));
+const Parsed = z.object({ list: Snapshots, state: z.unknown().optional() });
+const Fed = z.object({ vendor: z.string().min(1), names: z.record(z.string(), z.string()).default({}), list: Snapshots });
 const n = z.number();
 const Scored = z.array(z.object({ id: z.number().int(), scores: z.array(z.tuple([z.string().min(1), n, n, n, n, n, n])) }));
 
@@ -74,6 +77,8 @@ export class Analysis {
   private writing: Promise<void> = Promise.resolve();
   private scoring: Promise<void> | null = null;
   private heard = 0;
+  /** 主页面最近一次送来数据的时间 */
+  private fedAt = 0;
   /** 正在用流程进页面（这个流程是分析模式自己启动的） */
   private entering = false;
   /** 用户要运行流程时中止自己启动的流程 */
@@ -96,6 +101,9 @@ export class Analysis {
     private readonly watchMs = 15_000,
   ) {}
 
+  /** 可以自己运行流程进页面 */
+  private mayEnter = true;
+
   get on(): boolean {
     return !!this.abort;
   }
@@ -107,6 +115,7 @@ export class Analysis {
 
   /** 用户要运行流程：自己启动的进页面流程先停掉再返回。收集不受影响 */
   async yieldToUser(): Promise<void> {
+    this.mayEnter = true;
     this.busyAt = Date.now();
     this.enterAbort?.abort();
     await this.enterDone;
@@ -129,9 +138,11 @@ export class Analysis {
     side.page.on('crash', () => void (this.side === side && this.closePage()));
   }
 
-  start(): void {
+  /** resumed：不是用户刚打开的，是照上次的选择恢复的。这时不替用户运行流程，等用户自己运行过才算 */
+  start(resumed = false): void {
     if (this.abort) return;
     this.deps.plan(); // 声明有问题时在这里报错
+    this.mayEnter = !resumed;
     const abort = (this.abort = new AbortController());
     this.deps.log('info', t('分析模式已开启：在后台收集数据，可以同时运行流程', 'Analysis mode is on: collecting in the background; you can run flows at the same time'));
     this.set('entering', t('正在准备…', 'Preparing…'));
@@ -152,6 +163,25 @@ export class Analysis {
     await this.loop;
     await this.flush();
     this.deps.log('info', t('分析模式已关闭', 'Analysis mode is off'));
+  }
+
+  /** 主页面的脚本写了运行数据：是包声明的 feed 就入库 */
+  feed(key: string, value: unknown): void {
+    if (!this.on) return;
+    try {
+      if (key !== this.deps.plan().spec.feed) return;
+      const { vendor, names, list } = Fed.parse(value);
+      const store = this.deps.store();
+      if (list.length) store.take(vendor, list, Date.now());
+      store.setNames(vendor, names);
+      this.fedAt = Date.now();
+    } catch (e) {
+      this.deps.log('warn', t(`分析模式：主页面送来的数据没能入库：${(e as Error).message}`, `Analysis mode: data from the main page could not be stored: ${(e as Error).message}`));
+    }
+  }
+
+  private get feeding(): boolean {
+    return Date.now() - this.fedAt < this.deps.plan().spec.silentMs;
   }
 
   private set(phase: ResearchState['phase'], message: string): void {
@@ -193,8 +223,7 @@ export class Analysis {
           await sleep(Math.min(5000, spec.intervalMs), signal);
           continue;
         }
-        this.set('collecting', t('正在收集', 'Collecting'));
-        await this.score(signal).catch((e: Error) => this.deps.log('warn', t(`分析模式：评分出错：${e.message}`, `Analysis mode: scoring failed: ${e.message}`)));
+        await this.collected(signal);
         // 页面中途被关掉（换账号、恢复页面）就不等满
         for (const end = Date.now() + spec.intervalMs; Date.now() < end && this.side === side && !signal.aborted; ) await sleep(Math.min(POLL_MS, spec.intervalMs), signal);
         continue;
@@ -214,6 +243,15 @@ export class Analysis {
       if (link.url && !(stale && !busy)) {
         why = await this.open(link.url, signal);
         stale = !!why;
+      } else if (this.feeding) {
+        fails = 0;
+        await this.collected(signal);
+        await sleep(Math.min(5000, spec.intervalMs), signal);
+        continue;
+      } else if (!busy && !this.mayEnter) {
+        this.wait(t('运行流程后开始收集', 'Collecting starts once you run a flow'));
+        await sleep(POLL_MS, signal);
+        continue;
       } else if (busy || Date.now() - this.busyAt < this.idleMs) {
         this.wait(t('等流程进到能收集的页面', 'Waiting for the flow to reach a page to collect from'));
         await sleep(POLL_MS * 4, signal);
@@ -231,6 +269,11 @@ export class Analysis {
       this.set('waiting', text);
       await sleep(wait, signal);
     }
+  }
+
+  private async collected(signal: AbortSignal): Promise<void> {
+    this.set('collecting', t('正在收集', 'Collecting'));
+    await this.score(signal).catch((e: Error) => this.deps.log('warn', t(`分析模式：评分出错：${e.message}`, `Analysis mode: scoring failed: ${e.message}`)));
   }
 
   private wait(message: string): void {
@@ -333,6 +376,7 @@ export class Analysis {
     if (signal.aborted) return '';
     let ended = '';
     let running = true;
+    this.fedAt = 0;
     this.entering = true;
     const done = runner.start().then(
       () => (ended = t('流程已结束，没有进到能收集的页面', 'the flow ended before reaching a page to collect from')),
@@ -344,7 +388,7 @@ export class Analysis {
         const now = Date.now();
         if (runner.status() !== 'paused') left -= now - last; // 等人处理（如验证码）的时间不算
         last = now;
-        if ((await this.link()).url) return '';
+        if (this.fedAt || (await this.link()).url) return '';
       }
       return signal.aborted ? '' : ended || t('等了太久', 'timed out');
     } finally {

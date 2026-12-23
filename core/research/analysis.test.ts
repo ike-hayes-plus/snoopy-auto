@@ -16,7 +16,7 @@ afterEach(async () => {
 function setup(opts: { silentMs?: number; arriveMs?: number; intervalMs?: number; kicks?: boolean } = {}) {
   const w = { in: false, dead: false, sideOk: true, status: 'idle' as RunStatus, starts: 0, stops: 0, sweeps: 0, opened: [] as string[], closed: 0, forced: [] as boolean[], logs: [] as string[], states: [] as ResearchState[], version: '1' };
   const store = new ResearchStore(':memory:', ['r']);
-  const spec = ResearchSchema.parse({ store: 'x', vendor: 'V', messages: '"hall', fields: ['r'], intervalMs: opts.intervalMs ?? 1000, silentMs: opts.silentMs ?? 60_000 });
+  const spec = ResearchSchema.parse({ store: 'x', vendor: 'V', messages: '"hall', feed: '走势', fields: ['r'], intervalMs: opts.intervalMs ?? 1000, silentMs: opts.silentMs ?? 60_000 });
   const plan = (): ResearchPlan => ({ spec, parse: script('parse'), link: script('link'), ready: script('ready'), sweep: script('sweep'), score: script('score'), vars: { 规则: 'a' }, version: w.version });
   let endFlow = () => undefined as void;
   let ws = new EventEmitter();
@@ -70,7 +70,7 @@ it('用流程进去，一进去就停；隐藏页面收消息、走页面、评�
   say('BP');
   say('BPT');
   await until(() => store.totals().items === 3);
-  await until(() => store.report({ since: null, vendor: '', source: '', kind: '' }).rows[0]?.acted === 3);
+  await until(() => store.report({ since: null, vendor: '', source: '', kind: '', part: 'all' }).rows[0]?.acted === 3);
   expect(analysis.view()).toMatchObject({ on: true, phase: 'collecting', sources: 1, series: 1, items: 3 });
   await analysis.stop();
   expect(w.closed).toBe(1);
@@ -158,4 +158,34 @@ it('用户要运行流程：自己启动的流程先停掉，用户的流程不�
   w.status = 'idle';
   await until(() => w.starts === 2);
   endFlow();
+});
+
+it('主页面自己送来数据：不开隐藏页面、不另起流程，照样入库评分；别的数据、关掉以后的不收', async () => {
+  const { w, store, analysis } = setup();
+  w.status = 'running';
+  const send = (seq: string, key = '走势') => analysis.feed(key, { vendor: 'W', names: { 7: '七' }, list: [{ code: '7', seq: [...seq].map((c) => [c]), live: true }] });
+  send('B');
+  expect(store.totals().items).toBe(0);
+  analysis.start();
+  send('BPB', '别的');
+  send('BP');
+  send('BPT');
+  expect(store.totals()).toEqual({ sources: 1, series: 1, items: 3 });
+  await until(() => analysis.view().phase === 'collecting');
+  await until(() => store.report({ since: null, vendor: 'W', source: '七', kind: '', part: 'all' }).rows[0]?.acted === 3);
+  w.status = 'idle'; // 流程停了，页面还在大厅：接着收，不重新进
+  await pause(1200);
+  expect(w).toMatchObject({ starts: 0, opened: [] });
+  analysis.feed('走势', { list: '坏的' });
+  expect(w.logs.join()).toContain('没能入库');
+});
+
+it('没有流程在跑：用流程进去，主页面一送来数据就停住流程', async () => {
+  const { w, analysis } = setup({ arriveMs: 60_000 });
+  analysis.start();
+  await until(() => w.starts === 1);
+  analysis.feed('走势', { vendor: 'W', list: [{ code: '7', seq: [['B']], live: false }] });
+  await until(() => w.stops === 1);
+  await until(() => analysis.view().phase === 'collecting');
+  expect(w).toMatchObject({ starts: 1, opened: [] });
 });

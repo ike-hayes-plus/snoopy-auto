@@ -32,6 +32,8 @@ const IndexSchema = z.object({
   version: z.literal(1).default(1),
   /** 界面语言；没有时跟随系统 */
   language: z.enum(['zh', 'en']).optional(),
+  /** 「分析模式」开关：用户最后的选择 */
+  analysis: z.boolean().optional(),
   activeId: z.string(),
   schemes: z.array(z.object({ id: z.string().regex(SCHEME_ID), name: z.string() })).min(1),
 });
@@ -137,6 +139,16 @@ export class Workspace {
   /** 保存界面语言（下次启动时用；环境变量指定的优先） */
   async setLanguage(language: Lang): Promise<void> {
     this.index.language = language;
+    await this.persist();
+  }
+
+  get analysis(): boolean {
+    return this.index.analysis ?? false;
+  }
+
+  /** 记住「分析模式」开关，重启后照旧 */
+  async setAnalysis(on: boolean): Promise<void> {
+    this.index.analysis = on;
     await this.persist();
   }
 

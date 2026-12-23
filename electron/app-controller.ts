@@ -146,6 +146,8 @@ export class AppController {
   private researchSync: Promise<void> = Promise.resolve();
   private research: { key: string; store: ResearchStore } | null = null;
   /** 分析模式：在隐藏页面里收集，和流程同时进行 */
+  /** 关浏览器时停下分析模式的进度：停完才能再开 */
+  private analysisStop: Promise<void> = Promise.resolve();
   readonly analysis = new Analysis({
     plan: () => this.researchPlan(),
     store: () => this.researchStore(),
@@ -445,7 +447,19 @@ export class AppController {
 
   async setResearch(on: boolean): Promise<void> {
     if (on) this.analysis.start();
-    else await this.analysis.stop();
+    await this.ws.setAnalysis(on);
+    if (!on) await this.analysis.stop();
+  }
+
+  /** 照用户最后的选择接着收集：应用启动后、浏览器关掉又打开后；不会自己运行流程。当前方案没有声明分析模式就不管 */
+  async resumeResearch(): Promise<void> {
+    await this.analysisStop;
+    if (!this.ws.analysis || this.analysis.on || !researchOf(this.composition().packs)) return;
+    try {
+      this.analysis.start(true);
+    } catch (e) {
+      this.log('warn', t(`分析模式没能恢复：${(e as Error).message}`, `Couldn't resume analysis mode: ${(e as Error).message}`));
+    }
   }
 
   /** 收集用的隐藏页面：只挂执行脚本要的通道，不注入包的页面脚本，免得它们把这个页面当成主页面、改写运行数据 */
@@ -485,6 +499,10 @@ export class AppController {
       (e: Error) => this.log('warn', t(`策略评分出错：${e.message}`, `Scoring failed: ${e.message}`)),
     );
     return view;
+  }
+
+  splitResearch(on: boolean): void {
+    this.researchStore().setSplit(on);
   }
 
   async exportResearch(): Promise<string | null> {
@@ -944,6 +962,7 @@ export class AppController {
     if (this.runner.getState().status !== 'idle') throw new Error(t('流程运行中，不能切换浏览器', "Can't switch browsers while a flow is running"));
     await this.closeBrowser();
     await this.startSession(this.account?.id ?? null);
+    void this.resumeResearch(); // 不等它：关浏览器时停下的那次可能正等着这里
   }
 
   /**
@@ -972,6 +991,7 @@ export class AppController {
     this.exit = null;
     if (!this.runtimeData) {
       this.runtimeData = new RuntimeData(() => this.pushRuntimeData());
+      this.runtimeData.onSet((key, { value }) => this.analysis.feed(key, value));
       new AutoCompute(this.runtimeData, {
         getConfig: () => this.effectiveConfig(),
         run: (job, timeoutMs) => this.autoHost.run({ ...job, account: this.account?.name ?? '' }, timeoutMs),
@@ -1231,7 +1251,7 @@ export class AppController {
 
   async closeBrowser(): Promise<void> {
     if (!this.session) return;
-    void this.analysis.stop(); // 不等它：分析模式自己也会重开浏览器
+    this.analysisStop = this.analysis.stop(); // 不等它：分析模式自己也会重开浏览器
     if (this.runner.getState().status !== 'idle') await this.runner.stop();
     await this.dropSession();
   }
