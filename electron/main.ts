@@ -2,7 +2,7 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { app, BrowserWindow, ipcMain } from 'electron';
-import { IPC } from '../shared/ipc';
+import { DASHBOARD_WINDOW, IPC } from '../shared/ipc';
 import { AppController } from './app-controller';
 import { resolveDataDir } from '../core/config-store';
 import { DISPLAY_NAME, envVar } from '../shared/brand';
@@ -49,7 +49,19 @@ async function createWindow(): Promise<void> {
       contextIsolation: true,
     },
   });
-  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  // 只放行看板：空白页，内容由界面画进去（src/lib/dashboard-window.ts）
+  win.webContents.setWindowOpenHandler(({ url, frameName }) =>
+    url === 'about:blank' && frameName === DASHBOARD_WINDOW
+      ? {
+          action: 'allow',
+          overrideBrowserWindowOptions: { parent: win, width: 1000, height: 820, minWidth: 560, minHeight: 360, backgroundColor: '#111826', autoHideMenuBar: true, fullscreenable: false },
+        }
+      : { action: 'deny' },
+  );
+  win.webContents.on('did-create-window', (child) => {
+    child.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    child.webContents.on('will-navigate', (e) => e.preventDefault());
+  });
   // 禁止主窗口跳走：Electron 默认会打开拖进窗口的文件或链接，整个界面会被替换，
   // 而且预加载脚本会对新页面生效（IPC 另有来源校验兜底）
   win.webContents.on('will-navigate', (e) => {

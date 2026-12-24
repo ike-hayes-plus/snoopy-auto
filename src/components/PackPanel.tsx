@@ -135,7 +135,7 @@ function PanelView({ packId, panel }: { packId: string; panel: Panel }) {
 
   return (
     <div className="space-y-3 px-4 pb-4">
-      {panel.dashboard && <DashboardCard spec={panel.dashboard} />}
+      {panel.dashboard && <DashboardCard packId={packId} spec={panel.dashboard} />}
       {panel.sections.map((s, i) => (
         <div key={i} className="space-y-2 rounded-md border border-line bg-panel-2 p-2.5">
           {s.title && <h3 className="text-[13px] font-semibold text-slate-200">{s.title}</h3>}

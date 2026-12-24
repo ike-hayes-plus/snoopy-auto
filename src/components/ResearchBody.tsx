@@ -64,8 +64,8 @@ export function ResearchBody({ spec, since }: { spec: Research; since: number | 
       .catch((e: unknown) => use(() => setError(errorText(e))));
   }, [query, state]);
 
-  const split = async (on: boolean) => {
-    if (!on && !confirm(t('要把训练和验证两段合回一份吗？\n\n点“OK”：不再分段，数据一条都不会删。以后可以重新划分，分界会按那时的数据重新算。\n点“Cancel”：保持现在的分段。\n\n如果已经看过验证段的成绩，建议不要取消：重新划分后，看过的数据可能又被拿来当验证，结果就不可信了。', 'Merge training and validation back into one?\n\nOK: no more split. No data is deleted. You can split again later; the cut-off is then worked out from the data at that time.\nCancel: keep the current split.\n\nIf you have already looked at the validation results, it is better not to: after splitting again, data you have seen may be used for validation, and the result would not be reliable.'))) return;
+  const split = async (on: boolean, win: Window) => {
+    if (!on && !win.confirm(t('要把训练和验证两段合回一份吗？\n\n点“OK”：不再分段，数据一条都不会删。以后可以重新划分，分界会按那时的数据重新算。\n点“Cancel”：保持现在的分段。\n\n如果已经看过验证段的成绩，建议不要取消：重新划分后，看过的数据可能又被拿来当验证，结果就不可信了。', 'Merge training and validation back into one?\n\nOK: no more split. No data is deleted. You can split again later; the cut-off is then worked out from the data at that time.\nCancel: keep the current split.\n\nIf you have already looked at the validation results, it is better not to: after splitting again, data you have seen may be used for validation, and the result would not be reliable.'))) return;
     await run(() => api().splitResearch(on));
     setPart('train');
     setSplits((n) => n + 1);
@@ -108,7 +108,7 @@ export function ResearchBody({ spec, since }: { spec: Research; since: number | 
           </Select>
         )}
         {r && (
-          <Button className="h-7 px-2.5 text-[12px]" title={r.split ? t('把两段合回一份，不删数据', 'Merge both parts back into one; no data is deleted') : t('按时间分：前七成用来找规则、调参数，之后的和以后新收的只用来验证。分界定下来就不动', 'Split by time: the first 70% is for finding and tuning rules; the rest, plus anything collected later, is only for validation. The cut-off stays fixed')} onClick={() => void split(!r.split)}>
+          <Button className="h-7 px-2.5 text-[12px]" title={r.split ? t('把两段合回一份，不删数据', 'Merge both parts back into one; no data is deleted') : t('按时间分：前七成用来找规则、调参数，之后的和以后新收的只用来验证。分界定下来就不动', 'Split by time: the first 70% is for finding and tuning rules; the rest, plus anything collected later, is only for validation. The cut-off stays fixed')} onClick={(e) => void split(!r.split, e.currentTarget.ownerDocument.defaultView!)}>
             {r.split ? t('取消划分', 'Remove split') : t('划分训练 / 验证', 'Split training / validation')}
           </Button>
         )}

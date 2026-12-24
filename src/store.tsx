@@ -9,6 +9,7 @@ import { t } from '../shared/i18n';
 import { composeConfig, configToPack, packOf, packToConfig, prefixed, type Composition } from '../shared/packs';
 import type { AppConfig, PackInfo } from '../shared/types';
 import { api, errorText } from './lib/api';
+import { openDashboardWindow } from './lib/dashboard-window';
 import { newDom, newRegion, pathOf } from './lib/factory';
 import { applyRecorded, startRecording } from './lib/recording';
 
@@ -100,6 +101,10 @@ interface Store {
   setWorkspace(ws: WorkspaceState): void;
   /** 先保存当前修改，再执行切换 / 新建 / 导入方案，成功后载入返回的配置；取消（null）时不变 */
   applyScheme(fn: () => Promise<LoadConfigResult | null>): Promise<void>;
+  /** 打开着的看板窗口，以及看板来自哪个包 */
+  dashboard: { packId: string; win: Window } | null;
+  /** 打开看板窗口；已经开着就移到最前 */
+  openDashboard(packId: string, title: string): void;
   schemeDialog: boolean;
   setSchemeDialog(open: boolean): void;
 
@@ -138,6 +143,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [scriptDialog, setScriptDialog] = useState<{ selectedId?: string } | null>(null);
   const [workspace, setWorkspace] = useState<WorkspaceState | null>(null);
   const [schemeDialog, setSchemeDialog] = useState(false);
+  const [dashboard, setDashboard] = useState<Store['dashboard']>(null);
   const workspaceRef = useRef<WorkspaceState | null>(null);
   workspaceRef.current = workspace;
 
@@ -195,6 +201,19 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     },
     [update, flush],
   );
+
+  const openDashboard = useCallback(
+    (packId: string, title: string) => {
+      if (dashboard?.packId === packId) return dashboard.win.focus();
+      dashboard?.win.close();
+      const win = openDashboardWindow(title, (closed) => setDashboard((d) => (d?.win === closed ? null : d)));
+      if (win) setDashboard({ packId, win });
+    },
+    [dashboard],
+  );
+  // 换方案后看板是另一个包的：关掉
+  const schemeId = workspace?.activeId;
+  useEffect(() => () => dashboard?.win.close(), [dashboard, schemeId]);
 
   const run = useCallback(
     async <T,>(fn: () => Promise<T>): Promise<T | undefined> => {
@@ -493,6 +512,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         workspace,
         setWorkspace,
         applyScheme,
+        dashboard,
+        openDashboard,
         schemeDialog,
         setSchemeDialog,
         dataDir,
@@ -523,7 +544,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         closeScripts,
         run,
       },
-    [config, composition, packs, packLabel, editingPack, editPack, runtimeId, dataDir, update, flush, setObserve, saveError, browser, runner, logs, log, statuses, pick, startPick, cancelPick, editingRegionId, setEditingRegion, focusId, runtimeData, datasets, research, datasetDialog, scriptDialog, openScripts, closeScripts, workspace, applyScheme, schemeDialog, run],
+    [config, composition, packs, packLabel, editingPack, editPack, runtimeId, dataDir, update, flush, setObserve, saveError, browser, runner, logs, log, statuses, pick, startPick, cancelPick, editingRegionId, setEditingRegion, focusId, runtimeData, datasets, research, datasetDialog, scriptDialog, openScripts, closeScripts, workspace, applyScheme, dashboard, openDashboard, schemeDialog, run],
   );
 
   if (!value) return <div className="grid h-full place-items-center text-slate-500">{t('正在加载配置…', 'Loading configuration…')}</div>;

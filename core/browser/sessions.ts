@@ -369,7 +369,12 @@ async function connectTarget(target: EmbeddedTarget): Promise<Connection> {
     browser = await chromium.connectOverCDP(workers.endpoint);
     const page = await findPage(browser, target.targetId);
     // 这条连接也连着应用自己的界面：没有人监听弹窗时 Playwright 会自动关掉，界面上的确认框等于一出来就被点了取消。留给用户自己点
-    for (const p of browser.contexts().flatMap((c) => c.pages())) if (p !== page) p.on('dialog', () => undefined);
+    const leaveDialogs = (p: Page) => void p.on('dialog', () => undefined);
+    for (const c of browser.contexts()) {
+      for (const p of c.pages()) if (p !== page) leaveDialogs(p);
+      // 之后打开的看板窗口也一样；它由界面打开，有 opener，收集数据的隐藏页面没有
+      c.on('page', (p) => void p.opener().then((o) => o && leaveDialogs(p)).catch(() => undefined));
+    }
     const cdp = await page.context().newCDPSession(page);
     const { targetInfo } = await cdp.send('Target.getTargetInfo');
     return { browser, page, cdp, workers, contextId: targetInfo.browserContextId };

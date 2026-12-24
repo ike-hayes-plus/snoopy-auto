@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { VIEW_ZOOMS, type ViewZoom } from '../shared/ipc';
+import { DashboardWindow } from './components/Dashboard';
 import { DatasetDialog } from './components/DatasetDialog';
 import { LeftPanel } from './components/LeftPanel';
 import { ScriptDialog } from './components/ScriptDialog';
@@ -19,7 +20,7 @@ function readZoom(): ViewZoom {
 }
 
 export function App() {
-  const { scriptDialog, schemeDialog, datasetDialog, workspace } = useStore();
+  const { scriptDialog, schemeDialog, datasetDialog, dashboard, workspace } = useStore();
   const [zoom, setZoom] = useState<ViewZoom>(readZoom);
   useEffect(() => {
     localStorage.setItem(ZOOM_KEY, String(zoom));
@@ -36,6 +37,7 @@ export function App() {
       </div>
       {scriptDialog && <ScriptDialog />}
       {schemeDialog && <SchemeDialog />}
+      {dashboard && <DashboardWindow packId={dashboard.packId} win={dashboard.win} />}
       {datasetDialog !== null && <DatasetDialog name={datasetDialog} />}
     </div>
   );

@@ -267,6 +267,9 @@ export interface AppApi {
   closeReady(): void;
 }
 
+/** 看板窗口的名称：主进程只放行这个名称的新窗口 */
+export const DASHBOARD_WINDOW = 'dashboard';
+
 export const IPC = {
   loadConfig: 'config:load',
   saveConfig: 'config:save',

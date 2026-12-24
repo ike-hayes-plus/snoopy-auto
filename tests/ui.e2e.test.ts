@@ -871,7 +871,7 @@ it('从库里选的变量：下面的说明随所选的库和参数变化，可�
   await expect.poll(() => scheme.inputValue()).toBe(before); // 浏览器开着时要等它重开完才算切换好
 });
 
-it('看板：面板上显示今天的概况，点开可按时间和字段筛选、切换分组', async () => {
+it('看板：面板上显示今天的概况，点开是独立窗口，可按时间和字段筛选、切换分组；不挡页面，可拖动，切标签不关、换方案关掉', async () => {
   const scheme = ui.getByLabel('当前方案', { exact: true });
   const before = await scheme.inputValue();
   await scheme.selectOption({ label: '子流程' });
@@ -883,14 +883,25 @@ it('看板：面板上显示今天的概况，点开可按时间和字段筛选�
     return p.scrollTop === 0 && p.scrollHeight > p.clientHeight && r.top >= q.top && r.bottom <= q.bottom;
   })).toBe(true);
   await ui.getByText('下单2单 · 胜率 50.0% · +20').waitFor();
-  await ui.getByRole('button', { name: '查看看板' }).click();
-  const board = ui.getByRole('dialog', { name: '订单看板' });
+  const open = async () => (await Promise.all([app.waitForEvent('window'), ui.getByRole('button', { name: '查看看板' }).click()]))[0];
+  let win = await open();
+  const board = win.getByRole('main', { name: '订单看板' });
   const tile = (title: string) => board.getByText(title, { exact: true }).locator('..').locator('div').last().innerText();
   await expect.poll(() => tile('净输赢')).toBe('+120');
   expect(await Promise.all(['总单数', '下单单数', '赢 / 输 / 平', '预期输赢'].map(tile))).toEqual(['4', '3', '2 / 1 / 0', '-3']);
   await board.getByText('没有信号').waitFor();
   await board.getByRole('img', { name: '累计曲线' }).waitFor();
-  await ui.screenshot({ path: shot('ui-dashboard.png') });
+  await win.screenshot({ path: shot('ui-dashboard.png') });
+  // 样式也带过去了；窗口能移动、能缩放，页面照常显示
+  expect(await board.evaluate((el) => getComputedStyle(el).display)).toBe('flex');
+  const native = await app.browserWindow(win);
+  expect(await native.evaluate((w) => [w.isMovable(), w.isResizable(), w.getTitle()])).toEqual([true, true, '订单看板']);
+  await native.evaluate((w) => w.setPosition(60, 80));
+  await expect.poll(() => native.evaluate((w) => w.getPosition())).toEqual([60, 80]);
+  expect(await ui.getByAltText('页面画面（暂停显示）').count()).toBe(0);
+  // 再点一次不会开第二个
+  await ui.getByRole('button', { name: '查看看板' }).click();
+  expect(app.windows().filter((w) => w.url() === 'about:blank' && w !== win).length).toBe(app.windows().filter((w) => w.url() === 'about:blank').length - 1);
 
   await board.getByRole('button', { name: '按方案', exact: true }).click();
   const rows = () => board.locator('table').first().locator('tbody tr').evaluateAll((l) => l.map((r) => [...r.querySelectorAll('td')].map((c) => c.textContent).slice(0, 2).join(' ')));
@@ -901,11 +912,15 @@ it('看板：面板上显示今天的概况，点开可按时间和字段筛选�
   await expect.poll(() => tile('净输赢')).toBe('-10');
   await board.getByRole('button', { name: '实盘', exact: true }).click();
   await expect.poll(() => tile('下单单数')).toBe('0');
-  await ui.keyboard.press('Escape');
-  await board.waitFor({ state: 'hidden' });
+  await win.keyboard.press('Escape').catch(() => undefined); // 窗口随即关闭，按键的回执可能收不到
+  await expect.poll(() => win.isClosed()).toBe(true);
 
+  win = await open();
+  await win.getByText('没有信号').waitFor();
   await ui.getByRole('tab', { name: '流程', exact: true }).click();
+  expect(win.isClosed()).toBe(false);
   await scheme.selectOption(before);
+  await expect.poll(() => win.isClosed()).toBe(true);
   await expect.poll(() => scheme.inputValue()).toBe(before);
 });
 

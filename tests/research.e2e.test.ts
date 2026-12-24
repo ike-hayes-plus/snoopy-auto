@@ -115,8 +115,9 @@ it('收集、评分、在看板里看；进去的流程按观察模式执行；�
 
   await ui.getByRole('tab', { name: '面板', exact: true }).click();
   await ui.getByText('正在收集 · 2 房间 · 2 组 · 6 条').waitFor();
-  await ui.getByRole('button', { name: '查看看板' }).click();
-  const board = ui.getByRole('dialog', { name: '看板' });
+  const openBoard = async () => (await Promise.all([app.waitForEvent('window'), ui.getByRole('button', { name: '查看看板' }).click()]))[0];
+  let win = await openBoard();
+  let board = win.getByRole('main', { name: '看板' });
   await board.getByRole('button', { name: '分析', exact: true }).click();
   await board.getByText('两个房间的说明').waitFor();
   await board.getByLabel('类型').selectOption({ label: '全部类型' });
@@ -127,10 +128,11 @@ it('收集、评分、在看板里看；进去的流程按观察模式执行；�
   await board.getByLabel('类型').selectOption({ label: '规则一样的' });
   await board.getByLabel('房间', { exact: true }).selectOption('房间 a');
   await expect.poll(row).toMatch(/^固定一边\s+4\s+75\.0%\s+\+50\s+—/);
-  await ui.screenshot({ path: join(tmpdir(), 'ui-research.png') });
+  await win.screenshot({ path: join(tmpdir(), 'ui-research.png') });
   await board.getByRole('button', { name: '模拟', exact: true }).click();
   await board.getByText('两个房间的说明').waitFor({ state: 'hidden' });
-  await ui.keyboard.press('Escape');
+  await win.keyboard.press('Escape').catch(() => undefined);
+  await expect.poll(() => win.isClosed()).toBe(true);
 
   // 用户运行流程：照方案的观察模式（关着）执行，收集不停
   await ui.evaluate(() => window.api.runFlow('go'));
@@ -145,11 +147,12 @@ it('收集、评分、在看板里看；进去的流程按观察模式执行；�
   await ui.evaluate(() => window.api.runFlow('bet'));
   await expect.poll(async () => (await view()).acts.length).toBe(1);
   expect(await view()).toMatchObject({ series: 2, items: 8, acts: [{ mode: '实盘', name: '固定一边', acted: 1, value: 10 }] });
-  await ui.getByRole('button', { name: '查看看板' }).click();
+  win = await openBoard();
+  board = win.getByRole('main', { name: '看板' });
   await board.getByRole('button', { name: '分析', exact: true }).click();
   await expect.poll(() => board.locator('table').nth(1).locator('tbody tr').first().innerText()).toMatch(/^实盘\s+固定一边\s+1\s+100\.0%\s+\+100\s/);
   expect(await row()).toMatch(/^固定一边\s+5\s/); // 默认只比规则一样的
-  await ui.screenshot({ path: join(tmpdir(), 'ui-research.png') });
+  await win.screenshot({ path: join(tmpdir(), 'ui-research.png') });
 
   // 训练 / 验证：只有同时开始的两组时分不出前后；房间 b 换了新的一组后，新的那组算验证
   await board.getByRole('button', { name: '划分训练 / 验证' }).click();
@@ -162,12 +165,12 @@ it('收集、评分、在看板里看；进去的流程按观察模式执行；�
   await expect.poll(row).toMatch(/^固定一边\s+8\s/);
   await board.getByLabel('数据分段').selectOption('test');
   await expect.poll(row).toMatch(/^固定一边\s+6\s[\s\S]*训练段就没过$/);
-  await ui.screenshot({ path: join(tmpdir(), 'ui-research-split.png') });
+  await win.screenshot({ path: join(tmpdir(), 'ui-research-split.png') });
   // 等一会儿再点确定：内置浏览器开着时，应用自己的确认框不能被它的连接自动关掉
-  ui.once('dialog', (d) => setTimeout(() => void d.accept().catch(() => undefined), 1000));
+  win.once('dialog', (d) => setTimeout(() => void d.accept().catch(() => undefined), 1000));
   await board.getByRole('button', { name: '取消划分' }).click();
   await board.getByLabel('数据分段').waitFor({ state: 'hidden' });
-  await ui.keyboard.press('Escape');
+  await win.close();
 
   await ui.getByRole('switch', { name: '分析模式' }).click();
   await expect.poll(async () => (await state()).on).toBe(false);
