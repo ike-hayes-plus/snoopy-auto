@@ -76,8 +76,8 @@ return { one: await bets.get('r7'), n: (await bets.list({ limit: 10 })).length, 
     expect(out).toEqual({ one: { id: 'r7', side: 'B', result: 'win' }, n: 1, err: expect.stringContaining('已有 id 为「r7」') });
     expect(data.get('decision')?.value).toEqual({ act: true });
     expect(datasets.list()).toMatchObject([{ name: 'bets', rows: 1 }]);
-    expect(logs[0]).toBe('info [计算「测试」] 开始 {"a":1}');
-    expect(logs.some((l) => l.startsWith('warn [计算「测试」] 数据集「bets」中已有'))).toBe(true);
+    expect(logs[0]).toBe('info [测试] 开始 {"a":1}');
+    expect(logs.some((l) => l.startsWith('warn [测试] 数据集「bets」中已有'))).toBe(true);
   });
 });
 
@@ -100,8 +100,8 @@ describe('点击计划校验', () => {
     expect(plan([{ click: '提交按钮' }], '')).toHaveLength(1);
   });
 
-  it('决定不执行、计划为空时不点击', () => {
-    expect(plan({ act: false, reason: '无信号' })).toBe('决定不执行');
+  it('已决定不点击、计划为空时不点击', () => {
+    expect(plan({ act: false, reason: '无信号' })).toBe('已决定不点击');
     expect(plan({ act: true, plan: [] })).toBe('点击计划为空');
   });
 

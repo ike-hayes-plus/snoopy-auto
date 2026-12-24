@@ -36,7 +36,7 @@ export class ReportRecorder {
   }
 
   log(entry: LogEntry): void {
-    if (entry.level === 'info') return;
+    if (entry.level !== 'warn' && entry.level !== 'error') return;
     this.logs.push(entry);
     if (this.logs.length > MAX_REPORT_LOGS * 1.2) this.logs = this.logs.slice(-MAX_REPORT_LOGS);
   }

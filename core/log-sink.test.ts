@@ -30,6 +30,21 @@ describe('日志出口', () => {
     );
   });
 
+  it('debug 只写文件，不推送到界面', async () => {
+    vi.useFakeTimers();
+    const dir = await tempDir();
+    const pushed: LogEntry[][] = [];
+    const sink = new LogSink(dir, (b) => pushed.push(b), { now: () => T0 });
+    sink.write(entry('等到了', 'debug'));
+    sink.flush();
+    expect(pushed).toEqual([]);
+    sink.write(entry('等到了', 'debug'));
+    sink.write(entry('点了'));
+    sink.flush();
+    expect(pushed.map((b) => b.map((e) => e.message))).toEqual([['点了']]);
+    expect((await readFile(join(dir, '2026-12-09.log'), 'utf8')).match(/DEBUG 等到了/g)).toHaveLength(2);
+  });
+
   it('换天写入新文件，并清理超过保留天数的旧文件', async () => {
     const dir = await tempDir();
     await writeFile(join(dir, '2026-11-01.log'), 'old');

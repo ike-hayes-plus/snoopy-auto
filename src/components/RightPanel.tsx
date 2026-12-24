@@ -2,7 +2,7 @@
  * 右侧栏：流程编排（多流程、循环设置、步骤增删改排）与执行日志。
  */
 import { Copy, GripVertical, Hourglass, Pencil, Plus, Repeat, ShieldCheck, Trash2 } from 'lucide-react';
-import { memo, useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { describeStep, stepTypeLabel } from '../../shared/describe';
 import { lang, t } from '../../shared/i18n';
 import { packOf } from '../../shared/packs';
@@ -903,11 +903,20 @@ function LogSection() {
   const { logs, clearLogs, runtimeData, datasets, run } = useStore();
   const [tab, setTab] = useState<'logs' | 'data' | 'datasets'>('logs');
   const box = useRef<HTMLDivElement>(null);
-  const stick = useRef(true);
-  useEffect(() => {
+  // 停在最新：往上翻时关掉，翻回底部或点「回到最新」再打开
+  const [follow, setFollow] = useState(true);
+  // 必须在绘制前滚好：晚一步的话，上一次滚动的 scroll 事件会看到新日志已经加上、还没滚到底，误当成用户往上翻
+  useLayoutEffect(() => {
     const el = box.current;
-    if (el && stick.current) el.scrollTop = el.scrollHeight;
-  }, [logs]);
+    if (!el || !follow) return;
+    const toEnd = () => {
+      el.scrollTop = el.scrollHeight;
+    };
+    toEnd();
+    const resize = new ResizeObserver(toEnd); // 面板变宽变窄，日志重新折行
+    resize.observe(el);
+    return () => resize.disconnect();
+  }, [logs, tab, follow]);
   return (
     <section className="flex h-[34%] min-h-[180px] shrink-0 flex-col">
       <div className="flex items-center justify-between px-4 pt-3 pb-2">
@@ -941,7 +950,11 @@ function LogSection() {
             <Button
               className="h-6 px-2 text-[12px]"
               tone="ghost"
-              onClick={() => (tab === 'logs' ? clearLogs() : void run(() => api().clearRuntimeData()))}
+              onClick={() => {
+                if (tab !== 'logs') return void run(() => api().clearRuntimeData());
+                clearLogs();
+                setFollow(true);
+              }}
             >
               {t('清空', 'Clear')}
             </Button>
@@ -957,19 +970,29 @@ function LogSection() {
           <DataList />
         </div>
       ) : (
-      <div
-        ref={box}
-        onScroll={(e) => {
-          const el = e.currentTarget;
-          stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
-        }}
-        className="min-h-0 flex-1 overflow-y-auto px-4 pb-3 font-mono text-[12px] leading-[1.7] select-text"
-      >
-        {logs.length === 0 && <p className="text-slate-600">{t('暂无日志', 'No logs yet')}</p>}
-        {logs.map((l) => (
-          <LogRow key={l.id} log={l} />
-        ))}
-      </div>
+        <div className="relative min-h-0 flex-1">
+          <div
+            ref={box}
+            role="log"
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              setFollow(el.scrollHeight - el.scrollTop - el.clientHeight < 24);
+            }}
+            // 停在最新时不要浏览器的滚动锚定：旧日志到上限被删掉时它会往回滚；往上翻着看时留着，内容不跳
+            style={{ overflowAnchor: follow ? 'none' : 'auto' }}
+            className="h-full overflow-y-auto px-4 pb-3 font-mono text-[12px] leading-[1.7] select-text"
+          >
+            {logs.length === 0 && <p className="text-slate-600">{t('暂无日志', 'No logs yet')}</p>}
+            {logs.map((l) => (
+              <LogRow key={l.id} log={l} />
+            ))}
+          </div>
+          {!follow && (
+            <Button className="absolute right-4 bottom-2 h-6 px-2 text-[12px] shadow-lg" onClick={() => setFollow(true)}>
+              {t('回到最新 ↓', 'Jump to latest ↓')}
+            </Button>
+          )}
+        </div>
       )}
     </section>
   );
@@ -978,7 +1001,7 @@ function LogSection() {
 /** 单条日志；memo 后新日志到来时旧条目不重渲染 */
 const LogRow = memo(function LogRow({ log: l }: { log: UiLog }) {
   return (
-    <div className={cx('break-all whitespace-pre-wrap', { info: 'text-slate-300', warn: 'text-amber-300', error: 'text-red-400' }[l.level])}>
+    <div className={cx('break-all whitespace-pre-wrap', { debug: 'text-slate-500', info: 'text-slate-300', warn: 'text-amber-300', error: 'text-red-400' }[l.level])}>
       <span className="text-slate-500">[{time(l.time)}]</span> {l.message}
       {l.file && (
         <button type="button" className="ml-1.5 text-blue-400 hover:underline" onClick={() => void api().showFile(l.file!).catch(() => undefined)}>

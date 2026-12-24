@@ -1370,7 +1370,7 @@ export class AppController {
         `库「${name}」可用，导出：${Array.isArray(value) ? value.join('、') || '（无）' : String(value)}`,
         `Library "${name}" is ready, exports: ${Array.isArray(value) ? value.join(', ') || '(none)' : String(value)}`,
       ));
-    else this.log('info', t(`计算脚本「${script.name}」${describeResult(value)}`, `Compute script "${script.name}" ${describeResult(value)}`));
+    else this.log('info', t(`计算脚本「${script.name}」：${describeResult(value) ?? '执行完成'}`, `Compute script "${script.name}": ${describeResult(value) ?? 'finished'}`));
     return value;
   }
 

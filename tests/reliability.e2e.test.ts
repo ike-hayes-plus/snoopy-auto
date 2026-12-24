@@ -195,6 +195,6 @@ it('运行中修改配置：下一轮起生效，无需停止', async () => {
   await run;
   expect(text()).toContain('[测试 · 第 2 轮] 配置已更新，本轮起使用新配置');
   expect(text()).not.toContain('第 1 轮] 步骤 2「新增步骤」');
-  expect(text()).toContain('第 2 轮] 步骤 2「新增步骤」完成');
+  expect(text()).toContain('第 2 轮] 步骤 2「新增步骤」');
   expect(text()).not.toContain('第 3 轮]');
 });

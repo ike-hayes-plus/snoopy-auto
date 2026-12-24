@@ -32,7 +32,7 @@ import { PopupGuard } from './popup-guard';
 import { describeCondition, describeStep } from '../../shared/describe';
 import { MAX_FLOW_DEPTH } from '../../shared/packs';
 import { computeJob, describePlan, executeStep, readPlan } from './steps';
-import { checkCondition, ConfigError, resolveText } from './targets';
+import { checkCondition, conditionName, ConfigError, resolveText } from './targets';
 import { t } from '../../shared/i18n';
 
 /** 循环时一轮至少这么久（毫秒） */
@@ -147,7 +147,8 @@ export function loopStartIndex(flow: Flow): number {
 /** 每个步骤记住的已执行键上限（超出丢弃最早的） */
 const MAX_ONCE_KEYS = 1000;
 
-type Gate = { skip: string; key: string | null } | { skip: null; key: string | null };
+/** skip：跳过原因（null = 执行）；quiet：常态下的跳过（条件不满足、做过了、决定不下），日志只进文件 */
+type Gate = { skip: string; key: string | null; quiet: boolean } | { skip: null; key: string | null };
 
 /** 一步超过这么久还没完，写一条日志说明卡在哪 */
 const SLOW_STEP_MS = 30_000;
@@ -358,15 +359,8 @@ export class FlowRunner {
         if (repeat.stopWhen) {
           const r = await checkCondition(ctx, repeat.stopWhen);
           if (r.ok) {
-            // 脚本条件是一段代码，不写进日志
-            const cond = repeat.stopWhen.kind === 'script' ? t('脚本判断成立', 'script returned true') : describeCondition(ctx.config, repeat.stopWhen);
-            this.log(
-              'info',
-              t(
-                `满足停止条件（${cond}），不再循环`,
-                `Stop condition met (${cond}); ending the loop`,
-              ),
-            );
+            const cond = conditionName(ctx.config, repeat.stopWhen);
+            this.log('debug', t(`满足停止条件（${cond}），不再循环`, `Stop condition met (${cond}); ending the loop`));
             break;
           }
         }
@@ -379,7 +373,7 @@ export class FlowRunner {
         this.syncStack();
         if (repeat.mode !== 'once') {
           this.log(
-            'info',
+            'debug',
             level.index > 0
               ? t(`本轮开始（从步骤 ${level.index + 1} 起）`, `Round started (from step ${level.index + 1})`)
               : t('本轮开始', 'Round started'),
@@ -500,7 +494,7 @@ export class FlowRunner {
     if (!flow) throw new Error(step.flowId ? t(`调用的流程不存在（${step.flowId}）`, `Called flow not found (${step.flowId})`) : t('未选择要调用的流程', 'No flow selected to call'));
     if (this.levels.length >= MAX_FLOW_DEPTH) throw new Error(t(`流程嵌套超过 ${MAX_FLOW_DEPTH} 层`, `Flows nested more than ${MAX_FLOW_DEPTH} levels deep`));
     if (this.levels.some((l) => l.flow.id === flow.id)) throw new Error(t(`流程「${flow.name}」已在调用链上，不能循环调用`, `Flow "${flow.name}" is already in the call chain; circular calls are not allowed`));
-    this.log('info', t(`进入子流程「${flow.name || flow.id}」`, `Entering sub-flow "${flow.name || flow.id}"`));
+    this.log('debug', t(`进入子流程「${flow.name || flow.id}」`, `Entering sub-flow "${flow.name || flow.id}"`));
     try {
       await this.loop(ctx, flow, guard);
     } catch (e) {
@@ -508,7 +502,7 @@ export class FlowRunner {
       if (e instanceof AbortRun) throw new Error(t(`子流程「${flow.name || flow.id}」中止：${e.message}`, `Sub-flow "${flow.name || flow.id}" aborted: ${e.message}`));
       throw e;
     }
-    this.log('info', t(`子流程「${flow.name || flow.id}」结束`, `Sub-flow "${flow.name || flow.id}" finished`));
+    this.log('debug', t(`子流程「${flow.name || flow.id}」结束`, `Sub-flow "${flow.name || flow.id}" finished`));
   }
 
   private async runStep(ctx: RunContext, step: Step, index: number, guard: PopupGuard, monitor: Monitor | null): Promise<void> {
@@ -532,7 +526,7 @@ export class FlowRunner {
         if (gate.skip !== null) {
           if (gate.key !== null) this.remember(step.id, gate.key);
           this.setStepStatus(step.id, 'skipped');
-          this.log('info', t(`${label}跳过，${gate.skip}`, `${label} skipped: ${gate.skip}`));
+          this.log(gate.quiet ? 'debug' : 'info', t(`${label}：${gate.skip}`, `${label}: ${gate.skip}`));
           report(attempt, 'skipped', { reason: gate.skip });
           return;
         }
@@ -546,8 +540,10 @@ export class FlowRunner {
           }, SLOW_STEP_MS);
           const detail = await this.watched(ctx, step, guard, monitor).finally(() => clearTimeout(slow));
           const took = Date.now() - began;
-          const time = took >= 1000 ? t(`（用时 ${duration(took)}）`, ` (${duration(took)})`) : '';
-          this.log('info', t(`${label}完成${time}${detail ? `，${detail}` : ''}`, `${label} done${time}${detail ? `: ${detail}` : ''}`));
+          const time = took >= 1000 ? t(`（${duration(took)}）`, ` (${duration(took)})`) : '';
+          // 等待通过、计算脚本没什么可说的：只进文件；等得久、提示过“还在进行”的，面板上也交代一声
+          const quiet = !detail && (step.type === 'wait' || step.type === 'sleep' || step.type === 'compute') && took < SLOW_STEP_MS;
+          this.log(quiet ? 'debug' : 'info', t(`${label}${detail ? `：${detail}` : ''}${time}`, `${label}${detail ? `: ${detail}` : ''}${time}`));
         }
         if (gate.key !== null) this.remember(step.id, gate.key);
         this.setStepStatus(step.id, 'done');
@@ -696,18 +692,17 @@ export class FlowRunner {
       const r = resolveText(ctx, step.onceKey.trim());
       if (!r.ok) throw new Error(t(`“每个键只执行一次”的键无法解析：${r.reason}`, `Could not resolve the "once per key" key: ${r.reason}`));
       key = r.value;
-      if (this.executedKeys.get(step.id)?.has(key)) return { skip: t(`已对「${key}」执行过`, `Already ran for "${key}"`), key: null };
+      if (this.executedKeys.get(step.id)?.has(key)) return { skip: t(`已对「${key}」执行过`, `Already ran for "${key}"`), key: null, quiet: true };
     }
     if (step.runIf) {
       const r = await checkCondition(ctx, step.runIf);
-      if (!r.ok) return { skip: r.reason, key: null };
+      if (!r.ok) return { skip: r.reason, key: null, quiet: true };
     }
     // 点击计划有误时照常报错
     const plan = step.type === 'clickPlan' ? readPlan(ctx, step) : null;
-    if (typeof plan === 'string') return { skip: plan, key };
+    if (typeof plan === 'string') return { skip: plan, key, quiet: true };
     if (step.observed && ctx.observing()) {
-      const what = plan ? t(`不点击，本来会点：${describePlan(plan)}`, `not clicking; would have clicked: ${describePlan(plan)}`) : t('只记录不执行', 'recorded only, not executed');
-      return { skip: t(`观察模式${what}`, `observe mode: ${what}`), key };
+      return { skip: plan ? t(`观察模式不点击：${describePlan(plan)}`, `observe mode, not clicking: ${describePlan(plan)}`) : t('观察模式不执行', 'observe mode, not executed'), key, quiet: false };
     }
     return { skip: null, key };
   }

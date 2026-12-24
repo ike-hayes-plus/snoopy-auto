@@ -108,9 +108,10 @@ function pairs(list: readonly string[] | undefined, flag: string, valueOf: (raw:
   return out;
 }
 
-const levelText = (l: LogEntry['level']) => ({ info: '      ', warn: t('警告  ', 'Warn  '), error: t('错误  ', 'Error ') })[l];
+const levelText = (l: LogEntry['level']) => ({ debug: '      ', info: '      ', warn: t('警告  ', 'Warn  '), error: t('错误  ', 'Error ') })[l];
 const clock = (ms: number) => new Date(ms).toLocaleTimeString(lang() === 'en' ? 'en-US' : 'zh-CN', { hour12: false });
-const printLog = (e: LogEntry) => (e.level === 'error' ? console.error : console.log)(`${clock(e.time)} ${levelText(e.level)}${e.message}`);
+/** 等待通过、跳过这类细节不打印，要查看报告里每一步的结果 */
+const printLog = (e: LogEntry) => e.level !== 'debug' && (e.level === 'error' ? console.error : console.log)(`${clock(e.time)} ${levelText(e.level)}${e.message}`);
 
 const statusText = (s: RunReport['status']) => ({ passed: t('通过', 'Passed'), failed: t('失败', 'Failed'), stopped: t('已停止', 'Stopped') })[s];
 

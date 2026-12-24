@@ -14,7 +14,7 @@ import { describeCondition, domStateLabel } from '../../shared/describe';
 import { OVERLAY_ATTR } from '../../shared/overlay';
 import { matchUrl } from '../../shared/url-matcher';
 import { interpolate } from '../../shared/variables';
-import type { CanvasRegion, Condition, DomComponent, OcrMode, Target, UrlBinding } from '../../shared/types';
+import type { AppConfig, CanvasRegion, Condition, DomComponent, OcrMode, Target, UrlBinding } from '../../shared/types';
 import { fail, ok, type Probe, type RunContext } from './context';
 import { matchRatio } from './region-color';
 import { contrast, decodePng, encodePng, findTemplate, resize, type Image } from './template-match';
@@ -545,6 +545,9 @@ async function evaluateRaw(ctx: RunContext, c: Condition): Promise<{ value: bool
   }
 }
 
+/** 日志里怎么称呼一个条件：脚本条件是一段代码，不写出来 */
+export const conditionName = (config: AppConfig, c: Condition): string => (c.kind === 'script' ? t(`脚本判断${c.negate ? '（取反）' : ''}`, `script check${c.negate ? ' (negated)' : ''}`) : describeCondition(config, c));
+
 /** 判断条件（含取反）。配置错误抛出；页面瞬时错误（如跳转中）视为不成立 */
 export async function checkCondition(ctx: RunContext, c: Condition): Promise<Probe> {
   let r: { value: boolean; detail: string };
@@ -552,8 +555,8 @@ export async function checkCondition(ctx: RunContext, c: Condition): Promise<Pro
     r = await evaluateRaw(ctx, c);
   } catch (e) {
     if (e instanceof ConfigError) throw e;
-    return fail(t(`${describeCondition(ctx.config, c)}：${(e as Error).message.split('\n')[0]}`, `${describeCondition(ctx.config, c)}: ${(e as Error).message.split('\n')[0]}`));
+    return fail(t(`${conditionName(ctx.config, c)}：${(e as Error).message.split('\n')[0]}`, `${conditionName(ctx.config, c)}: ${(e as Error).message.split('\n')[0]}`));
   }
   const value = c.negate ? !r.value : r.value;
-  return value ? ok(undefined) : fail(t(`条件不满足：${describeCondition(ctx.config, c)}（${r.detail}）`, `condition not met: ${describeCondition(ctx.config, c)} (${r.detail})`));
+  return value ? ok(undefined) : fail(t(`条件不满足：${conditionName(ctx.config, c)}（${r.detail}）`, `condition not met: ${conditionName(ctx.config, c)} (${r.detail})`));
 }

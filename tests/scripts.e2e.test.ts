@@ -73,7 +73,7 @@ it('页面加载前注入：记录 WebSocket 连接、发送、收到，立即�
   expect(text).toContain('[脚本「WS」] WS 连接 ws://127.0.0.1:');
   expect(text).toContain('[脚本「WS」] WS 发送 hello');
   expect(text).toContain('[脚本「WS」] WS 收到 echo:hello');
-  expect(text).toContain('「注入脚本「读状态」」完成，{"title":"echo:hello"}');
+  expect(text).toContain('「注入脚本「读状态」」：{"title":"echo:hello"}');
   // 页面自身逻辑不受影响
   expect(await session.page.evaluate('window.received')).toEqual(['echo:hello']);
 });
@@ -112,7 +112,7 @@ it('脚本里自己声明 auto、bridge 时遮住接口对象，不报重复声�
     StepSchema.parse({ id: 'now', type: 'injectScript', scriptId: 'now' }),
   ];
   await runner.start('f');
-  expect(logs.map((l) => l.message).join('\n')).toContain('「注入脚本「立即」」完成，3');
+  expect(logs.map((l) => l.message).join('\n')).toContain('「注入脚本「立即」」：3');
   expect(await session.page.evaluate('window.shadowed')).toBe(3);
   expect(lines('脚本出错')).toHaveLength(0);
 });

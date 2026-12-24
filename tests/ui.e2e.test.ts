@@ -9,6 +9,7 @@ import electronPath from 'electron';
 import { strToU8, unzipSync, zipSync } from 'fflate';
 import { _electron, type ElectronApplication, type Page } from 'playwright-core';
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
+import { IPC } from '../shared/ipc';
 import type { AppConfig } from '../shared/types';
 import { demoConfig } from './fixtures/demo-config';
 import { startFixtures, type FixtureServers } from './fixtures/server';
@@ -402,14 +403,14 @@ it('库与计算脚本：在隔离进程中试运行；死循环超时后结束�
   await dlg.getByRole('button', { name: '计算', exact: true }).click();
   await dlg.getByLabel('脚本代码').fill("let net = ''; try { await fetch('https://example.com'); net = '能联网'; } catch { net = '不能联网'; }\nreturn decide({ reason: lib('工具').double(21) + ' ' + net + ' ' + typeof require + ' ' + typeof process });");
   await dlg.getByRole('button', { name: '试运行' }).click();
-  await ui.getByText(/计算脚本「脚本 \d+」决定执行：42 不能联网 undefined undefined/).waitFor({ timeout: 10_000 });
+  await ui.getByText(/计算脚本「脚本 \d+」：42 不能联网 undefined undefined/).waitFor({ timeout: 10_000 });
 
   await dlg.getByLabel('脚本代码').fill('while (true) {}');
   await dlg.getByRole('button', { name: '试运行' }).click();
   await ui.getByText(/计算超时（10 秒），已结束计算进程/).waitFor({ timeout: 20_000 });
   await dlg.getByLabel('脚本代码').fill('return 1 + 1;');
   await dlg.getByRole('button', { name: '试运行' }).click();
-  await ui.getByText(/计算脚本「脚本 \d+」返回：2/).waitFor({ timeout: 10_000 });
+  await ui.getByText(/计算脚本「脚本 \d+」：返回：2/).waitFor({ timeout: 10_000 });
   await expect.poll(() => dlg.getByLabel('返回值').innerText()).toBe('2');
 
   // 限时可调；试运行中可停止
@@ -434,7 +435,7 @@ it('库与计算脚本：在隔离进程中试运行；死循环超时后结束�
   expect(await dlg.getByLabel('脚本代码').getAttribute('readonly')).not.toBeNull();
   await expect.poll(() => dlg.getByRole('button', { name: '删除脚本' }).count()).toBe(0);
   await dlg.getByRole('button', { name: '试运行' }).click();
-  await ui.getByText('计算脚本「结果记录」决定不执行：还没有结果').waitFor({ timeout: 10_000 });
+  await ui.getByText('计算脚本「结果记录」：不执行，还没有结果').waitFor({ timeout: 10_000 });
   await dlg.getByRole('button', { name: '完成' }).click();
   await ui.getByRole('button', { name: '管理' }).click();
   await ui.getByTitle('移除引用').click();
@@ -783,6 +784,45 @@ it('执行日志按天写入数据目录 logs/', async () => {
   const text = await readFile(join(dir, files.at(-1)!), 'utf8');
   expect(text).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3} INFO  /);
   expect(text).toContain('执行完成');
+});
+
+it('执行日志停在最新：密集写入、超过保留条数、切标签后都在底部；往上翻时不动，点「回到最新」恢复', async () => {
+  const box = ui.getByRole('log');
+  const gap = () => box.evaluate((el) => Math.round(el.scrollHeight - el.scrollTop - el.clientHeight));
+  let n = 0;
+  const send = async (batches: number, size: number) => {
+    await app.evaluate(
+      async ({ BrowserWindow }, { channel, batches, size, from }) => {
+        const wc = BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().startsWith('about:'))!.webContents;
+        for (let b = 0; b < batches; b++) {
+          wc.send(channel, Array.from({ length: size }, (_, i) => ({ time: Date.now(), level: 'info', message: `滚动测试 ${from + b * size + i} ${'很长的一行 '.repeat(20)}` })));
+          await new Promise((r) => setTimeout(r, 7));
+        }
+      },
+      { channel: IPC.evLogs, batches, size, from: n },
+    );
+    n += batches * size;
+    await box.getByText(`滚动测试 ${n - 1} `).waitFor();
+  };
+  const latest = ui.getByRole('button', { name: '回到最新' });
+  await send(60, 2);
+  await expect.poll(gap).toBeLessThan(2);
+  await send(60, 20); // 超过保留的 1000 条，旧的被删掉
+  await expect.poll(gap).toBeLessThan(2);
+  expect(await latest.count()).toBe(0);
+
+  await box.hover();
+  await ui.mouse.wheel(0, -600);
+  await latest.waitFor();
+  await send(5, 2);
+  expect(await gap()).toBeGreaterThan(500);
+  await latest.click();
+  await expect.poll(gap).toBeLessThan(2);
+  await latest.waitFor({ state: 'detached' });
+
+  await ui.getByRole('tab', { name: /^运行数据/ }).click();
+  await ui.getByRole('tab', { name: '执行日志' }).click();
+  await expect.poll(gap).toBeLessThan(2);
 });
 
 it('主窗口不会被拖入的文件或链接替换，界面调用仍可用', async () => {

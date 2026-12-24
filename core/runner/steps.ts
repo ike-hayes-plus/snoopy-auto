@@ -52,13 +52,14 @@ export function computeJob(ctx: Pick<RunContext, 'config' | 'data' | 'observing'
 }
 
 /** 计算结果的日志描述：决策显示执行与否和理由，其他显示预览 */
-export function describeResult(value: unknown): string {
+/** 计算脚本的结果在日志里怎么写；null = 没什么可说的（没有返回值，或 decide() / skip() 没写理由），日志只进文件 */
+export function describeResult(value: unknown): string | null {
   if (value && typeof value === 'object' && 'act' in value) {
     const d = value as { act: unknown; reason?: unknown };
-    const reason = d.reason ? String(d.reason) : '';
-    return t(`决定${d.act ? '执行' : '不执行'}${reason ? `：${reason}` : ''}`, `decided ${d.act ? 'to act' : 'not to act'}${reason ? `: ${reason}` : ''}`);
+    if (!d.reason) return null;
+    return d.act ? String(d.reason) : t(`不执行，${String(d.reason)}`, `not acting: ${String(d.reason)}`);
   }
-  return value === undefined ? t('执行完成', 'finished') : t(`返回：${preview(value, 300)}`, `returned: ${preview(value, 300)}`);
+  return value === undefined ? null : t(`返回：${preview(value, 300)}`, `returned: ${preview(value, 300)}`);
 }
 
 export const describePlan = (plan: PlanItem[]) => plan.map((p) => `${p.name}${p.times > 1 ? ` ×${p.times}` : ''}`).join(' → ');
@@ -77,7 +78,7 @@ interface PlanItem {
 }
 
 /**
- * 读取并校验点击计划：返回点击项，或不点击时的说明（决定不执行、计划为空）。
+ * 读取并校验点击计划：返回点击项，或不点击时的说明（已决定不点击、计划为空）。
  * 组件名同时匹配 DOM 组件与 Canvas 区域、找不到、次数不合法时抛错。
  */
 export function readPlan(ctx: Pick<RunContext, 'config' | 'data'>, step: { key: string; path: string }): PlanItem[] | string {
@@ -86,7 +87,7 @@ export function readPlan(ctx: Pick<RunContext, 'config' | 'data'>, step: { key: 
   const entry = requireData(ctx).get(key);
   if (!entry) throw new Error(t(`运行数据「${key}」不存在或已失效`, `Runtime data "${key}" doesn't exist or has expired`));
   const value = entry.value as { act?: unknown; reason?: unknown } | null;
-  if (value && typeof value === 'object' && value.act === false) return t('决定不执行', 'the decision is not to act'); // 理由在做决定的那一步写过了
+  if (value && typeof value === 'object' && value.act === false) return t('已决定不点击', 'decided not to click'); // 理由在做决定的那一步写过了
   const raw = step.path.trim() ? getPath(entry.value, step.path.trim()) : entry.value;
   if (raw === undefined || raw === null || (Array.isArray(raw) && raw.length === 0)) return t('点击计划为空', 'the click plan is empty');
   if (!Array.isArray(raw)) throw new Error(
@@ -298,7 +299,7 @@ export async function executeStep(ctx: RunContext, step: Step, guard: PopupGuard
       if (!ctx.compute) throw new Error(t('计算脚本不可用', 'Compute scripts are unavailable'));
       const value = await ctx.compute(computeJob(ctx, script), step.timeoutMs, ctx.signal);
       if (step.saveAs.trim()) requireData(ctx).set(step.saveAs.trim(), value === undefined ? null : value);
-      return value === undefined ? undefined : describeResult(value);
+      return describeResult(value) ?? undefined;
     }
 
     case 'clickPlan': {
@@ -306,12 +307,12 @@ export async function executeStep(ctx: RunContext, step: Step, guard: PopupGuard
       if (typeof plan === 'string') return plan;
       // 观察模式下做的决策只供记录（可能用了真实执行时不允许的规则），之后关掉观察模式也不能照它点
       if (step.observed && (requireData(ctx).get(step.key.trim())?.value as { observing?: unknown } | null)?.observing === true) {
-        ctx.log('warn', t('这个决策是在观察模式下做的，不点击；下一次决策起生效', 'This decision was made in observe mode, so nothing is clicked; real execution starts with the next decision'));
-        return;
+        return t('不点击，这个决策是在观察模式下做的；下一次决策起真的点', 'not clicking: this decision was made in observe mode; real clicks start with the next decision');
       }
       const total = plan.reduce((n, p) => n + p.times, 0);
       let clicked = 0;
-      ctx.log('info', t(`准备点击：${describePlan(plan)}`, `About to click: ${describePlan(plan)}`));
+      const done: PlanItem[] = [];
+      ctx.log('debug', t(`准备点击：${describePlan(plan)}`, `About to click: ${describePlan(plan)}`));
       // 看门狗按进展看守本步骤：等待切成小段并报告进展
       const pause = async (ms: number) => {
         for (let left = ms; left > 0; left -= 1000) {
@@ -323,6 +324,7 @@ export async function executeStep(ctx: RunContext, step: Step, guard: PopupGuard
       for (const item of plan) {
         if (item.delayMs) await pause(item.delayMs);
         if (item.unless && (await domLocator(ctx, item.unless).isVisible().catch(() => false))) continue;
+        done.push(item);
         for (let n = 0; n < item.times; n++) {
           if (!first) await pause(step.intervalMs);
           first = false;
@@ -331,7 +333,7 @@ export async function executeStep(ctx: RunContext, step: Step, guard: PopupGuard
           ctx.progress?.();
         }
       }
-      return;
+      return done.length ? t(`已点击 ${describePlan(done)}`, `clicked ${describePlan(done)}`) : t('都不用点', 'nothing needed clicking');
     }
 
     case 'waitData': {

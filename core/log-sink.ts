@@ -2,6 +2,7 @@
  * 执行日志出口：合并后批量推送界面，并按天写入日志文件。
  *
  * - 批量推送：高频日志（如脚本逐条记录 WebSocket 消息）不再一条一次 IPC + 整列表重渲染。
+ * - debug 级别只写文件，不推送。
  * - 日志文件：logs/YYYY-MM-DD.log（本地日期），无人值守运行后可查；界面只保留最近 1000 条。
  * - 磁盘保护：单日文件超过上限后当天不再写入（写一行说明）；只保留最近若干天。
  * - 同步写文件：每批一次、量小；进程崩溃或退出时已写入的日志不会丢。
@@ -15,7 +16,7 @@ export const LOG_FLUSH_MS = 100;
 export const LOG_RETAIN_DAYS = 14;
 export const LOG_MAX_FILE_BYTES = 100 * 1024 * 1024;
 const FILE_RE = /^(\d{4}-\d{2}-\d{2})\.log$/;
-const LEVEL = { info: 'INFO ', warn: 'WARN ', error: 'ERROR' } as const;
+const LEVEL = { debug: 'DEBUG', info: 'INFO ', warn: 'WARN ', error: 'ERROR' } as const;
 
 const pad = (n: number, w = 2) => String(n).padStart(w, '0');
 const dayOf = (t: number) => {
@@ -76,7 +77,8 @@ export class LogSink {
     const batch = this.buffer;
     this.buffer = [];
     this.writeFile(batch);
-    this.push(batch);
+    const shown = batch.filter((e) => e.level !== 'debug');
+    if (shown.length) this.push(shown);
   }
 
   private writeFile(batch: LogEntry[]): void {

@@ -156,7 +156,7 @@ it('内置浏览器：区域颜色条件、对话框自动确定、页面崩溃�
   const text = () => logs.map((l) => l.message).join('\n');
   expect(state.error, text()).toBeUndefined();
   expect(text()).toContain('页面弹出确认框「继续吗？」，已点确定');
-  expect(text()).toMatch(/步骤 3「等待 Canvas「领奖按钮」 颜色接近 #ff9900（≥50%）」完成/);
+  expect(text()).not.toContain('步骤 3「等待'); // 等待通过只写进日志文件，不在面板显示
 
   const color: string = await ui.evaluate(() => (window as any).api.sampleRegionColor('claim'));
   expect(color).toMatch(/^#(f[0-9a-f])(9[0-9a-f]|8[0-9a-f]|a[0-9a-f])(0[0-9a-f]|1[0-9a-f])$/);

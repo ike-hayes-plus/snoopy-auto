@@ -50,7 +50,7 @@ export function handleHostCall(deps: HostCallDeps, script: string, op: unknown, 
   const p = CallSchema.safeParse({ ...(typeof args === 'object' && args ? args : {}), op });
   if (!p.success) throw new Error(t('计算脚本调用参数不正确', 'Invalid compute script call arguments'));
   const call = p.data;
-  const tag = t(`[计算「${script || '未命名'}」]`, `[Compute "${script || 'unnamed'}"]`);
+  const tag = `[${script || t('未命名脚本', 'Unnamed script')}]`;
   try {
     if (call.op === 'log') {
       deps.log(call.level, `${tag} ${call.text}`);

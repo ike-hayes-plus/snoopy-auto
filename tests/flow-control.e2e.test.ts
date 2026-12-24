@@ -105,9 +105,9 @@ it('执行条件不成立时跳过；观察模式下受控步骤只记日志（�
     h.data.set('signal', { bet: false });
     await h.runner.start('f');
     expect(await h.session.page.evaluate('[window.a, window.b, window.bets, window.c, window.d]')).toEqual([undefined, 1, undefined, undefined, 1]);
-    expect(h.text()).toMatch(/步骤 1「.*」跳过，条件不满足：/);
-    expect(h.text()).toContain('步骤 3「下单」跳过，观察模式只记录不执行');
-    expect(h.text()).toMatch(/步骤 4「无信号下单」跳过，条件不满足：/);
+    expect(h.text()).toMatch(/步骤 1「.*」：条件不满足：/);
+    expect(h.text()).toContain('步骤 3「下单」：观察模式不执行');
+    expect(h.text()).toMatch(/步骤 4「无信号下单」：条件不满足：/);
 
     // 关闭观察模式后真实执行
     h.setConfig((c) => void (c.observeMode = false));
@@ -138,7 +138,7 @@ it('每个键只执行一次：同一局重跑不重复，新一局照常；观�
     await h.runner.start('f');
     // 局号 1,1,2,2,3 → 下单 3 次
     expect(await h.count('bets')).toBe(3);
-    expect(h.text()).toContain('步骤 2「下单」跳过，已对「1」执行过');
+    expect(h.text()).toContain('步骤 2「下单」：已对「1」执行过');
     await h.runner.start('bad');
     expect(h.text()).toMatch(/键无法解析：运行数据不存在或已失效：data\.missing/);
     expect(await h.count('x')).toBeUndefined();
@@ -209,20 +209,20 @@ return decide({ plan: [{ click: '账号框', times: lib('工具').times(data.rou
     h.data.set('round', { id: 9, n: 5 });
     await h.runner.start('f');
     expect(await clicks()).toBe(3);
-    expect(h.text()).toContain('完成，决定执行：第 9 局');
-    expect(h.text()).toContain('准备点击：账号框 ×3');
+    expect(h.text()).toMatch(/步骤 1「.*」：第 9 局/);
+    expect(h.text()).toMatch(/步骤 2「下单」：已点击 账号框 ×3/);
 
     h.setConfig((c) => void (c.observeMode = true));
     await h.runner.start('f');
     expect(await clicks()).toBe(3);
-    expect(h.text()).toContain('步骤 2「下单」跳过，观察模式不点击，本来会点：账号框 ×3');
+    expect(h.text()).toContain('步骤 2「下单」：观察模式不点击：账号框 ×3');
     expect(h.datasets.rows('记录').map((r) => r.row.observing)).toEqual([false, true]);
 
     h.setConfig((c) => void (c.observeMode = false));
     h.data.delete('round');
     await h.runner.start('f');
     expect(await clicks()).toBe(3);
-    expect(h.text()).toContain('跳过，决定不执行');
+    expect(h.text()).toContain('步骤 2「下单」：已决定不点击');
 
     // 引用计算脚本以外的脚本、计划里的组件名写错：步骤失败
     h.setConfig((c) => void (c.flows[0]!.steps[0] = { ...c.flows[0]!.steps[0]!, scriptId: 'lib' } as never));
@@ -289,7 +289,7 @@ it('运行中切换观察模式：观察时做的决策不会被点击；点到�
     h.data.set('b', 1);
     await run;
     expect(await clicks()).toBe(0);
-    expect(h.text()).toContain('这个决策是在观察模式下做的，不点击');
+    expect(h.text()).toContain('不点击，这个决策是在观察模式下做的');
 
     // 点到一半开启
     run = h.runner.start('f');

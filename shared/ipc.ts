@@ -31,7 +31,8 @@ export interface RunnerState {
   error?: string;
 }
 
-export type LogLevel = 'info' | 'warn' | 'error';
+/** debug：等待通过、条件不满足而跳过、进出子流程这类排查用的细节，只写进日志文件，不在面板显示 */
+export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
 
 /** 自动更新的状态 */
 export interface UpdateState {
