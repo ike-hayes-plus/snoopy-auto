@@ -81,7 +81,7 @@ Add URLs, usernames, passwords and other variables under "Environment and variab
 - **Text**: plain text.
 - **Secret**: masked in the UI (click the eye to reveal) and stored encrypted locally (the key is `secret.key` in the data directory; copy it along with the data directory).
 - **Number**: numeric input with optional minimum and maximum.
-- **Select**: pick one of the listed options.
+- **Select**: pick one of the listed options. With "Multiple" on, pick several, or type ones that aren't listed; the value is comma-separated.
 - **Library**: pick one library from the script libraries whose names start with a given prefix (e.g. pick a run mode from all `Mode·…` libraries). The description of the selected library is shown below the control, taken from the comment at the top of its code; `{Timeout}` in that comment is replaced by the current value of the variable `Fast·Timeout` (or `Timeout` if there is none).
 
 All values are stored as strings; scripts convert them as needed. Compute scripts read variables on every run, so a change made while running takes effect in the next round (including the next round of a sub-flow).

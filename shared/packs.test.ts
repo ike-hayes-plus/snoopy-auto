@@ -62,7 +62,7 @@ const vendor = pack({
   id: 'db',
   name: '示例供应方',
   requires: { bac: '*' },
-  variables: [{ id: 'v1', name: '桌号', value: '1' }, { id: 'v2', name: '空值' }],
+  variables: [{ id: 'v1', name: '桌号', value: '1' }, { id: 'v2', name: '空值' }, { id: 'v3', name: '多选', kind: 'select', multiple: true, options: ['甲'] }],
   scripts: [
     { id: 's1', name: 'DB 台桌数据', timing: 'beforeLoad', scope: 'top', code: '' },
     { id: 's2', name: '读状态', timing: 'now' },
@@ -204,6 +204,7 @@ describe('composeConfig', () => {
       ['bac:k', '倍数', '0.25'],
       ['db:v1', '桌号', '1'],
       ['db:v2', '空值', ''],
+      ['db:v3', '多选', ''], // 一个都不选是正常的，不提示
     ]);
     expect(config.variables[1]).toMatchObject({ kind: 'number', max: 0.5 });
     expect(variablesFor(config.variables, c.accounts[0]).find((v) => v.id === 'bac:k')!.value).toBe('0.1');

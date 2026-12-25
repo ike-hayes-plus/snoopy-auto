@@ -1,7 +1,7 @@
 /**
  * 左侧栏：环境与变量、账号、DOM 组件、Canvas 组件、弹窗关闭、会话保持与通知。
  */
-import { Eye, EyeOff, UserRound, Pencil, Pipette, Plus, Crosshair, SquareDashedMousePointer, Trash2, MousePointerClick, ShieldX, Image as ImageIcon } from 'lucide-react';
+import { ChevronDown, Eye, EyeOff, UserRound, Pencil, Pipette, Plus, Crosshair, SquareDashedMousePointer, Trash2, MousePointerClick, ShieldX, Image as ImageIcon } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { KEEP_ALIVE_DATA_KEY, type CanvasRegion, type CloseAction, type Variable } from '../../shared/types';
 import { t } from '../../shared/i18n';
@@ -53,7 +53,7 @@ function KindOptions({ v, set }: { v: Variable; set(mut: (x: Variable) => void):
   }
   if (v.kind === 'select') {
     return (
-      <div className="pl-[82px]">
+      <div className="flex items-center gap-2 pl-[82px]">
         <Input
           className="h-6 text-[12px]"
           aria-label={t('下拉选项', 'Select options')}
@@ -61,6 +61,7 @@ function KindOptions({ v, set }: { v: Variable; set(mut: (x: Variable) => void):
           value={(v.options ?? []).join(', ')}
           onChange={(e) => set((x) => void (x.options = e.target.value.split(/[,，]/).map((o) => o.trim()).filter(Boolean)))}
         />
+        <Check label={t('多选', 'Multiple')} checked={!!v.multiple} onChange={(on) => set((x) => void (x.multiple = on || undefined))} />
       </div>
     );
   }
@@ -77,9 +78,10 @@ function KindOptions({ v, set }: { v: Variable; set(mut: (x: Variable) => void):
 function VariablesSection() {
   const { config, view, composition, update } = useStore();
   const [shown, setShown] = useState<Record<string, boolean>>({});
-  // 包声明的变量按包分组显示；方案里与它同名的变量只存值，不在上面单列
+  const [opened, setOpened] = useState<Record<string, boolean>>({});
+  // 包声明的变量按包分组显示；方案里与它同名的变量只存值，不在上面单列。包有操作面板时默认收起：面板里改的是同一份
   const groups = composition.packs
-    .map((u) => ({ label: u.pack.name || u.pack.id, vars: view.variables.filter((v) => v.id.startsWith(`${u.pack.id}:`)) }))
+    .map((u) => ({ id: u.pack.id, open: opened[u.pack.id] ?? !u.pack.panel, label: u.pack.name || u.pack.id, vars: view.variables.filter((v) => v.id.startsWith(`${u.pack.id}:`)) }))
     .filter((g) => g.vars.length);
   const declared = new Set(groups.flatMap((g) => g.vars.map((v) => v.name.trim())));
   const reveal = (id: string) =>
@@ -139,12 +141,13 @@ function VariablesSection() {
           );
         })}
         {groups.map((g) => (
-          <div key={g.label} className="space-y-1.5 rounded-md border border-line/70 bg-black/15 p-2">
-            <div className="flex items-center gap-1.5 text-[12px] text-slate-400">
+          <div key={g.id} className="space-y-1.5 rounded-md border border-line/70 bg-black/15 p-2">
+            <button type="button" aria-expanded={g.open} className="flex w-full cursor-pointer items-center gap-1.5 text-left text-[12px] text-slate-400" onClick={() => setOpened((o) => ({ ...o, [g.id]: !g.open }))}>
               <PackBadge label={g.label} />
-              {t('声明的变量（值存在方案里）', 'Declared variables (values stored in the scheme)')}
-            </div>
-            {g.vars.map((v) => (
+              <span className="min-w-0 flex-1">{t(`声明的 ${g.vars.length} 个变量（值存在方案里）`, `${g.vars.length} declared variable${g.vars.length === 1 ? '' : 's'} (values stored in the scheme)`)}</span>
+              <ChevronDown size={14} className={cx('shrink-0 text-slate-500', g.open && 'rotate-180')} />
+            </button>
+            {g.open && g.vars.map((v) => (
               <div key={v.id} className="space-y-1">
                 <div className="flex items-center gap-1.5" title={(v.kind !== 'library' && v.description) || undefined}>
                   <span className="w-[38%] max-w-[144px] shrink-0 truncate px-1 text-[12.5px] text-slate-400" title={v.description ? `${v.name}\n${v.description}` : v.name}>

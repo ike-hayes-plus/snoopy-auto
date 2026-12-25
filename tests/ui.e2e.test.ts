@@ -48,6 +48,9 @@ beforeAll(async () => {
       variables: [
         { id: 'mode', name: '模式', kind: 'library', prefix: '模式·', value: '模式·快速', description: '选一个模式' },
         { id: 'timeout', name: '快速·超时', kind: 'number', value: '5' },
+        { id: 'avoid', name: '不要的', kind: 'select', multiple: true, options: ['甲', '乙', '丙'] },
+        { id: 'deep', name: '深度', value: '3', showWhen: { name: '模式', value: '模式·完整' } },
+        { id: 'rare', name: '少用', value: '1' },
       ],
       datasets: ['订单'],
       panel: {
@@ -58,7 +61,7 @@ beforeAll(async () => {
           groups: [{ label: '按方案', field: 'plan' }],
           columns: [{ label: '方案', field: 'plan' }, { label: '输赢', field: 'net', format: 'signed' }],
         },
-        sections: [{ title: '设置', controls: ['模式'] }, ...Array.from({ length: 40 }, (_, i) => ({ title: `占位 ${i}` }))],
+        sections: [{ title: '设置', controls: ['模式', '深度', '不要的'] }, { title: '高级', controls: ['少用'], collapsed: true }, ...Array.from({ length: 40 }, (_, i) => ({ title: `占位 ${i}` }))],
         actions: [{ label: '停下来', run: 'stop' }],
       },
       glossary: [{ term: '重试', text: '失败后再做一次。', group: '基本概念' }],
@@ -875,6 +878,18 @@ it('调用子流程的「编辑」：本方案的流程直接切过去，包里�
   await ui.getByText('环境与变量配置').waitFor();
 });
 
+it('窗口最窄、顶栏内容变多时换行，整个窗口不出现横向滚动条', async () => {
+  const resize = (w: number, h: number) => app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows().find((x) => !x.webContents.getURL().startsWith('about:'))!.setContentSize(w!, h!), [w, h]);
+  const [w, h] = await ui.evaluate(() => [innerWidth, innerHeight]);
+  await resize(1100, h!);
+  await expect.poll(() => ui.evaluate(() => innerWidth)).toBeLessThan(1200);
+  // 出口 IP、分析模式等会让这一行变长
+  await ui.evaluate(() => document.querySelector('[aria-label=网络]')!.insertAdjacentHTML('beforeend', '<span id="wide" style="display:inline-block;width:300px"></span>'));
+  expect(await ui.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
+  await ui.evaluate(() => document.getElementById('wide')!.remove());
+  await resize(w!, h!);
+}, 30_000);
+
 it('从库里选的变量：下面的说明随所选的库和参数变化，可以展开看全部选项', async () => {
   const scheme = ui.getByLabel('当前方案', { exact: true });
   const before = await scheme.inputValue();
@@ -882,10 +897,29 @@ it('从库里选的变量：下面的说明随所选的库和参数变化，可�
   await ui.getByRole('tab', { name: '面板', exact: true }).click();
   const notes = ui.getByLabel('模式的说明', { exact: true });
   const both = (text: string) => expect.poll(() => notes.allInnerTexts()).toEqual([text, text]); // 变量列表和操作面板
+  expect(await ui.getByLabel('包变量 模式', { exact: true }).count()).toBe(0); // 有面板的包，左栏默认收起
+  await ui.getByRole('button', { name: /模式包.*声明的 5 个变量/ }).click();
   await both('快速：最多等 5 秒。');
   await ui.getByLabel('包变量 快速·超时', { exact: true }).fill('8');
   await both('快速：最多等 8 秒。');
+  // 多选：勾选几个、自己填一个、取消一个，值用逗号连起来存进方案；面板和左栏是同一个值
+  const multi = ui.getByLabel('不要的', { exact: true });
+  await multi.click();
+  await ui.getByLabel('甲', { exact: true }).check();
+  await ui.getByLabel('丙', { exact: true }).check();
+  await ui.getByLabel('添加其他选项').fill('丁，甲');
+  await ui.getByLabel('添加其他选项').press('Enter');
+  await expect.poll(async () => (await savedConfig()).variables.find((v) => v.name === '不要的')?.value).toBe('甲, 丙, 丁');
+  await ui.getByLabel('甲', { exact: true }).uncheck();
+  await expect.poll(() => ui.getByLabel('包变量 不要的', { exact: true }).innerText()).toContain('丙、丁');
+  await multi.click();
+  // 用得上才显示；高级的默认收起
+  expect(await ui.getByLabel('深度', { exact: true }).count()).toBe(0);
   await ui.getByLabel('包变量 模式', { exact: true }).selectOption('模式·完整');
+  await ui.getByLabel('深度', { exact: true }).waitFor();
+  expect(await ui.getByLabel('少用', { exact: true }).count()).toBe(0);
+  await ui.getByRole('button', { name: '高级', exact: true }).click();
+  await ui.getByLabel('少用', { exact: true }).waitFor();
   await both('完整：每一步都核对。');
   await ui.getByRole('button', { name: '看全部 2 个选项的说明' }).first().click();
   await ui.getByRole('listitem').filter({ hasText: '快速：最多等 8 秒。' }).waitFor();

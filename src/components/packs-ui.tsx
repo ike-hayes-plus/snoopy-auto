@@ -1,7 +1,7 @@
 /**
  * 包相关的界面小件：包名标记、只读包裹、按变量类型输入取值、给包变量设值。
  */
-import { AlertTriangle, Archive, Copy, Download, FileArchive, FolderOpen, Package, Plus, Trash2, X } from 'lucide-react';
+import { AlertTriangle, Archive, ChevronDown, Copy, Download, FileArchive, FolderOpen, Package, Plus, Trash2, X } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { t } from '../../shared/i18n';
 import type { PackIssue } from '../../shared/packs';
@@ -10,7 +10,7 @@ import { api } from '../lib/api';
 import { useHidePage } from '../lib/hide-page';
 import { newVariable } from '../lib/factory';
 import { useStore } from '../store';
-import { Badge, Button, cx, Field, IconButton, Input, NumberInput, Select, TextArea } from './ui';
+import { Badge, Button, Check, cx, Field, IconButton, Input, NumberInput, Select, TextArea } from './ui';
 
 /** 条目来自包：带包名的标记 */
 export function PackBadge({ label }: { label: string }) {
@@ -88,6 +88,62 @@ export function LibraryNote({ variable: v, view }: { variable: Variable; view: A
   );
 }
 
+/** 多选：收起时显示选了哪些，点开勾选；选项里没有的可以自己填 */
+function MultiSelect({ options, value, onChange, label, placeholder }: { options: string[]; value: string; onChange(v: string): void; label?: string; placeholder?: string }) {
+  const [open, setOpen] = useState(false);
+  const [extra, setExtra] = useState('');
+  const split = (s: string) => [...new Set(s.split(/[,，]/).map((x) => x.trim()).filter(Boolean))];
+  const picked = split(value);
+  const save = (list: string[]) => onChange(list.join(', '));
+  const add = () => {
+    save([...new Set([...picked, ...split(extra)])]);
+    setExtra('');
+  };
+  return (
+    <div className="min-w-0 flex-1 space-y-1">
+      <button
+        type="button"
+        aria-label={label}
+        aria-expanded={open}
+        title={picked.join('\n') || undefined}
+        className="flex h-7 w-full cursor-pointer items-center gap-1 rounded-md border border-line bg-black/20 px-2 text-left text-[12.5px]"
+        onClick={() => setOpen((o) => !o)}
+      >
+        <span className={cx('min-w-0 flex-1 truncate', !picked.length && 'text-slate-500')}>{picked.join(t('、', ', ')) || placeholder || t('（没选）', '(None)')}</span>
+        {picked.length > 1 && <span className="shrink-0 text-[11px] text-slate-500">{picked.length}</span>}
+        <ChevronDown size={13} className={cx('shrink-0 text-slate-500', open && 'rotate-180')} />
+      </button>
+      {open && (
+        <div className="space-y-1.5 rounded-md border border-line/70 bg-black/20 p-2">
+          <div className="flex max-h-44 flex-col gap-1 overflow-y-auto">
+            {[...new Set([...options, ...picked])].map((o) => (
+              <Check key={o} label={o} checked={picked.includes(o)} onChange={(on) => save(on ? [...picked, o] : picked.filter((x) => x !== o))} />
+            ))}
+          </div>
+          <div className="flex gap-1.5">
+            <Input
+              className="h-6 text-[12px]"
+              aria-label={t('添加其他选项', 'Add another option')}
+              placeholder={t('其他，填名称', 'Other: type a name')}
+              value={extra}
+              onChange={(e) => setExtra(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing) add();
+              }}
+            />
+            <Button className="h-6 shrink-0 px-2" disabled={!split(extra).length} onClick={add}>
+              {t('添加', 'Add')}
+            </Button>
+            <Button className="h-6 shrink-0 px-2" disabled={!picked.length} onClick={() => save([])}>
+              {t('清空', 'Clear')}
+            </Button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** 按变量类型输入取值（值一律是字符串） */
 export function VariableValue({
   variable: v,
@@ -118,6 +174,7 @@ export function VariableValue({
       />
     );
   }
+  if (v.kind === 'select' && v.multiple) return <MultiSelect options={v.options ?? []} value={value} onChange={onChange} label={label} placeholder={placeholder} />;
   if (v.kind === 'select' || v.kind === 'library') {
     const choices = v.kind === 'select' ? (v.options ?? []) : libraryChoices(view, v.prefix ?? '');
     return (

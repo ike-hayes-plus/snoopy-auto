@@ -87,14 +87,17 @@ export const VariableSchema = z.object({
   value: z.string().default(''),
   /**
    * url 类变量会出现在“从配置网址选择”下拉中；secret 界面掩码、加密存盘（见 core/secrets.ts）；
-   * number：数字输入（min / max）；select：从 options 中选；library：从名称以 prefix 开头的库中选。
+   * number：数字输入（min / max）；select：从 options 中选，multiple 时可选几个（值用逗号连起来，也可以填不在选项里的）；library：从名称以 prefix 开头的库中选。
    * 值一律是字符串，脚本自己转换
    */
   kind: z.enum(['text', 'url', 'secret', 'number', 'select', 'library']).default('text'),
   min: z.number().optional(),
   max: z.number().optional(),
   options: z.array(z.string()).optional(),
+  multiple: z.boolean().optional(),
   prefix: z.string().optional(),
+  /** 只在另一个变量是这个值时才用得上：面板上其他时候不显示（值留着） */
+  showWhen: z.object({ name: z.string(), value: z.string() }).optional(),
   /** 说明（包声明的变量在界面上显示） */
   description: z.string().optional(),
 });
@@ -596,6 +599,8 @@ export const PanelSchema = z.object({
          * （如“模式”选了「模式·快速」，显示「快速·超时」等）
          */
         paramsOf: z.string().default(''),
+        /** 默认折叠，点标题展开：不常用的设置和数据 */
+        collapsed: z.boolean().default(false),
         /** 显示观察模式开关 */
         observeToggle: z.boolean().default(false),
         /** 运行数据的字段，实时刷新；fields 为字段路径（点分），空为整个值 */

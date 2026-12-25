@@ -180,7 +180,7 @@ function mergeVariables(schemeVars: readonly Variable[], used: readonly UsedPack
   const packVars = parts.flatMap((part, i) =>
     part.variables.map((v) => {
       const own = schemeByName.get(v.name.trim());
-      if (!own && !v.value && v.name.trim()) issues.push({ level: 'warn', message: t(`包「${packName(used[i]!.pack)}」的变量「${v.name}」还没有设置值`, `Variable "${v.name}" of pack "${packName(used[i]!.pack)}" has no value yet`) });
+      if (!own && !v.value && !v.multiple && v.name.trim()) issues.push({ level: 'warn', message: t(`包「${packName(used[i]!.pack)}」的变量「${v.name}」还没有设置值`, `Variable "${v.name}" of pack "${packName(used[i]!.pack)}" has no value yet`) });
       return own ? { ...v, value: own.value } : v;
     }),
   );

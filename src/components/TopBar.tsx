@@ -258,7 +258,7 @@ export function TopBar({ zoom, setZoom }: { zoom: ViewZoom; setZoom(zoom: ViewZo
         </Button>
       </div>
 
-      <div className="mt-2.5 flex items-center gap-4 text-[13px] whitespace-nowrap">
+      <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-2 text-[13px] whitespace-nowrap">
         <div className="flex items-center gap-1.5">
           <FolderOpen size={14} className="text-slate-400" />
           <Select
@@ -519,7 +519,8 @@ export function TopBar({ zoom, setZoom }: { zoom: ViewZoom; setZoom(zoom: ViewZo
           ) : null}
         </div>
         <UpdateNotice state={updateState} />
-        <span className="flex max-w-[520px] min-w-[120px] items-center gap-2 whitespace-nowrap text-slate-400" title={runner.status === 'paused' ? runner.error : undefined}>
+        {/* 起始宽度固定：换不换行不随轮数变，运行中网页区域不会忽大忽小 */}
+        <span className="flex min-w-0 grow basis-[160px] items-center justify-end gap-2 text-slate-400" title={`${statusText}${round}${runner.status === 'paused' && runner.error ? `\n${runner.error}` : ''}`}>
           {t('状态：', 'Status: ')}
           <span className={cx('truncate font-medium', { idle: 'text-slate-200', running: 'text-green-400', paused: 'text-amber-400', stopping: 'text-red-400' }[runner.status])}>
             {statusText}

@@ -2,7 +2,8 @@
  * 包的操作面板：按包里的声明用通用控件画出来（变量控件、观察模式开关、运行数据显示项、数据集统计、按钮）。
  * 面板不存任何自己的状态；改的变量值存在方案里，和变量面板是同一份。
  */
-import { useEffect, useState } from 'react';
+import { ChevronDown } from 'lucide-react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { DashboardCard } from './Dashboard';
 import type { DatasetStats } from '../../shared/dataset-stats';
 import { packOf, prefixed } from '../../shared/packs';
@@ -76,6 +77,25 @@ function Stats({ stats: q }: { stats: NonNullable<Panel['sections'][number]['sta
   );
 }
 
+/** 面板的一块；collapsed 的默认收起，点标题展开 */
+function PanelSection({ title, collapsed, children }: { title: string; collapsed: boolean; children: ReactNode }) {
+  const [open, setOpen] = useState(!collapsed);
+  const text = 'text-[13px] font-semibold text-slate-200';
+  return (
+    <div className="space-y-2 rounded-md border border-line bg-panel-2 p-2.5">
+      {collapsed ? (
+        <button type="button" aria-expanded={open} className={cx('flex w-full cursor-pointer items-center gap-1 text-left', text, !open && 'text-slate-400')} onClick={() => setOpen((o) => !o)}>
+          <span className="min-w-0 flex-1">{title}</span>
+          <ChevronDown size={14} className={cx('shrink-0 text-slate-500', open && 'rotate-180')} />
+        </button>
+      ) : (
+        title && <h3 className={text}>{title}</h3>
+      )}
+      {open && children}
+    </div>
+  );
+}
+
 function PanelView({ packId, panel }: { packId: string; panel: Panel }) {
   const { config, view, update, runtimeData, runner, flush, setObserve, run, runtimeId } = useStore();
   const idle = runner.status === 'idle';
@@ -103,6 +123,7 @@ function PanelView({ packId, panel }: { packId: string; panel: Panel }) {
   /** 一个变量的控件；label 为面板上的名称（普通函数而不是组件：组件每次渲染都会重新挂载，输入框会丢焦点） */
   const control = (name: string, label: string) => {
     const v = varByName(name);
+    if (v?.showWhen && varByName(v.showWhen.name)?.value !== v.showWhen.value) return null; // 现在用不上
     const row = (
       <div key={name} className="flex items-center gap-2" title={(v?.kind !== 'library' && v?.description) || undefined}>
         <span className="w-[38%] max-w-[144px] shrink-0 truncate text-[12.5px] text-slate-400" title={v?.description ? `${label}\n${v.description}` : label}>{label}</span>
@@ -137,8 +158,7 @@ function PanelView({ packId, panel }: { packId: string; panel: Panel }) {
     <div className="space-y-3 px-4 pb-4">
       {panel.dashboard && <DashboardCard packId={packId} spec={panel.dashboard} />}
       {panel.sections.map((s, i) => (
-        <div key={i} className="space-y-2 rounded-md border border-line bg-panel-2 p-2.5">
-          {s.title && <h3 className="text-[13px] font-semibold text-slate-200">{s.title}</h3>}
+        <PanelSection key={i} title={s.title} collapsed={s.collapsed}>
           {s.controls.map((name) => control(name, name))}
           {s.paramsOf && params(s.paramsOf)}
           {s.observeToggle && (
@@ -166,7 +186,7 @@ function PanelView({ packId, panel }: { packId: string; panel: Panel }) {
             );
           })}
           {s.stats && <Stats stats={s.stats} />}
-        </div>
+        </PanelSection>
       ))}
       {panel.actions.length > 0 && (
         // 面板很长，按钮固定在底部，不用滚到最后才找得到

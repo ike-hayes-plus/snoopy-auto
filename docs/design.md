@@ -335,7 +335,7 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
 ```
 Panel = { title,
           dashboard?: { dataset, value, amount, expected?, variance?, time?, bonus?, reason?, split, filters?, groups?, columns?, title?, note?, unit?, acted? },
-          sections: [{ title, controls?: [变量名], observeToggle?,
+          sections: [{ title, collapsed?, controls?: [变量名], observeToggle?,
                        readouts?: [{ label, data: 运行数据名, fields: [字段路径], big?: 大字显示, grid?: 多列显示 }],
                        paramsOf?: 选库变量名,
                        stats?: { dataset, value?, label?, groupBy?, filter?, chart? } }],
@@ -352,5 +352,6 @@ Panel = { title,
 - 按名称引用变量、运行数据和数据集，不走前缀规则；找不到时面板上显示“未找到”，不列为问题（运行数据运行前不存在是正常的）。`runScript` 是脚本 id，照常加前缀。
 - “开始”“停止”作用于方案当前选中的流程（包不知道平台的流程叫什么）。面板不保存自己的状态。
 - 变量的三种类型（数值、下拉、选库）是通用能力，面板和变量面板共用；值仍是字符串。选库的控件下面显示所选的库的说明（`LibraryNote`，取自代码开头的注释，`{名字}` 换成变量现在的值）。
+- 面板的块可以 `collapsed`（默认收起，点标题展开），放不常用的；变量可以声明 `showWhen: { name, value }`，另一个变量不是这个值时面板上不显示它，值留着。左栏的变量清单里，有面板的包默认收起。
 - `paramsOf`：显示所选的库的参数，即名称以“库名去掉该变量的前缀，再加 ·”开头的变量，标签去掉这个前缀（如“模式”选了「模式·快速」，显示「快速·超时」并标为“超时”）。
 - **规则在脚本里执行，面板只改变量**：不开面板、面板出错、直接在变量面板改值，规则都照样生效；回测调用同一份代码，也受同样的约束。

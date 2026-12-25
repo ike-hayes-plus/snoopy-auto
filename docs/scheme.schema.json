@@ -598,6 +598,10 @@
                       "default": "",
                       "type": "string"
                     },
+                    "collapsed": {
+                      "default": false,
+                      "type": "boolean"
+                    },
                     "observeToggle": {
                       "default": false,
                       "type": "boolean"
@@ -1448,8 +1452,26 @@
             "type": "string"
           }
         },
+        "multiple": {
+          "type": "boolean"
+        },
         "prefix": {
           "type": "string"
+        },
+        "showWhen": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "value"
+          ]
         },
         "description": {
           "type": "string"
