@@ -302,6 +302,26 @@ it('内置浏览器：跨域 iframe 里的尺寸正确，流程点击落在目�
   expect(Math.max(Math.abs(x - 110), Math.abs(y - 460))).toBeLessThanOrEqual(6);
 }, 60_000);
 
+it('内置浏览器缩小显示时，画面和预留的位置一样大，不会在右边、底部多出一条', async () => {
+  const base = demoConfig(fx.host);
+  await ui.evaluate(async (c) => {
+    const s = (window as any).api;
+    await s.saveConfig(c);
+    await s.openBrowser();
+  }, { ...base, browser: { ...base.browser, responsive: false, viewport: { width: 390, height: 1400 }, url: `${fx.host}/index.html` } });
+  const sizes = () =>
+    app.evaluate(async ({ BrowserWindow }) => {
+      const view = BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().startsWith('about:'))!.contentView.children[0] as Electron.WebContentsView;
+      const shot = (await view.webContents.capturePage()).getSize();
+      const { width, height } = view.getBounds();
+      return { shot: [shot.width, shot.height], bounds: [width, height], page: await view.webContents.executeJavaScript('[innerWidth, innerHeight]') };
+    });
+  await expect.poll(async () => (await sizes()).bounds[1]).toBeLessThan(1400);
+  const s = await sizes();
+  expect(s.page).toEqual([390, 1400]);
+  expect(s.shot).toEqual(s.bounds);
+}, 60_000);
+
 it('「返回上一页」：第一页不能返回；站内跳转与弹窗转到当前页后都能返回', async () => {
   const base = demoConfig(fx.host);
   await ui.evaluate(async (c) => {

@@ -99,6 +99,8 @@ async function setScreen(cdp: CDPSession, settings: BrowserSettings, device: Ret
     deviceScaleFactor: device?.deviceScaleFactor ?? 0,
     mobile: h5,
     scale,
+    // 画面大小由视图自己定（视口 × 缩放）：不加这个，底层按没缩放的视口开画面，缩小显示时右边、底部多出一条
+    dontSetVisibleSize: true,
     // 反检测时 screen 报机型的屏幕（自定义 / 自适应视口时不再等于视口）
     ...(settings.antiDetect && device ? { screenWidth: device.screen.width, screenHeight: device.screen.height } : {}),
     // 手机竖屏时屏幕方向也要是竖屏，否则与尺寸矛盾
