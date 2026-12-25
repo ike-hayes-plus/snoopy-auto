@@ -889,6 +889,10 @@ it('调用子流程的「编辑」：本方案的流程直接切过去，包里�
   const scheme = ui.getByLabel('当前方案', { exact: true });
   const before = await scheme.inputValue();
   await scheme.selectOption({ label: '子流程' });
+  // 有面板的方案默认显示面板，排在流程前面
+  await ui.getByRole('tab', { name: '面板', exact: true, selected: true }).waitFor();
+  expect(await ui.getByRole('tablist').filter({ has: ui.getByRole('tab', { name: '面板', exact: true }) }).getByRole('tab').allInnerTexts()).toEqual(['面板', '流程']);
+  await ui.getByRole('tab', { name: '流程', exact: true }).click();
   // 页签只有直接运行的流程；被调用的「辅助流程」和包里的在「子流程」下拉里
   const main = ui.getByRole('tab', { name: '主流程' });
   const sub = ui.getByLabel('查看子流程', { exact: true });

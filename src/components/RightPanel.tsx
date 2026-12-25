@@ -1040,19 +1040,19 @@ const LogRow = memo(function LogRow({ log: l }: { log: UiLog }) {
 });
 
 export function RightPanel() {
-  // 引用的包声明了操作面板时，流程编排旁多一个“面板”标签页
-  const { composition } = useStore();
+  // 引用的包声明了操作面板时，流程编排旁多一个“面板”标签页，默认显示它：平时看面板，出了问题才看流程。编辑包时要改的是流程，默认显示流程
+  const { composition, editingPack } = useStore();
   const hasPanel = composition.packs.some((u) => u.pack.panel);
-  const [tab, setTab] = useState<'flow' | 'panel'>('flow');
-  const current = hasPanel ? tab : 'flow';
+  const [tab, setTab] = useState<'flow' | 'panel' | null>(null);
+  const current = hasPanel ? (tab ?? (editingPack ? 'flow' : 'panel')) : 'flow';
   return (
     <aside className="flex max-w-[800px] min-w-[380px] grow-[1000] basis-[380px] flex-col border-l border-line bg-panel">
       {hasPanel && (
         <div className="flex gap-3 border-b border-line px-4 pt-2.5 pb-2" role="tablist">
           {(
             [
-              ['flow', t('流程', 'Flow')],
               ['panel', t('面板', 'Panel')],
+              ['flow', t('流程', 'Flow')],
             ] as const
           ).map(([k, label]) => (
             <button
