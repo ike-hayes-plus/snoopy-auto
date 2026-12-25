@@ -49,6 +49,29 @@ describe('看板', () => {
     expect(dashboardStats([], spec, { split: '模拟', since: null, filters: {} })).toMatchObject({ total: 0, acted: 0, value: 0, z: null, curve: [{ n: 0, y: 0, ref: 0 }], days: [], recent: [] });
   });
 
+  it('分组：点分路径与叫法；按两边相差的倍数分段，从小到大，算不出的在最后；where 只留符合的', () => {
+    const s = DashboardSchema.parse({
+      ...spec,
+      groups: [
+        { label: '类型', field: 'items.0.kind', names: { p: '策略', k: '保活' } },
+        { label: '倍数', where: [{ field: 'plan', value: 'a' }, { field: 'items.0.kind', value: 'p' }], ratio: { of: 'seen.sum', per: 'seen.n', sides: ['a', 'b'], bins: [1.5, 2] } },
+      ],
+    });
+    const at = (net: number, kind: string, a: number, b: number, o: object = {}) => row(1, net, { items: [{ kind }], seen: { n: { a: 10, b: 5 }, sum: { a, b } }, ...o });
+    const list = [at(10, 'p', 200, 50), at(-10, 'p', 100, 75), at(10, 'p', 100, 60), at(10, 'p', 100, 0), at(-10, 'k', 200, 50), at(10, 'p', 200, 50, { plan: 'b' }), at(-10, 'p', 50, 100, { seen: undefined })];
+    const [kinds, bins] = dashboardStats(list, s, { split: '模拟', since: null, filters: {} }).groups;
+    expect(kinds!.map((g) => [g.key, g.acted, g.value])).toEqual([['策略', 6, 20], ['保活', 1, -10]]);
+    expect(bins!.map((g) => [g.key, g.acted, g.value])).toEqual([['不到 1.5', 1, 10], ['1.5～2', 1, -10], ['2 以上', 1, 10], ['', 2, 0]]);
+  });
+
+  it('明细的列：点分路径；对象的几个子字段连成一格，没有数据时为空', () => {
+    const s = DashboardSchema.parse({ ...spec, columns: [{ label: '甲', field: 'seen.n.a' }, { label: '人数', field: 'seen.n', items: ['a', 'b'] }, { label: '金额', field: 'seen.sum', items: ['a', 'b'], format: 'number' }] });
+    const of = (seen: unknown) => dashboardStats([row(1, 1, { seen })], s, { split: '模拟', since: null, filters: {} }).recent[0];
+    expect(of({ n: { a: 88, b: 0 }, sum: { a: 274680.4, b: null } })).toEqual([88, '88 / 0', '274,680 / —']);
+    expect(of({ n: { a: null, b: null } })).toEqual([null, null, null]);
+    expect(of(undefined)).toEqual([null, null, null]);
+  });
+
   it('曲线抽样后仍含最后一点', () => {
     const s = dashboardStats(Array.from({ length: 3001 }, (_, i) => row(i, 1)), spec, { split: '模拟', since: null, filters: {} });
     expect(s.curve.length).toBeLessThanOrEqual(401);

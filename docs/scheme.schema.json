@@ -520,16 +520,83 @@
                           "type": "string"
                         },
                         "field": {
+                          "default": "",
                           "type": "string"
                         },
                         "list": {
                           "default": "",
                           "type": "string"
+                        },
+                        "names": {
+                          "default": {},
+                          "type": "object",
+                          "propertyNames": {
+                            "type": "string"
+                          },
+                          "additionalProperties": {
+                            "type": "string"
+                          }
+                        },
+                        "where": {
+                          "default": [],
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "field": {
+                                "type": "string"
+                              },
+                              "value": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "field",
+                              "value"
+                            ]
+                          }
+                        },
+                        "ratio": {
+                          "type": "object",
+                          "properties": {
+                            "of": {
+                              "type": "string"
+                            },
+                            "per": {
+                              "type": "string"
+                            },
+                            "sides": {
+                              "type": "array",
+                              "prefixItems": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "string"
+                                }
+                              ],
+                              "items": false,
+                              "minItems": 2,
+                              "maxItems": 2
+                            },
+                            "bins": {
+                              "minItems": 1,
+                              "type": "array",
+                              "items": {
+                                "$ref": "#/$defs/__schema30"
+                              }
+                            }
+                          },
+                          "required": [
+                            "of",
+                            "per",
+                            "sides",
+                            "bins"
+                          ]
                         }
                       },
                       "required": [
-                        "label",
-                        "field"
+                        "label"
                       ]
                     }
                   },
@@ -768,7 +835,7 @@
                 "maxItems": 20,
                 "type": "array",
                 "items": {
-                  "$ref": "#/$defs/__schema30"
+                  "$ref": "#/$defs/__schema31"
                 }
               },
               "parse": {
@@ -827,7 +894,7 @@
                     },
                     "match": {
                       "default": "",
-                      "$ref": "#/$defs/__schema31"
+                      "$ref": "#/$defs/__schema32"
                     },
                     "base": {
                       "default": false,
@@ -2802,10 +2869,13 @@
       "type": "string"
     },
     "__schema30": {
+      "type": "number"
+    },
+    "__schema31": {
       "type": "string",
       "pattern": "^[a-z][a-z0-9_]{0,39}$"
     },
-    "__schema31": {
+    "__schema32": {
       "type": "string"
     }
   }

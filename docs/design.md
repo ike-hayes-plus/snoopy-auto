@@ -335,7 +335,7 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
 
 ```
 Panel = { title,
-          dashboard?: { dataset, value, amount, expected?, variance?, time?, bonus?, reason?, split, filters?, groups?, columns?, title?, note?, unit?, acted? },
+          dashboard?: { dataset, value, amount, expected?, variance?, time?, bonus?, reason?, split, filters?, groups?（可按两边相差的倍数分段）, columns?（field 可为点分路径，items 取子字段连成一格）, title?, note?, unit?, acted? },
           sections: [{ title, collapsed?, controls?: [变量名],
                        readouts?: [{ label, data: 运行数据名, fields: [字段路径], big?: 大字显示, grid?: 多列显示 }],
                        paramsOf?: 选库变量名,

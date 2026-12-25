@@ -3,7 +3,9 @@
  * 参与与没参与的条数、赢输、累计曲线、实际与预期之差、分组对比和最近明细。在主进程计算。
  */
 import { z } from 'zod';
+import { getPath } from './data-match';
 import { valueKey } from './dataset-stats';
+import { t } from './i18n';
 
 export const DashboardSchema = z.object({
   title: z.string().default(''),
@@ -28,9 +30,24 @@ export const DashboardSchema = z.object({
   /** 必须分开看的字段（如模拟与实盘）；第一个值为默认。字段为空的记录算“没有决定” */
   split: z.object({ field: z.string(), values: z.array(z.string()).min(1) }),
   filters: z.array(z.object({ field: z.string(), label: z.string() })).default([]),
-  /** 分组对比；list 为数组字段时，统计其中的每一项（输赢与投入取每一项里的同名字段） */
-  groups: z.array(z.object({ label: z.string(), field: z.string(), list: z.string().default('') })).default([]),
-  /** 明细的列；items 不为空时字段是数组，取每一项的这些字段连起来 */
+  /**
+   * 分组对比；list 为数组字段时，统计其中的每一项（输赢与投入取每一项里的同名字段）。field 可以是点分路径，names 把值换成显示的叫法。
+   * where：只统计这些字段都等于所给值的记录。
+   * ratio：不按 field，按两边相差的倍数分段。of、per 是对象字段，sides 是两边的子字段；每边算 of ÷ per，大的除以小的，按 bins 分段；算不出的归为空
+   */
+  groups: z
+    .array(
+      z.object({
+        label: z.string(),
+        field: z.string().default(''),
+        list: z.string().default(''),
+        names: z.record(z.string(), z.string()).default({}),
+        where: z.array(z.object({ field: z.string(), value: z.string() })).default([]),
+        ratio: z.object({ of: z.string(), per: z.string(), sides: z.tuple([z.string(), z.string()]), bins: z.array(z.number()).min(1) }).optional(),
+      }),
+    )
+    .default([]),
+  /** 明细的列；field 可以是点分路径。items 不为空时取这些子字段连起来：字段是数组时取每一项的，是对象时如「88 / 42」（format 为 number 时取整、加千分位） */
   columns: z.array(z.object({ label: z.string(), field: z.string(), items: z.array(z.string()).default([]), format: z.enum(['text', 'time', 'number', 'signed']).default('text') })).default([]),
 });
 export type Dashboard = z.infer<typeof DashboardSchema>;
@@ -102,6 +119,29 @@ const dayOf = (ms: number) => {
   const d = new Date(ms);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
+
+function columnValue(r: Row, { field, items, format }: Dashboard['columns'][number]): unknown {
+  const v = getPath(r, field) ?? null;
+  if (!items.length || v === null) return v;
+  if (Array.isArray(v)) return (v as Row[]).map((x) => items.map((k) => valueKey(x[k])).join(' ')).join('、');
+  const part = (x: unknown) => (isNum(x) && format === 'number' ? Math.round(x).toLocaleString('en-US') : valueKey(x) || '—');
+  return items.some((k) => (getPath(v, k) ?? null) !== null) ? items.map((k) => part(getPath(v, k))).join(' / ') : null;
+}
+
+type Ratio = NonNullable<Dashboard['groups'][number]['ratio']>;
+
+/** 各段的名称，从小到大 */
+const binNames = (bins: number[]) => [t(`不到 ${bins[0]}`, `Below ${bins[0]}`), ...bins.map((b, i) => (i === bins.length - 1 ? t(`${b} 以上`, `${b} and up`) : `${b}～${bins[i + 1]}`))];
+
+function ratioBin(r: Row, { of, per, sides, bins }: Ratio): string {
+  const [a, b] = sides.map((k) => {
+    const [x, n] = [getPath(r, `${of}.${k}`), getPath(r, `${per}.${k}`)];
+    return isNum(x) && isNum(n) && x > 0 && n > 0 ? x / n : null;
+  });
+  if (!a || !b) return '';
+  const ratio = Math.max(a, b) / Math.min(a, b);
+  return binNames(bins)[bins.filter((x) => ratio >= x).length]!;
+}
 
 export function dashboardStats(rows: Row[], spec: Dashboard, q: DashboardQuery): DashboardStats {
   const num = (r: Row, field: string) => (isNum(r[field]) ? (r[field] as number) : 0);
@@ -182,13 +222,20 @@ export function dashboardStats(rows: Row[], spec: Dashboard, q: DashboardQuery):
     reasons: spec.reason ? [...reasons].map(([key, count]) => ({ key, count })).sort((a, b) => b.count - a.count).slice(0, MAX_ROWS) : [],
     days: spec.time ? groupBy(acted, (r) => dayOf(num(r, spec.time)), true).reverse().slice(0, MAX_ROWS) : [],
     groups: spec.groups.map((g) => {
-      const items = g.list ? acted.flatMap((r) => (Array.isArray(r[g.list]) ? (r[g.list] as Row[]) : [])) : acted;
-      return groupBy(items, (r) => valueKey(r[g.field]), !g.list).sort((a, b) => b.acted - a.acted || a.key.localeCompare(b.key)).slice(0, MAX_ROWS);
+      const kept = acted.filter((r) => g.where.every((w) => valueKey(getPath(r, w.field)) === w.value));
+      const items = g.list ? kept.flatMap((r) => (Array.isArray(r[g.list]) ? (r[g.list] as Row[]) : [])) : kept;
+      if (g.ratio) {
+        const { ratio } = g;
+        const order = [...binNames(ratio.bins), ''];
+        return groupBy(items, (r) => ratioBin(r, ratio), !g.list).sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key));
+      }
+      const name = (r: Row) => { const key = valueKey(getPath(r, g.field)); return g.names[key] ?? key; };
+      return groupBy(items, name, !g.list).sort((a, b) => b.acted - a.acted || a.key.localeCompare(b.key)).slice(0, MAX_ROWS);
     }),
     recent: acted
       .slice(-MAX_RECENT)
       .reverse()
-      .map((r) => spec.columns.map((c) => (c.items.length ? (Array.isArray(r[c.field]) ? (r[c.field] as Row[]) : []).map((x) => c.items.map((k) => valueKey(x[k])).join(' ')).join('、') : (r[c.field] ?? null)))),
+      .map((r) => spec.columns.map((c) => columnValue(r, c))),
     options,
   };
 }
