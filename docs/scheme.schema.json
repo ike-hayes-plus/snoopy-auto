@@ -602,10 +602,6 @@
                       "default": false,
                       "type": "boolean"
                     },
-                    "observeToggle": {
-                      "default": false,
-                      "type": "boolean"
-                    },
                     "readouts": {
                       "default": [],
                       "type": "array",
@@ -693,13 +689,6 @@
                   "properties": {
                     "label": {
                       "type": "string"
-                    },
-                    "run": {
-                      "type": "string",
-                      "enum": [
-                        "start",
-                        "stop"
-                      ]
                     },
                     "runScript": {
                       "default": "",

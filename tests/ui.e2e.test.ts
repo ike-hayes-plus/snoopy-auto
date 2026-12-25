@@ -62,7 +62,7 @@ beforeAll(async () => {
           columns: [{ label: '方案', field: 'plan' }, { label: '输赢', field: 'net', format: 'signed' }],
         },
         sections: [{ title: '设置', controls: ['模式', '深度', '不要的'] }, { title: '高级', controls: ['少用'], collapsed: true }, ...Array.from({ length: 40 }, (_, i) => ({ title: `占位 ${i}` }))],
-        actions: [{ label: '停下来', run: 'stop' }],
+        actions: [{ label: '改回五秒', setVariable: { name: '快速·超时', value: '5' } }],
       },
       glossary: [{ term: '重试', text: '失败后再做一次。', group: '基本概念' }],
     }),
@@ -789,6 +789,15 @@ it('执行日志按天写入数据目录 logs/', async () => {
   expect(text).toContain('执行完成');
 });
 
+it('主进程有没接住的错误时写进日志、继续运行，不弹框卡住', async () => {
+  await app.evaluate(() => void setImmediate(() => { throw new Error('测试用的内部错误'); }));
+  await ui.getByText('程序内部出错，已继续运行：测试用的内部错误').waitFor();
+  // 调用位置只写进文件
+  const dir = join(dataDir, 'logs');
+  await expect.poll(async () => readFile(join(dir, (await readdir(dir)).sort().at(-1)!), 'utf8')).toMatch(/DEBUG Error: 测试用的内部错误\n\s+at /);
+  expect(await ui.evaluate(() => (window as any).api.loadConfig().then((r: any) => !!r.config))).toBe(true);
+});
+
 it('执行日志停在最新：密集写入、超过保留条数、切标签后都在底部；往上翻时不动，点「回到最新」恢复', async () => {
   const box = ui.getByRole('log');
   const gap = () => box.evaluate((el) => Math.round(el.scrollHeight - el.scrollTop - el.clientHeight));
@@ -951,7 +960,7 @@ it('看板：面板上显示今天的概况，点开是独立窗口，可按时�
   await scheme.selectOption({ label: '子流程' });
   await ui.getByRole('tab', { name: '面板', exact: true }).click();
   // 面板很长时，按钮也固定在底部，不用滚动
-  await expect.poll(() => ui.getByRole('button', { name: '停下来' }).evaluate((b) => {
+  await expect.poll(() => ui.getByRole('button', { name: '改回五秒' }).evaluate((b) => {
     const p = b.closest('.overflow-y-auto')!;
     const [r, q] = [b.getBoundingClientRect(), p.getBoundingClientRect()];
     return p.scrollTop === 0 && p.scrollHeight > p.clientHeight && r.top >= q.top && r.bottom <= q.bottom;

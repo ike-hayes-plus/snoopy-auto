@@ -6,7 +6,7 @@ import { DASHBOARD_WINDOW, IPC } from '../shared/ipc';
 import { AppController } from './app-controller';
 import { resolveDataDir } from '../core/config-store';
 import { DISPLAY_NAME, envVar } from '../shared/brand';
-import { langOf, parseLang, setLang } from '../shared/i18n';
+import { langOf, parseLang, setLang, t } from '../shared/i18n';
 import { savedLanguage } from '../core/workspace';
 import { isFromUi, registerIpc } from './ipc';
 import { LogSink } from '../core/log-sink';
@@ -111,6 +111,13 @@ async function createWindow(): Promise<void> {
   });
 
   await win.loadURL(RENDERER_URL);
+  // Electron 默认弹错误框，没人点就卡住整个主进程（流程、采集都停）；改为写日志、继续运行。
+  // 界面打开之前的错误仍弹框：那时没有界面可看日志
+  process.on('uncaughtException', (e) => {
+    const at = { time: Date.now(), message: t('程序内部出错，已继续运行：', 'Internal error, still running: ') + (e instanceof Error ? e.message : String(e)) };
+    logs.write({ ...at, level: 'error' });
+    if (e instanceof Error && e.stack) logs.write({ ...at, level: 'debug', message: e.stack });
+  });
   await ctl.resumeResearch();
 }
 

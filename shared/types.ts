@@ -601,8 +601,6 @@ export const PanelSchema = z.object({
         paramsOf: z.string().default(''),
         /** 默认折叠，点标题展开：不常用的设置和数据 */
         collapsed: z.boolean().default(false),
-        /** 显示观察模式开关 */
-        observeToggle: z.boolean().default(false),
         /** 运行数据的字段，实时刷新；fields 为字段路径（点分），空为整个值 */
         /** big：大字显示，用于要一眼看清的数；grid：名称在上、值在下，按面板宽度排成多列，用于很多个短值 */
         readouts: z.array(z.object({ label: z.string().default(''), data: z.string(), fields: z.array(z.string()).default([]), big: z.boolean().default(false), grid: z.boolean().default(false) })).default([]),
@@ -625,7 +623,6 @@ export const PanelSchema = z.object({
     .array(
       z.object({
         label: z.string(),
-        run: z.enum(['start', 'stop']).optional(),
         runScript: ref('script').optional(),
         setVariable: z.object({ name: z.string(), value: z.string() }).optional(),
       }),

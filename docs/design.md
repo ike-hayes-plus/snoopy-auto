@@ -21,7 +21,7 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
 
 - **主界面来源校验**：调用必须来自主窗口的顶层页面，而且页面地址是应用自己的界面。
 - **禁止主窗口跳转**：Electron 默认会打开拖进窗口的文件或链接，预加载脚本会对新页面同样生效，所以必须禁止主窗口跳到别处。
-- **日志**：主进程合并后每 100ms 批量推送界面（`debug` 级别不推送，只写文件；命令行也不打印），同时同步写入 `logs/YYYY-MM-DD.log`。只保留 14 天；单日超过 100MB 后当天不再写入文件；写入失败只提示一次，不影响运行。执行器只依赖 Playwright `Page`，两种浏览器共用同一套执行逻辑。
+- **日志**：主进程合并后每 100ms 批量推送界面（`debug` 级别不推送，只写文件；命令行也不打印），同时同步写入 `logs/YYYY-MM-DD.log`。只保留 14 天；单日超过 100MB 后当天不再写入文件；写入失败只提示一次，不影响运行。执行器只依赖 Playwright `Page`，两种浏览器共用同一套执行逻辑。 界面打开后主进程没接住的异常也写进日志（调用位置只写文件）并继续运行，不弹 Electron 默认的错误框：没人点会卡住整个主进程。
 - **外部 Chrome 的窗口**（`core/browser/page-watch.ts`）：弹出的新窗口、它的去向（只记主机与路径）和网页卡住写进日志。网页卡住又注册了 `beforeunload` 时，挂着调试连接的 Chrome 会一直等它答复，点 ✕ 关不掉；「关闭浏览器」由浏览器进程关，不受影响。
 
 ## 2. 浏览器
@@ -335,11 +335,11 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
 ```
 Panel = { title,
           dashboard?: { dataset, value, amount, expected?, variance?, time?, bonus?, reason?, split, filters?, groups?, columns?, title?, note?, unit?, acted? },
-          sections: [{ title, collapsed?, controls?: [变量名], observeToggle?,
+          sections: [{ title, collapsed?, controls?: [变量名],
                        readouts?: [{ label, data: 运行数据名, fields: [字段路径], big?: 大字显示, grid?: 多列显示 }],
                        paramsOf?: 选库变量名,
                        stats?: { dataset, value?, label?, groupBy?, filter?, chart? } }],
-          actions?: [{ label, run?: 'start' | 'stop', runScript?, setVariable? }] }
+          actions?: [{ label, runScript?, setVariable? }] }
 ```
 
 - 看板（`shared/dashboard.ts`、`Dashboard.tsx`）：包只声明数据集的哪些字段是输赢、投入、预期、时间，统计由工具在主进程对全部记录算。面板顶部是今天的概况，点开是独立窗口（可拖动、缩放，开着时内嵌页面照常显示，换方案时关掉）：筛选、汇总、实际与预期的累计曲线、分组对比、没参与的理由、最近明细。`split` 的各个值（如模拟与实盘）永远分开统计。`bonus` 是输赢以外的所得（如返利），单独列出，也列出合计。
@@ -350,7 +350,7 @@ Panel = { title,
   - `research.kinds` 按名称给来源分类型，查询时现算，不存库。默认只比标了 `base` 的（规则相同）；评分脚本拿到类型，派彩规则不同又算不出金额的只给输赢次数。
   - 评分按序列缓存，只算新增、变长和补过细节的；没从头看起的序列不评分；评分代码或参数变了，先把上一版结论存进 `reports` 再全部重算。误差按序列算（同一序列里的输赢互相牵连）。
 - 按名称引用变量、运行数据和数据集，不走前缀规则；找不到时面板上显示“未找到”，不列为问题（运行数据运行前不存在是正常的）。`runScript` 是脚本 id，照常加前缀。
-- “开始”“停止”作用于方案当前选中的流程（包不知道平台的流程叫什么）。面板不保存自己的状态。
+- 运行、停止、观察模式、分析模式只在顶栏，面板不重复放。面板不保存自己的状态。
 - 变量的三种类型（数值、下拉、选库）是通用能力，面板和变量面板共用；值仍是字符串。选库的控件下面显示所选的库的说明（`LibraryNote`，取自代码开头的注释，`{名字}` 换成变量现在的值）。
 - 面板的块可以 `collapsed`（默认收起，点标题展开），放不常用的；变量可以声明 `showWhen: { name, value }`，另一个变量不是这个值时面板上不显示它，值留着。左栏的变量清单里，有面板的包默认收起。
 - `paramsOf`：显示所选的库的参数，即名称以“库名去掉该变量的前缀，再加 ·”开头的变量，标签去掉这个前缀（如“模式”选了「模式·快速」，显示「快速·超时」并标为“超时”）。

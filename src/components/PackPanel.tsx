@@ -1,5 +1,5 @@
 /**
- * 包的操作面板：按包里的声明用通用控件画出来（变量控件、观察模式开关、运行数据显示项、数据集统计、按钮）。
+ * 包的操作面板：按包里的声明用通用控件画出来（变量控件、运行数据显示项、数据集统计、按钮）。运行、停止、观察模式只在顶栏，这里不重复。
  * 面板不存任何自己的状态；改的变量值存在方案里，和变量面板是同一份。
  */
 import { ChevronDown } from 'lucide-react';
@@ -12,7 +12,7 @@ import { api } from '../lib/api';
 import { useStore } from '../store';
 import { Curve, Tile } from './DatasetStatsView';
 import { LibraryNote, setPackVariable, VariableValue } from './packs-ui';
-import { Button, cx, Toggle } from './ui';
+import { Button, cx } from './ui';
 import { t } from '../../shared/i18n';
 
 const fmt = (v: number | null | undefined) => (v === null || v === undefined ? '—' : Math.abs(v) >= 1000 ? v.toFixed(0) : String(Math.round(v * 100) / 100));
@@ -97,9 +97,7 @@ function PanelSection({ title, collapsed, children }: { title: string; collapsed
 }
 
 function PanelView({ packId, panel }: { packId: string; panel: Panel }) {
-  const { config, view, update, runtimeData, runner, flush, setObserve, run, runtimeId } = useStore();
-  const idle = runner.status === 'idle';
-  const flow = view.flows.find((f) => f.id === config.activeFlowId) ?? view.flows[0];
+  const { view, update, runtimeData, flush, run, runtimeId } = useStore();
   const varByName = (name: string) => view.variables.find((v) => v.name.trim() === name.trim());
 
   const act = async (a: Panel['actions'][number]) => {
@@ -113,11 +111,6 @@ function PanelView({ packId, panel }: { packId: string; panel: Panel }) {
       const id = packOf(a.runScript) ? a.runScript : prefixed(packId, a.runScript);
       await run(() => api().runScript(runtimeId(id), 600_000));
     }
-    if (a.run === 'start' && flow) {
-      await flush();
-      void run(() => api().runFlow(runtimeId(flow.id)));
-    }
-    if (a.run === 'stop') await run(() => api().stop());
   };
 
   /** 一个变量的控件；label 为面板上的名称（普通函数而不是组件：组件每次渲染都会重新挂载，输入框会丢焦点） */
@@ -161,13 +154,6 @@ function PanelView({ packId, panel }: { packId: string; panel: Panel }) {
         <PanelSection key={i} title={s.title} collapsed={s.collapsed}>
           {s.controls.map((name) => control(name, name))}
           {s.paramsOf && params(s.paramsOf)}
-          {s.observeToggle && (
-            <div className="flex items-center gap-2 text-[12.5px] text-slate-400">
-              <span className="w-24 shrink-0">{t('观察模式', 'Observe mode')}</span>
-              <Toggle color="blue" checked={config.observeMode} label={t('观察模式', 'Observe mode')} onChange={setObserve} />
-              <span className="text-[11px] text-slate-500">{t('照常决策、记录，只是不点击', 'Decides and records as usual, but does not click')}</span>
-            </div>
-          )}
           {s.readouts.map((r, k) => {
             const entry = runtimeData.find((d) => d.key === r.data);
             const fields = r.fields.length ? r.fields : [''];
@@ -192,13 +178,7 @@ function PanelView({ packId, panel }: { packId: string; panel: Panel }) {
         // 面板很长，按钮固定在底部，不用滚到最后才找得到
         <div className="sticky bottom-0 z-10 -mx-4 flex flex-wrap gap-2 border-t border-line bg-panel px-4 py-2.5">
           {panel.actions.map((a, i) => (
-            <Button
-              key={i}
-              tone={a.run === 'start' ? 'success' : a.run === 'stop' ? 'danger' : 'default'}
-              disabled={(a.run === 'start' && (!idle || !flow)) || (a.run === 'stop' && idle)}
-              title={a.run === 'start' ? (flow ? t(`开始方案当前选中的流程「${flow.name}」`, `Start the scheme's selected flow "${flow.name}"`) : t('方案里还没有流程', 'The scheme has no flows yet')) : undefined}
-              onClick={() => void act(a)}
-            >
+            <Button key={i} onClick={() => void act(a)}>
               {a.label}
             </Button>
           ))}
