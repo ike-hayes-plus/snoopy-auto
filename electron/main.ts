@@ -86,6 +86,7 @@ async function createWindow(): Promise<void> {
     datasets: (list) => send(IPC.evDatasets, list),
     research: (s) => send(IPC.evResearch, s),
     packs: (list) => send(IPC.evPacks, list),
+    observeOn: () => send(IPC.evObserveOn, null),
   });
   const updater = new Updater(dataDir, (s) => send(IPC.evUpdateState, s), (level, message) => logs.write({ time: Date.now(), level, message }));
   registerIpc(win, ctl, updater, isAppUrl);

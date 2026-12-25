@@ -1,15 +1,17 @@
 /**
  * 单个步骤的执行。失败时抛出带中文原因的 Error；失败策略由 flow-runner 处理。
  */
-import { mkdir } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, stat } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import type { FileChooser } from 'playwright-core';
 import { getPath, preview } from '../../shared/data-match';
+import { uploadFiles } from '../../shared/describe';
 import type { DomComponent, Step, Target } from '../../shared/types';
 import type { DataEntry } from '../runtime-data';
 import { fail, ObserveStop, ok, poll, sleep, type Probe, type RunContext, type StepComputeJob } from './context';
 import { PopupGuard, popupEnabled } from './popup-guard';
 import { humanized, humanMove, humanPress, humanScroll, humanType } from './humanize';
-import { checkCondition, checkDataValue, clickAt, domLocator, findDom, findRegion, locateTarget, readRegionText, resolveFrame, resolveText, scrollPoint } from './targets';
+import { checkBinding, checkCondition, checkDataValue, clickAt, ConfigError, domLocator, findDom, findRegion, locateTarget, readRegionText, resolveFrame, resolveText, scrollPoint } from './targets';
 import { t } from '../../shared/i18n';
 
 const ACTION_POLL_MS = 200;
@@ -126,6 +128,19 @@ export function readPlan(ctx: Pick<RunContext, 'config' | 'data'>, step: { key: 
 /** 拟人滚动没生效、改用脚本滚动的提示：每次运行只写一次 */
 const scrollFallbackWarned = new WeakSet<RunContext>();
 
+/** 上传步骤的文件路径：填好变量并确认都在 */
+async function resolveUploads(ctx: RunContext, files: string): Promise<string[]> {
+  // 运行数据可以由被测页面写入，不能让页面决定传本机的哪个文件
+  if (/\{\{\s*data\./.test(files)) throw new ConfigError(t('上传的文件不能用运行数据（{{data.…}}）指定', "Files to upload can't come from runtime data ({{data.…}})"));
+  const paths = uploadFiles(must(resolveText(ctx, files))).map((f) => resolve(f));
+  if (!paths.length) throw new ConfigError(t('没有选择要上传的文件', 'No file chosen to upload'));
+  for (const p of paths) {
+    const s = await stat(p).catch(() => null);
+    if (!s?.isFile()) throw new ConfigError(t(`找不到要上传的文件：${p}`, `File to upload not found: ${p}`));
+  }
+  return paths;
+}
+
 /** 执行一步；返回的说明（结果、数据等）接在“完成”后面写进日志 */
 export async function executeStep(ctx: RunContext, step: Step, guard: PopupGuard): Promise<string | void> {
   const guardOn = popupEnabled(ctx, step.autoClosePopup);
@@ -184,6 +199,67 @@ export async function executeStep(ctx: RunContext, step: Step, guard: PopupGuard
       await locate(target);
       if (step.clear) await loc.fill(value, { timeout: step.timeoutMs });
       else await loc.pressSequentially(value, { timeout: step.timeoutMs });
+      return;
+    }
+
+    case 'select': {
+      const want = must(resolveText(ctx, step.option)).trim();
+      if (!want) throw new ConfigError(t('没有填写要选的选项', 'No option filled in'));
+      const comp = findDom(ctx, step.componentId);
+      const loc = domLocator(ctx, comp);
+      // 选项可能是后加载的：没有时接着等
+      const index = await poll(ctx, step.timeoutMs, ACTION_POLL_MS, async () => {
+        await sweep();
+        const at = await locateTarget(ctx, { kind: 'dom', componentId: comp.id });
+        if (!at.ok) return at;
+        const r = await loc.evaluate((el, want) => {
+          if (!(el instanceof HTMLSelectElement)) return null;
+          const all = [...el.options].map((o) => ({ label: o.label.replace(/\s+/g, ' ').trim(), value: o.value, off: o.disabled || !!o.closest('optgroup')?.disabled }));
+          const i = all.findIndex((o) => o.label === want);
+          const index = i >= 0 ? i : all.findIndex((o) => o.value === want);
+          return { index, off: !!all[index]?.off || el.disabled, labels: all.slice(0, 20).map((o) => o.label || o.value) };
+        }, want);
+        if (!r) throw new ConfigError(t(`「${comp.name}」不是网页自带的下拉框，请用点击步骤：先点开，再点选项`, `"${comp.name}" isn't a native dropdown; use click steps instead: open it, then click the option`));
+        if (r.index < 0) return fail(t(`没有选项「${want}」，现有：${r.labels.join('、')}`, `No option "${want}"; available: ${r.labels.join(', ')}`));
+        return r.off ? fail(t(`选项「${want}」不可选`, `Option "${want}" is disabled`)) : ok(r.index);
+      });
+      checkObserve();
+      await loc.selectOption({ index }, { timeout: step.timeoutMs });
+      return;
+    }
+
+    case 'upload': {
+      const files = await resolveUploads(ctx, step.files);
+      const comp = findDom(ctx, step.componentId);
+      const loc = domLocator(ctx, comp);
+      // 文件框常常藏着、由按钮打开，所以只要求它在，不要求看得见
+      const direct = await poll(ctx, step.timeoutMs, ACTION_POLL_MS, async () => {
+        await sweep();
+        const bound = await checkBinding(ctx, comp.binding);
+        if (!bound.ok) return bound;
+        if ((await loc.count()) === 0) return fail(t('未找到元素', 'Element not found'));
+        return ok(
+          await loc.evaluate((el) => {
+            const input = el instanceof HTMLLabelElement ? el.control : el;
+            return input instanceof HTMLInputElement && input.type === 'file';
+          }),
+        );
+      });
+      if (direct) {
+        checkObserve();
+        await loc.setInputFiles(files, { timeout: step.timeoutMs });
+        return;
+      }
+      let chooser: FileChooser | null = null;
+      const onChooser = (c: FileChooser) => void (chooser = c);
+      ctx.page.on('filechooser', onChooser);
+      try {
+        await locateAndClick({ kind: 'dom', componentId: comp.id });
+        const opened = await poll(ctx, step.timeoutMs, DATA_POLL_MS, async () => (chooser ? ok(chooser as FileChooser) : fail(t(`点了「${comp.name}」，没有打开选择文件的窗口`, `Clicked "${comp.name}", but no file chooser opened`))));
+        await opened.setFiles(files, { timeout: step.timeoutMs });
+      } finally {
+        ctx.page.off('filechooser', onChooser);
+      }
       return;
     }
 

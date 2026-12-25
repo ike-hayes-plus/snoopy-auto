@@ -13,6 +13,8 @@ describe('引用字段清单', () => {
     'popup.rules[].close<click>.target<dom>.componentId component',
     'popup.rules[].close<click>.target<canvas>.regionId region',
     'flows[].steps[]<input>.componentId component',
+    'flows[].steps[]<select>.componentId component',
+    'flows[].steps[]<upload>.componentId component',
     'flows[].steps[]<scroll>.containerId component',
     'flows[].steps[]<injectScript>.scriptId script',
     'flows[].steps[]<compute>.scriptId script',

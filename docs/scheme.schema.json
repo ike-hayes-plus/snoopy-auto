@@ -1822,6 +1822,104 @@
                   },
                   "type": {
                     "type": "string",
+                    "const": "select"
+                  },
+                  "componentId": {
+                    "default": "",
+                    "type": "string",
+                    "ref": "component"
+                  },
+                  "option": {
+                    "default": "",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "type"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "$ref": "#/$defs/__schema0"
+                  },
+                  "name": {
+                    "$ref": "#/$defs/__schema20"
+                  },
+                  "enabled": {
+                    "$ref": "#/$defs/__schema21"
+                  },
+                  "autoClosePopup": {
+                    "$ref": "#/$defs/__schema22"
+                  },
+                  "timeoutMs": {
+                    "$ref": "#/$defs/__schema23"
+                  },
+                  "onFailure": {
+                    "$ref": "#/$defs/__schema24"
+                  },
+                  "runIf": {
+                    "$ref": "#/$defs/__schema25"
+                  },
+                  "observed": {
+                    "$ref": "#/$defs/__schema26"
+                  },
+                  "onceKey": {
+                    "$ref": "#/$defs/__schema27"
+                  },
+                  "type": {
+                    "type": "string",
+                    "const": "upload"
+                  },
+                  "componentId": {
+                    "default": "",
+                    "type": "string",
+                    "ref": "component"
+                  },
+                  "files": {
+                    "default": "",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "id",
+                  "type"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "$ref": "#/$defs/__schema0"
+                  },
+                  "name": {
+                    "$ref": "#/$defs/__schema20"
+                  },
+                  "enabled": {
+                    "$ref": "#/$defs/__schema21"
+                  },
+                  "autoClosePopup": {
+                    "$ref": "#/$defs/__schema22"
+                  },
+                  "timeoutMs": {
+                    "$ref": "#/$defs/__schema23"
+                  },
+                  "onFailure": {
+                    "$ref": "#/$defs/__schema24"
+                  },
+                  "runIf": {
+                    "$ref": "#/$defs/__schema25"
+                  },
+                  "observed": {
+                    "$ref": "#/$defs/__schema26"
+                  },
+                  "onceKey": {
+                    "$ref": "#/$defs/__schema27"
+                  },
+                  "type": {
+                    "type": "string",
                     "const": "wait"
                   },
                   "condition": {

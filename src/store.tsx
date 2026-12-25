@@ -202,6 +202,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [update, flush],
   );
 
+  /** 脚本打开了观察模式：主进程已存盘，界面里的配置跟上。编辑包时方案配置另存着一份，也要改 */
+  const observedByScript = useCallback(() => {
+    if (!editingRef.current) return setObserve(true);
+    if (schemeRef.current) schemeRef.current = { ...schemeRef.current, observeMode: true };
+    if (configRef.current) setConfig((configRef.current = { ...configRef.current, observeMode: true }));
+  }, [setObserve]);
+
   const openDashboard = useCallback(
     (packId: string, title: string) => {
       if (dashboard?.packId === packId) return dashboard.win.focus();
@@ -364,9 +371,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }),
       s.onComponentStatus(setStatuses),
       s.onOverlayEvent(applyOverlayEvent),
+      s.onObserveOn(observedByScript),
     ];
     return () => offs.forEach((off) => off());
-  }, [applyOverlayEvent, log]);
+  }, [applyOverlayEvent, observedByScript, log]);
 
   useEffect(
     () =>

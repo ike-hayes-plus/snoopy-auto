@@ -136,7 +136,7 @@ export const PROGRESS_HANG_MS = 2 * HANG_GRACE_MS;
 /** 失效恢复前等待的上限 */
 const MAX_RETRY_DELAY_MS = 30 * 60_000;
 /** 内部轮询、会报告进展的步骤类型（超时为 0 时按进展看守） */
-const POLLING_STEPS = new Set<StepType>(['click', 'input', 'wait', 'waitData']);
+const POLLING_STEPS = new Set<StepType>(['click', 'input', 'select', 'upload', 'wait', 'waitData']);
 
 /** 循环起点在步骤中的下标；未设置或已删除为 0 */
 export function loopStartIndex(flow: Flow): number {

@@ -12,6 +12,8 @@ export function stepTypeLabel(): Record<StepType, string> {
     navigate: t('打开网页', 'Open page'),
     click: t('点击', 'Click'),
     input: t('输入', 'Input'),
+    select: t('下拉选择', 'Select option'),
+    upload: t('上传文件', 'Upload file'),
     wait: t('等待条件', 'Wait for condition'),
     assert: t('断言', 'Assert'),
     sleep: t('延时', 'Delay'),
@@ -131,6 +133,9 @@ export function describeCondition(cfg: Lookup, c: Condition): string {
   }
 }
 
+/** 上传步骤的文件：一行一个 */
+export const uploadFiles = (files: string) => files.split(/\r?\n/).map((f) => f.trim()).filter(Boolean);
+
 export function describeStep(cfg: Lookup, step: Step): string {
   switch (step.type) {
     case 'navigate':
@@ -139,6 +144,12 @@ export function describeStep(cfg: Lookup, step: Step): string {
       return t(`点击 ${targetLabel(cfg, step.target)}`, `Click ${targetLabel(cfg, step.target)}`);
     case 'input':
       return t(`输入到 ${domLabel(cfg, step.componentId)}`, `Input into ${domLabel(cfg, step.componentId)}`);
+    case 'select':
+      return t(`在 ${domLabel(cfg, step.componentId)} 选择「${step.option || '（未填写）'}」`, `Select "${step.option || '(not set)'}" in ${domLabel(cfg, step.componentId)}`);
+    case 'upload': {
+      const files = uploadFiles(step.files).map((f) => f.split(/[\\/]/).at(-1)).join(t('、', ', '));
+      return t(`上传 ${files || '（未选文件）'} 到 ${domLabel(cfg, step.componentId)}`, `Upload ${files || '(no file)'} to ${domLabel(cfg, step.componentId)}`);
+    }
     case 'wait':
       return t(`等待 ${describeCondition(cfg, step.condition)}`, `Wait for ${describeCondition(cfg, step.condition)}`);
     case 'assert':

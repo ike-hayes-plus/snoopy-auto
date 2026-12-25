@@ -4,6 +4,7 @@
  * - 同一 frame 里选择器相同的组件直接复用；新组件按操作的文字起名，绑定当前页路径（与取色器采集一致）。
  * - 连续在同一个输入框里输入只留最后一次；“点输入框再输入”去掉多余的点击（输入步骤自己会聚焦）。
  * - 密码框的值存进密码变量（加密存盘），步骤里写 {{变量}}。
+ * - 下拉框记选项文字；文件只有名字（网页拿不到路径），录完要在步骤里选文件，打开选择窗口的点击由上传步骤代替。
  * - 点在 canvas 上：点击点落在已有区域里就复用，否则以点击点为中心新建一个小区域。
  */
 import type { OverlayEvent, RecordedAction } from '../../shared/overlay';
@@ -109,6 +110,27 @@ export function applyRecorded(d: AppConfig, e: RecordedEvent): { level: 'info' |
         ),
       };
     }
+    case 'select': {
+      const c = domFor(d, { ...e, ...a });
+      if (last?.type === 'select' && last.componentId === c.id) last.option = a.option;
+      else steps.push(step({ type: 'select', name: t(`选择「${c.name}」`, `Select "${c.name}"`), componentId: c.id, option: a.option }));
+      return { level: 'info', message: t(`录下：在「${c.name}」选择「${a.option}」`, `Recorded: select "${a.option}" in "${c.name}"`) };
+    }
+    case 'upload': {
+      const c = domFor(d, { ...e, ...a });
+      const opener = d.domComponents.find((x) => x.selector === a.opener && sameFrame(x.framePath, e.framePath));
+      if (opener && clicksDom(last, opener.id)) steps.pop();
+      const prev = steps.at(-1);
+      if (prev?.type === 'upload' && prev.componentId === c.id) steps.pop();
+      steps.push(step({ type: 'upload', name: t(`上传「${c.name}」`, `Upload to "${c.name}"`), componentId: c.id }));
+      return {
+        level: 'warn',
+        message: t(
+          `录下：在「${c.name}」上传文件（${a.files.join('、')}）。网页拿不到文件的完整路径，请展开这一步选择文件`,
+          `Recorded: upload to "${c.name}" (${a.files.join(', ')}). Pages can't see full file paths, so open this step and choose the file`,
+        ),
+      };
+    }
     case 'key':
       steps.push(step({ type: 'pressKey', name: a.key === 'Enter' ? t('回车', 'Press Enter') : t('按 Esc', 'Press Esc'), key: a.key }));
       return { level: 'info', message: t(`录下：按 ${a.key}`, `Recorded: press ${a.key}`) };
@@ -140,9 +162,9 @@ export function applyRecorded(d: AppConfig, e: RecordedEvent): { level: 'info' |
       return {
         level: 'warn',
         message: t(
-          a.kind === 'select' ? `「${a.label}」的下拉框选择录不了，请录完后手动补上这一步` : `「${a.label}」的${a.inputType} 输入录不了，请录完后手动补上这一步`,
+          a.kind === 'select' ? `「${a.label}」的多选列表录不了，请录完后手动补上这一步` : `「${a.label}」的${a.inputType} 输入录不了，请录完后手动补上这一步`,
           a.kind === 'select'
-            ? `Can't record the dropdown selection on "${a.label}"; add this step by hand after recording`
+            ? `Can't record the multi-select list on "${a.label}"; add this step by hand after recording`
             : `Can't record the ${a.inputType} input on "${a.label}"; add this step by hand after recording`,
         ),
       };

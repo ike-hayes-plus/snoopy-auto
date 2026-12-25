@@ -58,12 +58,15 @@ function checkCompleteness(config: AppConfig): CheckIssue[] {
   for (const flow of config.flows) {
     flow.steps.forEach((s, i) => {
       if (!s.enabled) return;
+      const where = t(`流程「${flow.name || flow.id}」第 ${i + 1} 步`, `Flow "${flow.name || flow.id}", step ${i + 1}`);
       // 空引用 walk 不回调，这里按字段名查（containerId 可空，不算）
       const empty = Object.entries(s).filter(([k, v]) => ['componentId', 'regionId', 'scriptId', 'flowId'].includes(k) && v === '');
       const target = 'target' in s ? (s.target as { componentId?: string; regionId?: string }) : null;
       if (empty.length || (target && (target.componentId ?? target.regionId) === '')) {
-        issues.push({ level: 'warn', where: t(`流程「${flow.name || flow.id}」第 ${i + 1} 步`, `Flow "${flow.name || flow.id}", step ${i + 1}`), message: t('没有选择要操作的对象', 'No target selected') });
+        issues.push({ level: 'warn', where, message: t('没有选择要操作的对象', 'No target selected') });
       }
+      if (s.type === 'select' && !s.option.trim()) issues.push({ level: 'warn', where, message: t('没有填写要选的选项', 'No option filled in') });
+      if (s.type === 'upload' && !s.files.trim()) issues.push({ level: 'warn', where, message: t('没有选择要上传的文件', 'No file chosen to upload') });
     });
   }
   return issues;

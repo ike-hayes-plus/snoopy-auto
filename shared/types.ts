@@ -289,6 +289,10 @@ export const StepSchema = z.discriminatedUnion('type', [
     value: z.string().default(''),
     clear: z.boolean().default(true),
   }),
+  /** 网页自带的下拉框（select）选一项：option 先按选项文字、再按值匹配 */
+  z.object({ ...stepBase, type: z.literal('select'), componentId: ref('component'), option: z.string().default('') }),
+  /** 上传本机文件：files 一行一个路径；组件是文件框（可以是隐藏的）或点了会打开选择文件窗口的按钮 */
+  z.object({ ...stepBase, type: z.literal('upload'), componentId: ref('component'), files: z.string().default('') }),
   z.object({ ...stepBase, type: z.literal('wait'), condition: ConditionSchema, pollIntervalMs: ms(300) }),
   z.object({ ...stepBase, type: z.literal('assert'), condition: ConditionSchema }),
   /** 延时；maxDurationMs 大于 durationMs 时在两者之间随机 */

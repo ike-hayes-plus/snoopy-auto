@@ -65,6 +65,8 @@
 | `navigate` | 打开网址 | `url` |
 | `click` | 点击 | `target: { kind: "dom", componentId }` 或 `{ kind: "canvas", regionId }` |
 | `input` | 输入 | `componentId`、`value`、`clear` |
+| `select` | 网页自带的下拉框选一项 | `componentId`、`option`（选项文字或值） |
+| `upload` | 上传本机文件 | `componentId`（文件框或上传按钮）、`files`（一行一个路径） |
 | `pressKey` | 按键 | `key`，Playwright 键名，如 `Enter`、`Escape`、`Control+A` |
 | `wait` | 等条件成立 | `condition`、`pollIntervalMs` |
 | `assert` | 检查条件，不成立即失败；`onFailure.policy` 设为 `skip` 时流程继续、报告里记为失败（软断言） | `condition` |

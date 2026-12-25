@@ -11,6 +11,7 @@ import electronPath from 'electron';
 import { _electron, type ElectronApplication, type Page } from 'playwright-core';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import type { LogEntry, RunnerState } from '../shared/ipc';
+import { DomComponentSchema, FlowSchema } from '../shared/types';
 import { demoConfig } from './fixtures/demo-config';
 import { PAGE, SW } from './fixtures/fingerprint-page';
 import { startFixtures, type FixtureServers } from './fixtures/server';
@@ -122,6 +123,35 @@ it('内置浏览器 Web 模式（鼠标点击 + 缩放显示）', async () => {
   const bounds = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().startsWith('about:'))!.contentView.children[0]!.getBounds());
   expect(bounds.width).toBe(640);
   await saveWindowShot('electron-web.png');
+}, 60_000);
+
+it('内置浏览器：下拉选择、直接与经按钮上传文件', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'test-upload-'));
+  await writeFile(join(dir, 'a.txt'), 'A');
+  const config = demoConfig(fx.host);
+  config.domComponents.push(...['city', 'plain', 'pick'].map((id) => DomComponentSchema.parse({ id, name: id, selector: `#${id}` })));
+  config.flows = [
+    FlowSchema.parse({
+      id: 'form',
+      steps: [
+        { id: 'f1', type: 'navigate', url: `${fx.host}/form.html` },
+        { id: 'f2', type: 'select', componentId: 'city', option: '上海' },
+        { id: 'f3', type: 'upload', componentId: 'plain', files: join(dir, 'a.txt') },
+        { id: 'f4', type: 'upload', componentId: 'pick', files: join(dir, 'a.txt') },
+      ],
+    }),
+  ];
+  await ui.evaluate(async (c) => {
+    const s = (window as any).api;
+    await s.closeBrowser();
+    await s.saveConfig(c);
+    await s.openBrowser();
+    await s.runFlow('form');
+  }, config);
+  expect(await waitIdle()).toMatchObject({ stepStatuses: { f2: 'done', f3: 'done', f4: 'done' } });
+  const got = () =>
+    app.evaluate(({ BrowserWindow }) => (BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().startsWith('about:'))!.contentView.children[0] as Electron.WebContentsView).webContents.executeJavaScript('window.got'));
+  await expect.poll(got).toEqual({ city: 'sh', plain: ['a.txt:A'], hidden: ['a.txt:A'] });
 }, 60_000);
 
 it('内置浏览器：区域颜色条件、对话框自动确定、页面崩溃后自动恢复', async () => {

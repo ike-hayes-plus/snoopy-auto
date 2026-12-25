@@ -82,4 +82,20 @@ describe('录制生成流程', () => {
     expect(r.level).toBe('warn');
     expect(d.flows[0]!.steps).toHaveLength(3);
   });
+
+  it('下拉框连续改只留最后一次；上传步骤代替打开选择窗口的点击，不动别的点击，文件留空并提示去选', () => {
+    const d = createDefaultConfig();
+    const url = 'https://shop.example.com/login';
+    applyRecorded(d, { ...at(url), action: 'select', selector: '#city', label: '城市', option: '北京' });
+    applyRecorded(d, { ...at(url), action: 'select', selector: '#city', label: '城市', option: '上海' });
+    applyRecorded(d, click('#pick', '上传头像'));
+    const r = applyRecorded(d, { ...at(url), action: 'upload', selector: '#file', label: '头像', files: ['a.png'], opener: '#pick' });
+    expect(r).toMatchObject({ level: 'warn', message: expect.stringContaining('a.png') });
+    applyRecorded(d, click('#next', '下一步'));
+    applyRecorded(d, { ...at(url), action: 'upload', selector: '#plain', label: '附件', files: ['b.png'] });
+    const steps = d.flows[0]!.steps;
+    expect(steps.map((s) => s.type)).toEqual(['select', 'upload', 'click', 'upload']);
+    expect(steps[0]).toMatchObject({ option: '上海' });
+    expect(steps[1]).toMatchObject({ files: '' });
+  });
 });

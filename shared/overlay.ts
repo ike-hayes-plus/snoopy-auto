@@ -18,8 +18,10 @@ export type RecordedAction =
   | { action: 'canvasClick'; selector: string; label: string; point: RatioPoint; size: Size }
   | { action: 'input'; selector: string; label: string; value: string; secret: boolean }
   | { action: 'key'; key: 'Enter' | 'Escape' }
-  /** 录不了的操作（下拉框、文件框等），界面提示用户手动补上 */
-  /** 录不了的操作：下拉框选择，或某种类型输入框的输入（inputType 如 date、file） */
+  | { action: 'select'; selector: string; label: string; option: string }
+  /** 网页只给得出文件名。opener：打开选择文件窗口的那次点击的元素（直接点文件框时没有），由上传步骤代替那次点击 */
+  | { action: 'upload'; selector: string; label: string; files: string[]; opener?: string }
+  /** 录不了的操作：多选列表，或某种类型输入框的输入（inputType 如 range），界面提示用户手动补上 */
   | { action: 'unsupported'; selector: string; label: string; kind: 'select' | 'input'; inputType?: string };
 
 export interface RegionMarker {

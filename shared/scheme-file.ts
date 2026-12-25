@@ -3,7 +3,9 @@
  * 主进程导入、校验命令、JSON Schema（docs/scheme.schema.json）共用这里的定义。
  */
 import { z } from 'zod';
+import { uploadFiles } from './describe';
 import { t } from './i18n';
+import { interpolate } from './variables';
 import { AppConfigSchema, PackSchema, type AppConfig, type Pack } from './types';
 
 export const EXPORT_FORMAT = 'scheme';
@@ -30,11 +32,14 @@ export interface CodeSummary {
   scripts: string[];
   /** 条件里的页面表达式个数（等待、断言、弹窗规则等的“脚本”条件） */
   expressions: number;
+  /** 上传步骤要传的本机文件（变量已代入） */
+  uploads: string[];
 }
 
-/** 方案文件里会执行的代码：导入前给用户确认来源可信 */
+/** 方案文件里会执行的代码、会上传的本机文件：导入前给用户确认来源可信 */
 export function codeInScheme(config: AppConfig, packs: readonly Pack[]): CodeSummary {
   const scripts: string[] = [];
+  const uploads: string[] = [];
   let expressions = 0;
   const walk = (v: unknown): void => {
     if (Array.isArray(v)) v.forEach(walk);
@@ -44,13 +49,15 @@ export function codeInScheme(config: AppConfig, packs: readonly Pack[]): CodeSum
       Object.values(o).forEach(walk);
     }
   };
-  const collect = (prefix: string, list: readonly { name: string; code: string }[], rest: unknown) => {
+  const collect = (prefix: string, list: readonly { name: string; code: string }[], rest: Pick<AppConfig, 'flows' | 'variables'> & object) => {
+    for (const s of rest.flows.flatMap((f) => f.steps)) if (s.type === 'upload') uploads.push(...uploadFiles(interpolate(s.files, rest.variables).text).map((f) => prefix + f));
     for (const s of list) if (s.code.trim()) scripts.push(prefix + (s.name || t('未命名脚本', 'Untitled script')));
     walk(rest);
   };
-  collect('', config.scripts, { ...config, scripts: [] });
-  for (const p of packs) collect(`${p.name || p.id} · `, p.scripts, { ...p, scripts: [] });
-  return { scripts, expressions };
+  const { scripts: own, ...rest } = config;
+  collect('', own, rest);
+  for (const { scripts: list, ...rest } of packs) collect(`${rest.name || rest.id} · `, list, rest);
+  return { scripts, expressions, uploads };
 }
 
 // ───────────── 覆盖本机方案 ─────────────

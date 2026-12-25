@@ -1,0 +1,20 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8" /><meta name="viewport" content="width=device-width,initial-scale=1" /></head>
+<body>
+  <!-- 表单测试：晚到的下拉选项、直接的文件框、藏起来由按钮或 label 打开的文件框 -->
+  <button id="next">下一步</button>
+  <select id="city" aria-label="城市"><option value="">请选择</option></select>
+  <input id="plain" type="file" aria-label="附件" />
+  <input id="hidden" type="file" aria-label="头像" multiple hidden /><button id="pick">上传头像</button>
+  <input id="byLabel" type="file" hidden /><label id="lab" for="byLabel">选择证件</label>
+  <script>
+    window.got = {};
+    window.opened = 0;
+    setTimeout(() => { for (const [v, l] of [['bj', '北京'], ['sh', ' 上海 '], ['off', '停用'], ['tk', 'Tokyo']]) { const o = new Option(l, v); o.disabled = v === 'off'; city.add(o); } }, 500);
+    city.addEventListener('change', () => { window.got.city = city.value; });
+    pick.addEventListener('click', () => { window.opened++; document.getElementById('hidden').click(); });
+    for (const id of ['plain', 'hidden', 'byLabel']) document.getElementById(id).addEventListener('change', async (e) => { window.got[id] = await Promise.all([...e.target.files].map(async (f) => `${f.name}:${await f.text()}`)); });
+  </script>
+</body>
+</html>

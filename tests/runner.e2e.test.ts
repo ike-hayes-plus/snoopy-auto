@@ -2,7 +2,7 @@
  * 执行器端到端：用本机 Chrome（无头）跑真实页面，覆盖 iframe 内 canvas、弹窗自动关闭、
  * 遮挡检测、循环、暂停/继续、单步、失败策略。
  */
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -99,6 +99,49 @@ describe('弹窗与遮挡', () => {
       await h.session.close();
     }
   }, 30_000);
+});
+
+describe('下拉选择与上传文件', () => {
+  it.each(['h5', 'web'] as const)('%s：选项晚到也能选（按文字或值）；文件框、隐藏文件框的按钮和 label 都能传', async (pageMode) => {
+    const dir = await mkdtemp(join(tmpdir(), 'test-upload-'));
+    await writeFile(join(dir, 'a.txt'), 'A');
+    await writeFile(join(dir, 'b.txt'), 'B');
+    const base = demoConfig(fx.host);
+    const dom = (id: string) => DomComponentSchema.parse({ id, name: id, selector: `#${id}` });
+    const step = (init: object) => ({ timeoutMs: 1500, ...init });
+    const go = { id: 'go', type: 'navigate', url: `${fx.host}/form.html` };
+    const flow = (id: string, ...steps: object[]) => FlowSchema.parse({ id, steps: [go, ...steps.map((s, i) => ({ id: `${id}${i}`, ...step(s) }))] });
+    const h = await harness({
+      ...base,
+      browser: { ...base.browser, pageMode },
+      variables: [...base.variables, { id: 'dir', name: '目录', value: dir, kind: 'text' }],
+      domComponents: [...base.domComponents, ...['city', 'plain', 'hidden', 'pick', 'lab', 'next'].map(dom)],
+      flows: [
+        flow('ok', { type: 'select', componentId: 'city', option: '上海' }, { type: 'upload', componentId: 'plain', files: '{{目录}}/a.txt' }, { type: 'upload', componentId: 'pick', files: '{{目录}}/a.txt\n{{目录}}/b.txt' }, { type: 'upload', componentId: 'lab', files: '{{目录}}/b.txt' }),
+        flow('value', { type: 'select', componentId: 'city', option: 'bj' }),
+        flow('missing', { type: 'select', componentId: 'city', option: '广州' }),
+        flow('off', { type: 'select', componentId: 'city', option: '停用' }),
+        flow('notSelect', { type: 'select', componentId: 'next', option: 'x' }),
+        flow('noFile', { type: 'upload', componentId: 'plain', files: '{{目录}}/没有.txt' }),
+        flow('fromData', { type: 'upload', componentId: 'plain', files: '{{data.path}}' }),
+        flow('noChooser', { type: 'upload', componentId: 'next', files: '{{目录}}/a.txt' }),
+      ],
+    });
+    try {
+      await h.runner.start('ok');
+      await expect.poll(() => h.session.page.evaluate('window.got')).toEqual({ city: 'sh', plain: ['a.txt:A'], hidden: ['a.txt:A', 'b.txt:B'], byLabel: ['b.txt:B'] });
+      await h.runner.start('value');
+      expect(await h.session.page.evaluate('window.got.city')).toBe('bj');
+      await expect(h.runner.start('missing')).rejects.toThrow('没有选项「广州」，现有：请选择、北京、上海、停用、Tokyo');
+      await expect(h.runner.start('off')).rejects.toThrow('选项「停用」不可选');
+      await expect(h.runner.start('notSelect')).rejects.toThrow('不是网页自带的下拉框');
+      await expect(h.runner.start('noFile')).rejects.toThrow('找不到要上传的文件');
+      await expect(h.runner.start('fromData')).rejects.toThrow('不能用运行数据');
+      await expect(h.runner.start('noChooser')).rejects.toThrow('没有打开选择文件的窗口');
+    } finally {
+      await h.session.close();
+    }
+  }, 40_000);
 });
 
 describe('断言', () => {

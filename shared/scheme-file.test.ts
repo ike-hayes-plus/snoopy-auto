@@ -3,8 +3,9 @@ import { codeInScheme, describeChanges, keepPackSecrets, mergeOverLocal, parseSc
 import { AppConfigSchema, PackSchema } from './types';
 
 describe('codeInScheme', () => {
-  it('列出有代码的脚本（含包里的）与条件里的页面表达式', () => {
+  it('列出有代码的脚本（含包里的）、条件里的页面表达式、要上传的本机文件', () => {
     const config = AppConfigSchema.parse({
+      variables: [{ id: 'v', name: '目录', value: '/home/me' }],
       scripts: [
         { id: 'a', name: '记录', code: 'auto.log(1)' },
         { id: 'b', name: '空的', code: '  ' },
@@ -14,17 +15,18 @@ describe('codeInScheme', () => {
           id: 'f',
           steps: [
             { id: 's1', type: 'wait', condition: { kind: 'script', expression: 'window.ready' } },
+            { id: 's3', type: 'upload', files: '{{目录}}/a.png\n{{目录}}/b.png' },
             { id: 's2', type: 'assert', condition: { kind: 'script', expression: '' } },
           ],
         },
       ],
     });
     const pack = PackSchema.parse({ id: 'tools', name: '工具包', scripts: [{ id: 'c', name: '判定', code: 'return 1', timing: 'library' }] });
-    expect(codeInScheme(config, [pack])).toEqual({ scripts: ['记录', '工具包 · 判定'], expressions: 1 });
+    expect(codeInScheme(config, [pack])).toEqual({ scripts: ['记录', '工具包 · 判定'], expressions: 1, uploads: ['/home/me/a.png', '/home/me/b.png'] });
   });
 
   it('没有代码时为空', () => {
-    expect(codeInScheme(AppConfigSchema.parse({}), [])).toEqual({ scripts: [], expressions: 0 });
+    expect(codeInScheme(AppConfigSchema.parse({}), [])).toEqual({ scripts: [], expressions: 0, uploads: [] });
   });
 });
 

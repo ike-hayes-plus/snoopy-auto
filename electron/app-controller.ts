@@ -58,6 +58,8 @@ export interface ControllerEvents {
   datasets(list: DatasetInfo[]): void;
   research(s: ResearchState): void;
   packs(list: PackInfo[]): void;
+  /** 脚本打开了观察模式：界面里的配置跟着改 */
+  observeOn(): void;
 }
 
 const DATA_PUSH_MS = 200;
@@ -723,9 +725,8 @@ export class AppController {
     const observed = this.config.observeMode;
     this.config = await this.ws.save(this.ws.activeId, input);
     if (observed !== this.config.observeMode) {
-      this.log('info', this.config.observeMode
-        ? t('观察模式已开启，立即生效：受它控制的步骤不再执行', 'Observe mode is on, effective immediately: the steps it controls no longer run')
-        : t('观察模式已关闭：从下一次决策起，受它控制的步骤会真实执行', 'Observe mode is off: from the next decision on, the steps it controls run for real'));
+      if (this.config.observeMode) this.logObserving();
+      else this.log('info', t('观察模式已关闭：从下一次决策起，受它控制的步骤会真实执行', 'Observe mode is off: from the next decision on, the steps it controls run for real'));
     }
     const next = this.config.browser;
     if (this.session && (prev.pageMode !== next.pageMode || prev.viewport.width !== next.viewport.width || prev.viewport.height !== next.viewport.height || prev.responsive !== next.responsive)) {
@@ -733,6 +734,19 @@ export class AppController {
     }
     this.configChanged();
     return this.config;
+  }
+
+  private logObserving(): void {
+    this.log('info', t('观察模式已开启，立即生效：受它控制的步骤不再执行', 'Observe mode is on, effective immediately: the steps it controls no longer run'));
+  }
+
+  /** 脚本打开观察模式：先在内存里生效，再存盘并通知界面（界面存的是整份配置，不通知会被它盖回去） */
+  private async observeOn(): Promise<void> {
+    if (this.config.observeMode) return;
+    this.config = { ...this.config, observeMode: true };
+    this.logObserving();
+    this.events.observeOn();
+    await this.ws.save(this.ws.activeId, this.config);
   }
 
   // ───────────── 方案 ─────────────
@@ -870,17 +884,26 @@ export class AppController {
     if (this.runner.getState().status !== 'idle') throw new Error(t('流程运行中，先停止再操作', 'A flow is running; stop it first'));
   }
 
-  /** 导入的方案文件、安装的包里有会执行的代码时请用户确认来源可信；没有代码直接通过 */
+  /** 导入的方案文件、安装的包里有会执行的代码、会上传本机文件时请用户确认来源可信；都没有直接通过 */
   private async confirmCode(code: CodeSummary, what: 'scheme' | 'pack'): Promise<boolean> {
-    if (!code.scripts.length && !code.expressions) return true;
+    const runs = code.scripts.length > 0 || code.expressions > 0;
+    if (!runs && !code.uploads.length) return true;
     const MAX = 10;
     const scheme = what === 'scheme';
     const lines = code.scripts.slice(0, MAX).map((s) => `· ${s}`);
     if (code.scripts.length > MAX) lines.push(t(`……共 ${code.scripts.length} 个脚本`, `… ${code.scripts.length} scripts in total`));
     if (code.expressions) lines.push(t(`· 条件里的页面表达式 ${code.expressions} 处`, `· ${code.expressions} page expression${code.expressions === 1 ? '' : 's'} in conditions`));
+    for (const f of code.uploads.slice(0, MAX)) lines.push(t(`· 会把你电脑上的文件传到网页：${f}`, `· uploads a file from your computer to the page: ${f}`));
+    if (code.uploads.length > MAX) lines.push(t(`……共上传 ${code.uploads.length} 个文件`, `… ${code.uploads.length} files uploaded in total`));
     const answer = await dialog.showMessageBox(this.win, {
       type: 'warning',
-      message: scheme ? t('方案文件里有会执行的代码', 'The scheme file contains code that will run') : t('仓库里的包里有会执行的代码', 'The pack from the repository contains code that will run'),
+      message: runs
+        ? scheme
+          ? t('方案文件里有会执行的代码', 'The scheme file contains code that will run')
+          : t('仓库里的包里有会执行的代码', 'The pack from the repository contains code that will run')
+        : scheme
+          ? t('方案文件会上传你电脑上的文件', 'The scheme file uploads files from your computer')
+          : t('仓库里的包会上传你电脑上的文件', 'The pack from the repository uploads files from your computer'),
       detail: t(
         `${lines.join('\n')}\n\n页面脚本和表达式在被测页面里运行，能读写页面、以你的登录身份发请求；计算脚本在后台运行。只${scheme ? '导入你信任来源的文件' : '安装你信任来源的包'}。`,
         `${lines.join('\n')}\n\nPage scripts and expressions run in the page under test: they can read and change the page and send requests as you, logged in. Compute scripts run in the background. Only ${scheme ? 'import files from sources you trust' : 'install packs from sources you trust'}.`,
@@ -1350,6 +1373,7 @@ export class AppController {
       getData: () => this.runtimeData,
       getDatasets: () => this.datasets,
       log: (level: LogLevel, message: string) => this.log(level, message),
+      observe: () => this.observeOn(),
       highlight: (items: HighlightItem[], ms: number) => void this.overlay?.highlight(items, ms).catch(() => undefined),
     };
   }
@@ -1401,6 +1425,11 @@ export class AppController {
     if (!page) throw new Error(t('请先打开浏览器', 'Open the browser first'));
     const env = { page, config: this.effectiveConfig() };
     return captureTemplate(env, findRegion(env, regionId));
+  }
+
+  async pickFiles(): Promise<string[]> {
+    const r = await dialog.showOpenDialog(this.win, { title: t('选择要上传的文件', 'Choose files to upload'), properties: ['openFile', 'multiSelections'] });
+    return r.canceled ? [] : r.filePaths;
   }
 
   async openLogDir(): Promise<void> {

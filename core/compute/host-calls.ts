@@ -20,6 +20,8 @@ export interface HostCallDeps {
   log(level: LogLevel, message: string): void;
   /** 在页面上短暂高亮组件；没有界面的场合（命令行）不提供 */
   highlight?(items: HighlightItem[], ms: number): void;
+  /** 打开观察模式；只能打开：脚本不能让流程变成真实执行 */
+  observe?(): void | Promise<void>;
 }
 
 const CallSchema = z.discriminatedUnion('op', [
@@ -30,6 +32,7 @@ const CallSchema = z.discriminatedUnion('op', [
     items: z.array(z.object({ name: z.string().min(1).max(200), text: z.string().max(100).default(''), color: z.string().regex(/^#[0-9a-f]{6}$/i).default('#f59e0b') })).max(30),
     ms: z.number().min(500).max(10_000).default(4200),
   }),
+  z.object({ op: z.literal('observe') }),
   z.object({ op: z.literal('list'), name: z.string().max(200), limit: z.number().int().min(1).max(MAX_DATASET_ROWS).optional(), where: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])).optional(), fields: z.array(z.string().max(200)).max(100).optional() }),
   z.object({ op: z.literal('get'), name: z.string().max(200), id: z.unknown() }),
   z.object({ op: z.literal('add'), name: z.string().max(200), row: z.unknown() }),
@@ -65,6 +68,10 @@ export function handleHostCall(deps: HostCallDeps, script: string, op: unknown, 
     if (call.op === 'highlight') {
       deps.highlight?.(call.items, call.ms);
       return undefined;
+    }
+    if (call.op === 'observe') {
+      if (!deps.observe) throw new Error(t('这里不能打开观察模式', "Observe mode can't be turned on here"));
+      return deps.observe();
     }
     const store = deps.getDatasets();
     if (!store) throw new Error(t('数据集不可用', 'Datasets are unavailable'));

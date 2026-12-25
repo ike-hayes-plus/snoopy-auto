@@ -281,6 +281,21 @@ it('录制：操作追加为当前流程的步骤，复用已有组件；停止�
   expect(cfg.domComponents.filter((c) => c.selector === '#user')).toHaveLength(1);
 }, 30_000);
 
+it('上传文件步骤：点「选择文件…」填入完整路径；下拉选择填选项', async () => {
+  const before = await savedConfig();
+  const add = (label: string) => ui.locator('select', { has: ui.locator('option', { hasText: /^上传文件$/ }) }).selectOption({ label });
+  await add('下拉选择');
+  await ui.getByLabel(/^选项/).fill('上海');
+  await add('上传文件');
+  await app.evaluate(({ dialog }) => void (dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: ['/tmp/甲.png', '/tmp/乙.png'] })) as typeof dialog.showOpenDialog));
+  await ui.getByRole('button', { name: '选择文件…' }).last().click();
+  await expect.poll(async () => (await savedConfig()).flows.flatMap((f) => f.steps).filter((s) => s.type === 'select' || s.type === 'upload').map((s) => (s.type === 'select' ? s.option : s.type === 'upload' ? s.files : ''))).toEqual(['上海', '/tmp/甲.png\n/tmp/乙.png']);
+  // 恢复原来的流程，后面的用例还要用
+  await ui.evaluate((c) => (window as any).api.saveConfig(c), before);
+  await ui.reload();
+  await ui.getByLabel('当前方案', { exact: true }).waitFor();
+}, 30_000);
+
 it('脚本弹窗：打开时隐藏内嵌页面，从模板新建并在当前页执行', async () => {
   const viewVisible = () =>
     app.evaluate(({ BrowserWindow }) => (BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().startsWith('about:'))!.contentView.children[0] as Electron.WebContentsView).getVisible());
@@ -365,6 +380,20 @@ it('数据集页签与表格；观察模式开关与步骤执行控制选项保�
   await ui.keyboard.press('Escape');
   await ui.getByRole('tab', { name: '执行日志' }).click();
 
+  // 脚本打开观察模式：开关跟着变、存进方案；之后改别的设置不会把它盖回去
+  const observe = ui.getByRole('switch', { name: '观察模式', exact: true });
+  await ui.evaluate(async () => {
+    const a = (window as any).api;
+    const { config } = await a.loadConfig();
+    config.scripts.push({ id: 'obs', name: '转观察', timing: 'compute', code: 'await observe();' });
+    await a.saveConfig(config);
+    await a.runScript('obs', 5000);
+  });
+  await expect.poll(() => observe.getAttribute('aria-checked')).toBe('true');
+  await expect.poll(async () => (await savedConfig()).observeMode).toBe(true);
+  await observe.click();
+  await expect.poll(async () => (await savedConfig()).observeMode).toBe(false);
+
   // 开关点了立即保存：不等防抖（300 ms），也不受正在改的别的设置拖延
   const at = await ui.evaluate(async () => {
     const w = window as any;
@@ -374,7 +403,7 @@ it('数据集页签与表格；观察模式开关与步骤执行控制选项保�
     return performance.now() - start;
   });
   expect(at).toBeLessThan(250);
-  await ui.getByText(/观察模式已开启，立即生效/).waitFor();
+  await ui.getByText(/观察模式已开启，立即生效/).nth(1).waitFor();
   await ui.locator('aside').last().getByRole('button', { name: '编辑' }).first().click();
   await ui.getByText('受观察模式控制（观察模式下只记日志、不执行）').click();
   await ui.getByLabel('每个键只执行一次').fill('{{data.round.id}}');

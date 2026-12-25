@@ -2,7 +2,7 @@
  * 注入脚本与标记管理端到端（本机 Chrome 无头）：
  * 取色器、canvas 点选、iframe 内画框、拖动/八向缩放、门禁状态、运行时锁定。
  */
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -226,6 +226,34 @@ describe('录制', () => {
     await page().locator('#user').click();
     await new Promise((r) => setTimeout(r, 300));
     expect(recorded()).toEqual([]);
+  }, 30_000);
+
+  it('下拉框记选项、不记点开的点击；上传记文件名和是谁打开的窗口', async () => {
+    await page().goto(`${fx.host}/form.html`);
+    await expect.poll(() => page().locator('#city option').count()).toBe(5);
+    await overlay.setMode('record');
+    const dir = await mkdtemp(join(tmpdir(), 'test-upload-'));
+    const choose = async (selector: string, name: string) => {
+      const [c] = await Promise.all([page().waitForEvent('filechooser'), page().locator(selector).click()]);
+      await writeFile(join(dir, name), 'x');
+      await c.setFiles(join(dir, name));
+    };
+    await page().locator('#city').focus();
+    await page().keyboard.press('T');
+    await page().locator('#next').click();
+    await choose('#plain', 'a.txt');
+    await choose('#pick', 'b.txt');
+    await choose('#lab', 'c.txt');
+    await expect.poll(() => recorded().filter((r) => r.action === 'upload').length).toBe(3);
+    expect(recorded().map(({ framePath: _f, label: _l, ...r }: any) => r)).toEqual([
+      { action: 'select', selector: '#city', option: 'Tokyo' },
+      { action: 'click', selector: '#next' },
+      { action: 'upload', selector: '#plain', files: ['a.txt'] },
+      { action: 'click', selector: '#pick' },
+      { action: 'upload', selector: '#hidden', files: ['b.txt'], opener: '#pick' },
+      { action: 'click', selector: '#lab' },
+      { action: 'upload', selector: '#byLabel', files: ['c.txt'], opener: '#lab' },
+    ]);
   }, 30_000);
 
   it('录下的操作生成流程，回放能完成同样的操作', async () => {

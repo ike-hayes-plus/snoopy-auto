@@ -32,6 +32,8 @@ const RecordedSchema = z.discriminatedUnion('action', [
   z.object({ type: z.literal('recorded'), action: z.literal('canvasClick'), selector, label, point: RatioPointSchema, size: SizeSchema }),
   z.object({ type: z.literal('recorded'), action: z.literal('input'), selector, label, value: z.string().max(2000), secret: z.boolean() }),
   z.object({ type: z.literal('recorded'), action: z.literal('key'), key: z.enum(['Enter', 'Escape']) }),
+  z.object({ type: z.literal('recorded'), action: z.literal('select'), selector, label, option: z.string().max(2000) }),
+  z.object({ type: z.literal('recorded'), action: z.literal('upload'), selector, label, files: z.array(z.string().max(300)).max(100), opener: selector.optional() }),
   z.object({ type: z.literal('recorded'), action: z.literal('unsupported'), selector, label, kind: z.enum(['select', 'input']), inputType: z.string().max(30).optional() }),
 ]);
 

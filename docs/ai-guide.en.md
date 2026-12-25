@@ -65,6 +65,8 @@ Every field you leave out of `config` has a default, so only write what you use.
 | `navigate` | Open a URL | `url` |
 | `click` | Click | `target: { kind: "dom", componentId }` or `{ kind: "canvas", regionId }` |
 | `input` | Type into a field | `componentId`, `value`, `clear` |
+| `select` | Pick an option in a native dropdown | `componentId`, `option` (its text or value) |
+| `upload` | Upload local files | `componentId` (file field or upload button), `files` (one path per line) |
 | `pressKey` | Press a key | `key`, a Playwright key name such as `Enter`, `Escape`, `Control+A` |
 | `wait` | Wait until a condition holds | `condition`, `pollIntervalMs` |
 | `assert` | Check a condition and fail if it doesn't hold; with `onFailure.policy` set to `skip`, the flow continues and the report records a failure (soft assertion) | `condition` |

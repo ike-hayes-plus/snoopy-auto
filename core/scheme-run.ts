@@ -176,7 +176,14 @@ async function runOnce({ opts, base, flowId, flowName, account: initial, row, da
   const log = (level: LogLevel, message: string) => emit({ time: Date.now(), level, message });
 
   const data = new RuntimeData();
-  const deps = { getData: () => data, getDatasets: () => datasets, log };
+  /** 脚本打开了观察模式：到这次运行结束为止 */
+  let observed = false;
+  const observe = () => {
+    if (observed || base.observeMode) return;
+    observed = true;
+    log('info', t('观察模式已开启，立即生效：受它控制的步骤不再执行', 'Observe mode is on, effective immediately: the steps it controls no longer run'));
+  };
+  const deps = { getData: () => data, getDatasets: () => datasets, log, observe };
   const compute = new NodeComputeHost(deps);
   const autoHost = new NodeComputeHost(deps);
   const auto = new AutoCompute(data, { getConfig: config, run: (job, timeoutMs) => autoHost.run({ ...job, account: account?.name ?? '' }, timeoutMs), log });
@@ -251,6 +258,7 @@ async function runOnce({ opts, base, flowId, flowName, account: initial, row, da
         log('info', t(`页面已恢复：${s.page.url()}`, `Page recovered: ${s.page.url()}`));
       })().finally(() => (recovering = null))),
     getConfig: config,
+    forceObserve: () => observed,
     getAccountId: () => account?.id ?? null,
     switchAccount: async (id) => {
       const next = base.accounts.find((a) => a.id === id);

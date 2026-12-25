@@ -197,6 +197,8 @@ export interface AppApi {
 
   /** 执行日志：主进程合并后批量推送（同时写入数据目录 logs/ 下的日志文件） */
   onLogs(cb: (entries: LogEntry[]) => void): () => void;
+  /** 让用户选本机文件（上传步骤用），返回完整路径；取消时为空 */
+  pickFiles(): Promise<string[]>;
   /** 在文件管理器中打开日志目录 */
   openLogDir(): Promise<void>;
   /** 在系统文件管理器里打开包的文件夹；不给 id 时打开 packs 目录 */
@@ -204,6 +206,8 @@ export interface AppApi {
   onRunnerState(cb: (state: RunnerState) => void): () => void;
   onBrowserState(cb: (state: BrowserState) => void): () => void;
   onOverlayEvent(cb: (e: OverlayEvent) => void): () => void;
+  /** 脚本打开了观察模式 */
+  onObserveOn(cb: () => void): () => void;
   onComponentStatus(cb: (s: ComponentStatuses) => void): () => void;
   /** 窗口即将关闭：界面保存未写入的修改后调用 closeReady */
   onBeforeClose(cb: () => void): () => void;
@@ -304,6 +308,7 @@ export const IPC = {
   captureView: 'browser:capture-view',
   // 主进程 → 渲染进程事件
   evLogs: 'event:logs',
+  pickFiles: 'file:pick',
   openLogDir: 'log:open-dir',
   openPackFolder: 'pack:open-folder',
   evRunnerState: 'event:runner-state',
@@ -329,6 +334,7 @@ export const IPC = {
   splitResearch: 'research:split',
   exportResearch: 'research:export',
   evResearch: 'research:ev',
+  evObserveOn: 'observe:on',
   exportDataset: 'dataset:export',
   clearDataset: 'dataset:clear',
   savePack: 'pack:save',

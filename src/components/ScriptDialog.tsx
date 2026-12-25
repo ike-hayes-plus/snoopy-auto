@@ -280,7 +280,7 @@ export function ScriptDialog() {
                       '计算：由流程中的“运行计算脚本”步骤执行，或填写数据路径后随数据变化自动运行（不需要流程在运行，按观察模式执行），在隔离的后台进程中运行（不在被测页面里，不能访问页面和网络）。可用 ',
                       'Compute: run by a "Run compute script" step in a flow, or automatically when the listed data paths change (no flow needed; runs as in observe mode), in an isolated background process (not in the page under test; no access to the page or network). Available: ',
                     )}
-                    <code className="text-slate-300">data / vars / account / observing / lib / log / warn / set / dataset / highlight</code>
+                    <code className="text-slate-300">data / vars / account / observing / lib / log / warn / set / dataset / highlight / observe</code>
                     {t('；返回 ', '. Return ')}
                     <code className="text-slate-300">decide({'{ plan, reason }'})</code>
                     {t(' 或 ', ' or ')}

@@ -127,7 +127,7 @@ export function checkDataValue(ctx: RunContext, m: DataMatch, value: unknown): {
 }
 
 /** 页面绑定：按绑定指定的那一层框架的网址判断（空为顶层页面）；框架还没出现时不匹配 */
-async function checkBinding(ctx: Env, binding: UrlBinding): Promise<Probe> {
+export async function checkBinding(ctx: Env, binding: UrlBinding): Promise<Probe> {
   const pattern = resolveText(ctx, binding.pattern);
   if (!pattern.ok) return pattern;
   if (!pattern.value) return ok(undefined);

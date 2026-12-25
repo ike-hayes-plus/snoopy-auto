@@ -133,13 +133,15 @@ Turn on the "Markers" toggle in the top bar (in the "More" menu when the window 
 **Record**: with the browser open, click "Record" next to "Flows" and use the page as usual. Clicks, typing and Enter are recorded in order as steps of the current flow, and the components they use are picked automatically (existing ones are reused). Click "Stop" to finish. If the flow has no steps yet, an "Open page" step is added first automatically.
 - Input is recorded when you leave the field or press Enter, and repeated edits to the same field keep only the final value. Values typed into password fields go into a secret variable (stored encrypted), and the step uses `{{password}}`.
 - Clicks on a canvas create a small region centered on the click point, which you can resize in the left panel.
-- Selecting from dropdowns and uploading files can't be recorded; the log tells you, and you add those steps by hand. After recording you usually also want to add "Wait for condition" and "Assert" steps so the flow stays stable when the page is slow.
+- Dropdowns are recorded with the option you picked. File uploads are recorded too, but pages can't see full file paths, so open that step afterwards and choose the file once. Multi-select lists and sliders can't be recorded; the log tells you.
+- After recording you usually also want to add "Wait for condition" and "Assert" steps so the flow stays stable when the page is slow.
 
 You can also create flows and add steps by hand:
 
 | Step | Description |
 |---|---|
 | Open page / Click / Input / Press key | Basic actions; a click target can be a DOM component or a Canvas region |
+| Select option / Upload file | Select option works on native dropdowns: enter the option's text or value; use clicks for custom-drawn ones. Upload file can point to the file field, or to a button that opens the file chooser |
 | Wait for condition / Assert | Conditions: DOM visible, DOM text / input value / attribute, DOM count, DOM state (enabled, checked, editable, focused), URL match, Canvas ready, Canvas region color, Canvas region image, Canvas region text (OCR), runtime data, page script is true; all can be negated. An assertion whose failure policy is "Skip and continue" is a soft assertion: the flow keeps going, and the run report records it as failed |
 | Delay / Screenshot | A delay can have an upper bound, picking a random value in between (e.g. 1000 ~ 5000 ms) |
 | Scroll | Scroll the page or a DOM component; can keep scrolling until a condition holds (e.g. the target element appears) |
@@ -255,6 +257,7 @@ await set('signal', { go: true }); // write runtime data
 const hist = await dataset('results').list({ limit: 200 });   // read and write persistent datasets; also where: { field: value }, fields: ['field']
 await dataset('actions').add({ round: data.round.id, choice: 'A', count: 2, account, observing });
 await highlight([{ name: 'Option A', text: '×1' }]);      // highlight a component on the page; flashes twice, then disappears. Optional color: '#22c55e', { ms: 5000 }
+await observe();                  // turn observe mode on (same as the top bar switch), effective immediately; scripts can't turn it off
 return decide({ plan: [{ click: 'Qty+', times: 2 }, { click: 'Option A' }], reason: 'A three times in a row' });
 return skip('no signal');         // decide not to act
 ```
@@ -284,7 +287,7 @@ The tool itself only provides general-purpose capabilities and isn't tied to any
 - **Zip import and export**: "Export as zip" next to a pack puts it, together with the packs it requires, into one zip file you can send to others; they click "Import from zip" in "Manage", no git needed. A repository's Download ZIP from GitHub imports directly too (same layout as installing from git). Packs imported from zip have no "Update": import a newer zip to replace them; the version changes are listed first, and the old versions are renamed and kept. Packs installed from git aren't replaced by a zip; use "Update". If you're just moving to another computer, export the scheme instead: the scheme file carries the packs it uses.
 - **Versions**: `version` in `pack.json` (e.g. `1.2.0`) is the pack's version; `requires` lists the packs it needs and their version ranges, e.g. `{ "shop-base": "^1.0.0" }`, with `"*"` meaning any version. If the local version is outside the range, it's listed as an issue.
 - **A pack is a folder**: each pack is a folder under `packs/` in the data directory. `pack.json` holds the pack's content, and script code lives in `scripts/`, one file per script. You can edit them directly in an editor or keep them in your own git repository (just `git clone` into `packs/`). When files change, the app reloads them automatically; if an edit breaks something, it only warns you and keeps using the previous version. "Open packs folder" in "Manage" and the folder button next to each pack open them directly.
-- **Code is confirmed on import**: if an imported scheme or pack contains scripts or page expressions, they're listed so you can confirm the source is trustworthy before importing.
+- **Code is confirmed on import**: if an imported scheme or pack contains scripts, page expressions or steps that upload local files, they're listed so you can confirm the source is trustworthy before importing.
 - **References**: add them under "Add pack" in "Manage". The pack's items appear in each list, tagged with the pack name and read-only. Flows call the pack's flows with a "Call sub-flow" step, and compute scripts use `lib()` to reference its libraries.
 - **Entry frame**: which iframe level the pack's contents live in. Leave it empty when the platform opens the game page directly; when the game is embedded in an iframe on the platform, enter that iframe's selector. The pack's locators, page bindings and URL conditions are all relative to this level, so the same pack can serve both kinds of platform. When the entry frame isn't empty, the pack's "inject before page load" scripts are injected into all frames, and each script decides from the URL whether to take effect.
 - **Editing a pack**: click "Edit" next to a pack in "Manage". The left and right panels switch to that pack's contents, and you pick components and build flows just as in a scheme; click "Back to scheme" at the top to return.

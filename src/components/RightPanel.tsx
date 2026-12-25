@@ -12,7 +12,7 @@ import { api } from '../lib/api';
 import { newCondition, newFlow, newRecoveryRule, newScript, newStep, uid } from '../lib/factory';
 import { useStore, type UiLog } from '../store';
 import { ConditionEditor, DataMatchFields, DomSelect, OcrModeSelect, RegionSelect, TargetSelect } from './editors';
-import { Badge, Button, Check, cx, Field, IconButton, Input, NumberInput, Select, Toggle } from './ui';
+import { Badge, Button, Check, cx, Field, IconButton, Input, NumberInput, Select, TextArea, Toggle } from './ui';
 import { PackBadge, ReadOnly } from './packs-ui';
 import { PackPanels } from './PackPanel';
 
@@ -29,6 +29,7 @@ function stepBadge(): Record<StepStatus, { tone: 'green' | 'amber' | 'red' | 'gr
 // ───────────────────────── 步骤编辑 ─────────────────────────
 
 function StepEditor({ step, onChange }: { step: Step; onChange(s: Step): void }) {
+  const { run } = useStore();
   const set = <K extends keyof Step>(k: K, v: Step[K]) => onChange({ ...step, [k]: v } as Step);
   return (
     <div className="space-y-2.5">
@@ -55,6 +56,32 @@ function StepEditor({ step, onChange }: { step: Step; onChange(s: Step): void })
             <Input value={step.value} onChange={(e) => onChange({ ...step, value: e.target.value })} />
           </Field>
           <Check checked={step.clear} onChange={(clear) => onChange({ ...step, clear })} label={t('先清空再输入', 'Clear before typing')} />
+        </>
+      )}
+      {step.type === 'select' && (
+        <>
+          <Field label={t('下拉框', 'Dropdown')} hint={t('只用于网页自带的下拉框；网页自己画的，用点击步骤先点开再点选项', 'Native dropdowns only; for custom-drawn ones, use click steps to open it and click the option')}>
+            <DomSelect value={step.componentId} onChange={(componentId) => onChange({ ...step, componentId })} />
+          </Field>
+          <Field label={t('选项', 'Option')} hint={t('填选项的文字或值；支持 {{变量}} 与 {{data.数据名.字段}}', "The option's text or value; supports {{variable}} and {{data.name.field}}")}>
+            <Input value={step.option} onChange={(e) => onChange({ ...step, option: e.target.value })} />
+          </Field>
+        </>
+      )}
+      {step.type === 'upload' && (
+        <>
+          <Field label={t('文件框或上传按钮', 'File field or upload button')}>
+            <DomSelect value={step.componentId} onChange={(componentId) => onChange({ ...step, componentId })} />
+          </Field>
+          <Field label={t('文件（一行一个路径）', 'Files (one path per line)')} hint={t('支持 {{变量}}，换电脑时只改变量即可', 'Supports {{variable}}, so on another computer you only change the variable')}>
+            <TextArea value={step.files} onChange={(e) => onChange({ ...step, files: e.target.value })} />
+          </Field>
+          <Button className="h-7 px-2" onClick={async () => {
+            const files = await run(() => api().pickFiles());
+            if (files?.length) onChange({ ...step, files: files.join('\n') });
+          }}>
+            {t('选择文件…', 'Choose files…')}
+          </Button>
         </>
       )}
       {(step.type === 'wait' || step.type === 'assert') && (

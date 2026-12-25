@@ -39,6 +39,7 @@ const api: AppApi = {
   setViewHidden: (hidden) => ipcRenderer.send(IPC.setViewHidden, hidden),
   captureView: () => ipcRenderer.invoke(IPC.captureView),
   onLogs: (cb) => subscribe(IPC.evLogs, cb),
+  pickFiles: () => ipcRenderer.invoke(IPC.pickFiles),
   openLogDir: () => ipcRenderer.invoke(IPC.openLogDir),
   openPackFolder: (id) => ipcRenderer.invoke(IPC.openPackFolder, id),
   onBeforeClose: (cb) => subscribe(IPC.evBeforeClose, cb),
@@ -83,6 +84,7 @@ const api: AppApi = {
   onRunnerState: (cb) => subscribe(IPC.evRunnerState, cb),
   onBrowserState: (cb) => subscribe(IPC.evBrowserState, cb),
   onOverlayEvent: (cb) => subscribe(IPC.evOverlay, cb),
+  onObserveOn: (cb) => subscribe(IPC.evObserveOn, cb),
   onComponentStatus: (cb) => subscribe(IPC.evComponentStatus, cb),
 };
 
