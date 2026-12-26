@@ -1,14 +1,14 @@
 /**
  * 研究库（SQLite，数据目录 research/名称.db）：分析模式收集的原始序列，全部保留、不设上限。
  * sources 来源 → series 序列 → items 每一条，不管从哪里看到的都只存一份；records 为自己的记录，指向对应的那一条；
- *scores 为当前版本评分的缓存，按序列存，只算新增的；
+ *scores 为当前版本评分的缓存，按序列存，只算新增的；slots 为近几天的成绩再按时间分段；
  * 换了评分代码或参数，先把上一版的结论存进 reports 再全部重算。
  */
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { t } from '../../shared/i18n';
-import { ALL_KINDS, kindOf, type Research, type ResearchAct, type ResearchQuery, type ResearchRecord, type ResearchReport, type SavedReport } from '../../shared/research';
+import { ALL_KINDS, kindOf, type Research, type ResearchAct, type ResearchQuery, type ResearchRecord, type ResearchReport, type ResearchRow, type SavedReport } from '../../shared/research';
 
 export type Cell = string | number | null;
 /** 一个来源此刻的整条序列；live 为实时推送的（不是订阅时补发的） */
@@ -23,9 +23,19 @@ export interface SeriesToScore {
   vendor: string;
   kind: string;
   items: Cell[][];
+  /** 各条的时间；补发的一批到得同时，按平常的间隔往前推算 */
+  at: number[];
 }
 /** [方案, 参与, 赢, 输, 投入, 输赢, 预期输赢] */
 export type Score = [string, number, number, number, number, number, number];
+/** [段的开始, ...同 Score] */
+export type SlotScore = [number, ...Score];
+type Query = Omit<ResearchQuery, 'periods'>;
+
+/** 近几天的成绩按这么长一段分开存；更早的只按整条序列存 */
+export const SLOT_MS = 10 * 60_000;
+export const KEEP_MS = 3 * 24 * 3600_000;
+const slotOf = (at: number) => Math.floor(at / SLOT_MS) * SLOT_MS;
 
 /** 隔了这么久没看到，就算前面对得上也当作新的一条 */
 const STALE_MS = 3 * 3600_000;
@@ -41,6 +51,21 @@ interface Last {
 }
 
 const keyOf = (x: readonly Cell[] | null | undefined): string | null => (x && x[0] !== null && x[0] !== undefined ? String(x[0]) : null);
+/** 同时到的一批（订阅时补发的）只知道最后一条的时间：前面的按平常的间隔往前推，不早于再前一批 */
+function spread(at: readonly number[]): number[] {
+  const gaps = at.slice(1).map((x, i) => x - at[i]!).filter((x) => x > 0 && x < SLOT_MS).sort((a, b) => a - b);
+  const usual = gaps[gaps.length >> 1] ?? 60_000;
+  const out = [...at];
+  for (let end = at.length - 1; end >= 0; ) {
+    let first = end;
+    while (first > 0 && at[first - 1] === at[end]) first--;
+    const step = first ? Math.min(usual, Math.max(0, at[end]! - at[first - 1]!) / (end - first + 1)) : usual;
+    for (let i = first; i <= end; i++) out[i] = Math.round(at[end]! - step * (end - i));
+    end = first - 1;
+  }
+  return out;
+}
+
 /** 两段走势重叠的部分一致（不知道的不算不一致） */
 const agree = (a: readonly (string | null)[], b: readonly (string | null)[]) => a.every((k, i) => i >= b.length || k === null || b[i] === null || k === b[i]);
 
@@ -66,6 +91,9 @@ export class ResearchStore {
       CREATE INDEX IF NOT EXISTS records_group ON records (source_id, grp);
       CREATE INDEX IF NOT EXISTS records_item ON records (series_id, idx);
       CREATE TABLE IF NOT EXISTS scores (series_id INTEGER NOT NULL, name TEXT NOT NULL, acted INTEGER NOT NULL, wins INTEGER NOT NULL, losses INTEGER NOT NULL, amount REAL NOT NULL, value REAL NOT NULL, expected REAL NOT NULL, PRIMARY KEY (series_id, name)) WITHOUT ROWID;
+      -- 近几天的成绩再按时间分段存一份（at 为段的开始），短的时间范围要按每一条的时间算；name 为空的那行 acted 是条目数
+      CREATE TABLE IF NOT EXISTS slots (series_id INTEGER NOT NULL, at INTEGER NOT NULL, name TEXT NOT NULL, acted INTEGER NOT NULL, wins INTEGER NOT NULL, losses INTEGER NOT NULL, amount REAL NOT NULL, value REAL NOT NULL, expected REAL NOT NULL, PRIMARY KEY (series_id, at, name)) WITHOUT ROWID;
+      CREATE INDEX IF NOT EXISTS slots_at ON slots (at);
       CREATE TABLE IF NOT EXISTS scored (series_id INTEGER PRIMARY KEY, count INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS reports (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, params TEXT NOT NULL, report TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);`);
@@ -245,7 +273,7 @@ export class ResearchStore {
     const old = this.report({ since: null, vendor: '', source: '', kind: '', part: 'train' });
     this.tx(() => {
       if (old.rows.length) this.db.prepare('INSERT INTO reports (at, params, report) VALUES (?, ?, ?)').run(Date.now(), meta.get('params') ?? '', JSON.stringify(old));
-      this.db.exec('DELETE FROM scores; DELETE FROM scored');
+      this.db.exec('DELETE FROM scores; DELETE FROM slots; DELETE FROM scored');
       const put = this.db.prepare('INSERT INTO meta VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value');
       put.run('version', version);
       put.run('params', params);
@@ -261,13 +289,24 @@ export class ResearchStore {
     const list = this.all<{ id: number; name: string; vendor: string }>(
       `SELECT s.id, src.name, src.vendor FROM series s JOIN sources src ON src.id = s.source_id LEFT JOIN scored d ON d.series_id = s.id
        WHERE s.count > 0 AND s.holes = 0 AND src.name <> '' AND (d.count IS NULL OR d.count <> s.count) ORDER BY s.id LIMIT ?`, limit);
-    const items = this.db.prepare(`SELECT ${this.fields.map((f) => `"${f}"`).join(', ')} FROM items WHERE series_id = ? ORDER BY idx`);
-    return list.map((s) => ({ ...s, kind: kindOf(this.kinds, s.name), items: (items.all(s.id) as Record<string, Cell>[]).map((r) => this.fields.map((f) => r[f] ?? null)) }));
+    const items = this.db.prepare(`SELECT at "@at", ${this.fields.map((f) => `"${f}"`).join(', ')} FROM items WHERE series_id = ? ORDER BY idx`);
+    return list.map((s) => {
+      const rows = items.all(s.id) as Record<string, Cell>[];
+      return { ...s, kind: kindOf(this.kinds, s.name), items: rows.map((r) => this.fields.map((f) => r[f] ?? null)), at: spread(rows.map((r) => Number(r['@at']))) };
+    });
   }
 
-  saveScores(list: readonly { id: number; count: number; scores: readonly Score[] }[]): void {
+  /** at 为各条的时间，slots 为近几天各段的成绩 [段的开始, ...成绩] */
+  saveScores(list: readonly { id: number; count: number; scores: readonly Score[]; at?: readonly number[]; slots?: readonly SlotScore[] }[], now = Date.now()): void {
     this.tx(() => {
-      for (const { id, count, scores } of list) {
+      this.db.prepare('DELETE FROM slots WHERE at < ?').run(now - KEEP_MS - SLOT_MS);
+      for (const { id, count, scores, at = [], slots = [] } of list) {
+        this.db.prepare('DELETE FROM slots WHERE series_id = ?').run(id);
+        const put = this.db.prepare('INSERT INTO slots VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
+        const items = new Map<number, number>();
+        for (const x of at) if (x >= now - KEEP_MS) items.set(slotOf(x), (items.get(slotOf(x)) ?? 0) + 1);
+        for (const [x, n] of items) put.run(id, x, '', n, 0, 0, 0, 0, 0);
+        for (const s of slots) if (s[2] > 0) put.run(id, ...s);
         this.db.prepare('DELETE FROM scores WHERE series_id = ?').run(id);
         for (const s of scores) if (s[1] > 0) this.db.prepare('INSERT INTO scores VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(id, ...s);
         this.db.prepare('INSERT INTO scored VALUES (?, ?) ON CONFLICT (series_id) DO UPDATE SET count = excluded.count').run(id, count);
@@ -294,24 +333,46 @@ export class ResearchStore {
     this.db.prepare("INSERT INTO meta VALUES ('split', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(String(at));
   }
 
-  report(query: ResearchQuery): ResearchReport {
+  /** 只要各方案的成绩 */
+  rows(query: Query, now = Date.now()): ResearchRow[] {
+    const { scores, args } = this.select(query, now);
+    return this.compare(scores, args);
+  }
+
+  /** 查询条件换成 SQL */
+  private select(query: Query, now: number) {
     const { vendor, source, kind } = query;
+    // 近几天的范围按每一条的时间算，正在进行的序列只算范围里的那一段；更早的整条序列一起算
+    const fine = query.since !== null && query.since >= now - KEEP_MS;
+    const slotFrom = fine ? slotOf(query.since!) : 0;
     const split = this.splitAt();
     const part = split === null ? 'all' : query.part;
-    const since = part === 'test' ? Math.max(query.since ?? 0, split!) : query.since;
+    const since = part === 'test' ? Math.max(fine ? 0 : (query.since ?? 0), split!) : fine ? null : query.since;
     const until = part === 'train' ? split : null;
     const sources = this.all<{ id: number; vendor: string; name: string }>('SELECT id, vendor, name FROM sources ORDER BY name').map((s) => ({ ...s, kind: kindOf(this.kinds, s.name) }));
     const base = new Set(this.kinds.filter((k) => k.base).map((k) => k.name));
     const ofKind = (s: { kind: string }) => kind === ALL_KINDS || (kind ? s.kind === kind : !base.size || base.has(s.kind));
     const chosen = `AND src.id IN (${sources.filter(ofKind).map((s) => s.id).join(',')})`;
-    const where = `s.count > 0${since === null ? '' : ' AND s.started >= ?'}${until === null ? '' : ' AND s.started < ?'}${vendor ? ' AND src.vendor = ?' : ''}${source ? ' AND src.name = ?' : ''} ${chosen}`;
-    const recordWhere = `1${since === null ? '' : ' AND r.at >= ?'}${until === null ? '' : ' AND r.at < ?'}${vendor ? ' AND src.vendor = ?' : ''}${source ? ' AND src.name = ?' : ''} ${chosen}`;
+    const both = (at: string) => `${since === null ? '' : ` AND ${at} >= ?`}${until === null ? '' : ` AND ${at} < ?`}${vendor ? ' AND src.vendor = ?' : ''}${source ? ' AND src.name = ?' : ''} ${chosen}`;
+    const where = `s.count > 0${fine ? ` AND s.updated >= ${slotFrom}` : ''}${both('s.started')}`;
+    const recordWhere = `1${fine ? ` AND r.at >= ${slotFrom}` : ''}${both('r.at')}`;
     const args: SQLInputValue[] = [...(since === null ? [] : [since]), ...(until === null ? [] : [until]), ...(vendor ? [vendor] : []), ...(source ? [source] : [])];
     const from = 'series s JOIN sources src ON src.id = s.source_id';
+    const slots = `FROM slots c JOIN series s ON s.id = c.series_id JOIN sources src ON src.id = s.source_id WHERE c.at >= ${slotFrom} AND ${where}`;
+    const scores = fine
+      ? `SELECT c.name, '' mode, s.id grp, MIN(c.at) at, SUM(c.acted) acted, SUM(c.wins) wins, SUM(c.losses) losses, SUM(c.amount) amount, SUM(c.value) value, SUM(c.expected) expected ${slots} AND c.name <> '' GROUP BY c.name, s.id`
+      : `SELECT c.name, '' mode, s.id grp, s.started at, c.acted, c.wins, c.losses, c.amount, c.value, c.expected FROM scores c JOIN series s ON s.id = c.series_id JOIN sources src ON src.id = s.source_id WHERE ${where}`;
+    return { fine, split, part, sources, ofKind, chosen, where, recordWhere, args, from, slots, scores };
+  }
+
+  report(query: Query, now = Date.now()): ResearchReport {
+    const { fine, split, part, sources, ofKind, chosen, where, recordWhere, args, from, slots, scores } = this.select(query, now);
+    const { vendor } = query;
     const sum = this.all<{ sources: number; series: number; items: number; start: number | null; stop: number | null }>(
-      `SELECT COUNT(DISTINCT s.source_id) sources, COUNT(*) series, COALESCE(SUM(s.count - s.holes), 0) items, MIN(s.started) start, MAX(s.updated) stop FROM ${from} WHERE ${where}`, ...args)[0]!;
+      fine
+        ? `SELECT COUNT(DISTINCT s.source_id) sources, COUNT(DISTINCT s.id) series, COALESCE(SUM(c.acted), 0) items, MIN(c.at) start, MAX(s.updated) stop ${slots} AND c.name = ''`
+        : `SELECT COUNT(DISTINCT s.source_id) sources, COUNT(*) series, COALESCE(SUM(s.count - s.holes), 0) items, MIN(s.started) start, MAX(s.updated) stop FROM ${from} WHERE ${where}`, ...args)[0]!;
     const pending = this.all<{ n: number }>(`SELECT COUNT(*) n FROM ${from} LEFT JOIN scored d ON d.series_id = s.id WHERE ${where} AND s.holes = 0 AND src.name <> '' AND (d.count IS NULL OR d.count <> s.count)`, ...args)[0]!.n;
-    const scores = `SELECT c.name, '' mode, s.id grp, s.started at, c.acted, c.wins, c.losses, c.amount, c.value, c.expected FROM scores c JOIN series s ON s.id = c.series_id JOIN sources src ON src.id = s.source_id WHERE ${where}`;
     // 没对上序列的各算各的
     const acts = `SELECT r.plan name, r.mode, COALESCE('s' || r.series_id, r.id) grp, MIN(r.at) at, COUNT(*) acted, SUM(r.value > 0) wins, SUM(r.value < 0) losses, SUM(r.amount) amount, SUM(r.value) value, SUM(r.expected) expected
       FROM records r JOIN sources src ON src.id = r.source_id WHERE r.amount > 0 AND r.value IS NOT NULL AND ${recordWhere} GROUP BY r.plan, r.mode, COALESCE('s' || r.series_id, r.id)`;
@@ -323,7 +384,7 @@ export class ResearchStore {
       from: sum.start,
       to: sum.stop,
       split: split === null ? null : { at: split, ...this.splitItems(split, chosen, query) },
-      trained: part === 'test' ? this.report({ ...query, part: 'train' }).rows : [],
+      trained: part === 'test' ? this.report({ ...query, part: 'train' }, now).rows : [],
       rows: this.compare(scores, args),
       acts: this.compare(acts, args),
       vendors: [...new Set(sources.map((x) => x.vendor))].sort(),
@@ -333,7 +394,7 @@ export class ResearchStore {
   }
 
   /** 选中的来源里，分界前后各有多少条 */
-  private splitItems(at: number, chosen: string, { since, vendor, source }: ResearchQuery): { train: number; test: number } {
+  private splitItems(at: number, chosen: string, { since, vendor, source }: Query): { train: number; test: number } {
     return this.all<{ train: number; test: number }>(
       `SELECT COALESCE(SUM(CASE WHEN s.started < ? THEN s.count - s.holes END), 0) train, COALESCE(SUM(CASE WHEN s.started >= ? THEN s.count - s.holes END), 0) test
        FROM series s JOIN sources src ON src.id = s.source_id WHERE s.count > 0 AND s.started >= ?${vendor ? ' AND src.vendor = ?' : ''}${source ? ' AND src.name = ?' : ''} ${chosen}`,

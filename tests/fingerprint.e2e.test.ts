@@ -212,6 +212,33 @@ describe('外部 Chrome 指纹', () => {
     }
   }, 60_000);
 
+  it.skipIf(process.platform === 'linux' && !process.env.DISPLAY)('和应用并排：窗口在左上角、不超出给它的高度，重开页面还在那里；太宽并排不下的不摆', async () => {
+    const area = { x: 40, y: 60, width: 1200, height: 600 };
+    const placed: { x: number; y: number; width: number; height: number }[] = [];
+    const place = { area, beside: 780, done: (w: (typeof placed)[number]) => void placed.push(w) };
+    const session = await launchChrome(BrowserSettingsSchema.parse({ kind: 'chrome', pageMode: 'h5', viewport: { width: 390, height: 844 } }), { headless: false, place });
+    try {
+      const now = async () => (await (await session.page.context().newCDPSession(session.page)).send('Browser.getWindowForTarget')).bounds;
+      expect(placed).toHaveLength(1);
+      for (const round of [1, 2]) {
+        if (round === 2) await session.recover('about:blank');
+        const b = await now();
+        expect([b.left, b.top]).toEqual([40, 60]);
+        expect(b.height).toBeLessThanOrEqual(602);
+        expect(b.height).toBeGreaterThan(560);
+        expect(Math.abs(b.width! - 390 * session.pointerScale)).toBeLessThan(60);
+        await session.page.setContent('<meta name="viewport" content="width=device-width">');
+        await expect.poll(() => session.page.evaluate('[innerWidth, innerHeight]')).toEqual([390, 844]);
+      }
+      expect(placed[0]!.width).toBe((await now()).width);
+    } finally {
+      await session.close();
+    }
+    const wide = await launchChrome(BrowserSettingsSchema.parse({ kind: 'chrome', pageMode: 'web', viewport: { width: 1280, height: 720 } }), { headless: false, place });
+    await wide.close();
+    expect(placed).toHaveLength(1);
+  }, 60_000);
+
   it('跨域 iframe：里面的尺寸正确，触摸落在目标上，不按像素比缩小', async () => {
     const session = await open('a', undefined, false);
     const { page } = session;

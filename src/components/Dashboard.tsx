@@ -20,20 +20,21 @@ export const signed = (v: number) => (v > 0 ? `+${num(v)}` : num(v));
 const percent = (a: number, b: number) => (b ? `${((a / b) * 100).toFixed(1)}%` : '—');
 export const winRate = (s: { wins: number; losses: number }) => percent(s.wins, s.wins + s.losses);
 
-export const RANGES = ['today', '7d', '30d', 'all'] as const;
+export const RANGES = ['1h', '2h', '4h', 'today', '1d', '2d', '7d', '15d', '30d', 'all'] as const;
 export type Range = (typeof RANGES)[number];
-export const rangeLabel = (r: Range) => ({ today: t('今天', 'Today'), '7d': t('近 7 天', 'Last 7 days'), '30d': t('近 30 天', 'Last 30 days'), all: t('全部', 'All') })[r];
-/** 从当天零点往前数：近 7 天含今天 */
+export const rangeLabel = (r: Range) => ({ '1h': t('近 1 小时', 'Last hour'), '2h': t('近 2 小时', 'Last 2 hours'), '4h': t('近 4 小时', 'Last 4 hours'), today: t('今天', 'Today'), '1d': t('近 1 天', 'Last 24 hours'), '2d': t('近 2 天', 'Last 2 days'), '7d': t('近 7 天', 'Last 7 days'), '15d': t('近 15 天', 'Last 15 days'), '30d': t('近 30 天', 'Last 30 days'), all: t('全部', 'All') })[r];
+const HOUR = 3600_000;
+const SPAN: Partial<Record<Range, number>> = { '1h': HOUR, '2h': 2 * HOUR, '4h': 4 * HOUR, '1d': 24 * HOUR, '2d': 48 * HOUR, '7d': 7 * 24 * HOUR, '15d': 15 * 24 * HOUR, '30d': 30 * 24 * HOUR };
+/** 今天从零点算，其余从此刻往前数。取整到分钟：每次画界面都算，结果老在变会不停重新查询 */
 export const sinceOf = (r: Range) => {
   if (r === 'all') return null;
   const d = new Date();
-  d.setHours(0, 0, 0, 0);
-  d.setDate(d.getDate() - { today: 0, '7d': 6, '30d': 29 }[r]);
-  return d.getTime();
+  if (r === 'today') return d.setHours(0, 0, 0, 0);
+  return d.setSeconds(0, 0) - SPAN[r]!;
 };
 
 /** 数据集有更新时重新计算；过了零点，“今天”在下一次更新时跟着变 */
-function useDashboard(spec: Dashboard, split: string, range: Range, filters: DashboardQuery['filters']) {
+function useDashboard(spec: Dashboard, split: string, range: Range, filters: Record<string, string>, show: DashboardQuery['show'] = 'acted') {
   const { datasets } = useStore();
   const info = datasets.find((d) => d.name === spec.dataset && !d.shadowedBy);
   const [stats, setStats] = useState<DashboardStats | null>(null);
@@ -42,12 +43,12 @@ function useDashboard(spec: Dashboard, split: string, range: Range, filters: Das
   useEffect(() => {
     let live = true;
     api()
-      .dashboardStats(spec, { split, since: sinceOf(range), filters })
+      .dashboardStats(spec, { split, since: sinceOf(range), filters, show })
       .then((s) => live && (setStats(s), setError('')))
       .catch((e: Error) => live && setError(e.message));
     return () => void (live = false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [spec, split, range, filterKey, info?.rows, info?.updatedAt]);
+  }, [spec, split, range, show, filterKey, info?.rows, info?.updatedAt]);
   return { stats, error };
 }
 
@@ -110,7 +111,8 @@ function DashboardView({ spec, research }: { spec: Dashboard; research: Research
   const [filters, setFilters] = useState<Record<string, string>>({});
   const tabs = [...(spec.time ? [t('按天', 'By day')] : []), ...spec.groups.map((g) => g.label)];
   const [tab, setTab] = useState(0);
-  const { stats: s, error } = useDashboard(spec, split || spec.split.values[0]!, range, filters);
+  const [show, setShow] = useState<NonNullable<DashboardQuery['show']>>('all');
+  const { stats: s, error } = useDashboard(spec, split || spec.split.values[0]!, range, filters, show);
 
   const acted = spec.acted || t('参与', 'Acted');
   const unit = spec.unit || t('条', ' records');
@@ -141,7 +143,7 @@ function DashboardView({ spec, research }: { spec: Dashboard; research: Research
           );
         })}
       </div>
-      {split === RESEARCH && research ? <ResearchBody spec={research} since={sinceOf(range)} /> : <div className="min-h-0 flex-1 space-y-5 overflow-auto p-4 text-[12px]">
+      {split === RESEARCH && research ? <ResearchBody spec={research} since={sinceOf(range)} periods={RANGES.filter((r) => r !== 'today' && r !== '30d').map((r) => ({ label: rangeLabel(r), since: sinceOf(r) }))} /> : <div className="min-h-0 flex-1 space-y-5 overflow-auto p-4 text-[12px]">
         {spec.note && <p className="text-slate-400">{spec.note}</p>}
         {error && <p className="text-red-400">{error}</p>}
         {s && (
@@ -204,9 +206,12 @@ function DashboardView({ spec, research }: { spec: Dashboard; research: Research
               </section>
             )}
 
-            {spec.columns.length > 0 && s.recent.length > 0 && (
+            {spec.columns.length > 0 && s.total > 0 && (
               <section>
-                <h3 className="mb-1.5 text-[13px] font-medium text-slate-200">{t(`最近 ${s.recent.length} ${unit}`, `Latest ${s.recent.length}`)}</h3>
+                <div className="mb-1.5 flex flex-wrap items-center gap-2">
+                  <h3 className="text-[13px] font-medium text-slate-200">{t(`最近 ${s.recent.length} ${unit}`, `Latest ${s.recent.length}`)}</h3>
+                  <Segmented value={show} onChange={(v) => setShow(v as typeof show)} options={[{ value: 'all', label: t('全部', 'All') }, { value: 'acted', label: t(`只看${acted}的`, 'Acted on') }, { value: 'skipped', label: t(`只看没${acted}的`, 'Not acted on') }]} />
+                </div>
                 <Table head={spec.columns.map((c) => ({ label: c.label, right: c.format === 'number' || c.format === 'signed' }))} rows={s.recent.map((r) => r.map((v, i) => cell(v, spec.columns[i]!.format)))} />
               </section>
             )}

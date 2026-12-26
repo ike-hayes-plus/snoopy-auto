@@ -36,7 +36,38 @@ function checked(r: ResearchRow, trained: ResearchRow | undefined): string {
   return r.per100 + r.margin < 0 ? t('没通过', 'Not confirmed') : t('还看不出', 'Unclear');
 }
 
-export function ResearchBody({ spec, since }: { spec: Research; since: number | null }) {
+/** 分出输赢的不到这么多次时，胜率的误差超过 ±10 个百分点 */
+const ENOUGH = 100;
+const periodCell = (r: ResearchRow | undefined) => {
+  const n = r ? r.wins + r.losses : 0;
+  if (!r || !n) return '—';
+  const p = r.wins / n;
+  return `${winRate(r)} ${n < ENOUGH ? t('太少', 'too few') : `±${(196 * Math.sqrt((p * (1 - p)) / n)).toFixed(1)}`} · ${num(n)}`;
+};
+
+/** 每个方案一行、每个时段一列；次数按所在范围最长的那一列排 */
+function Periods({ periods, rows, item, series }: { periods: { label: string }[]; rows: ResearchRow[][]; item: string; series: string }) {
+  const longest = rows.at(-1) ?? [];
+  if (!longest.length) return null;
+  const of = rows.map((l) => new Map(l.map((r) => [r.name, r])));
+  return (
+    <section aria-label={t('各时段对比', 'By period')}>
+      <h3 className="mb-1.5 text-[13px] font-medium text-slate-200">{t('各时段对比（胜率 ± 误差 · 分出输赢的次数）', 'By period (win rate ± margin · decided count)')}</h3>
+      <Table
+        head={[{ label: t('方案', 'Plan'), right: false }, ...periods.map((p) => ({ label: p.label, right: true }))]}
+        rows={longest.map((r) => [r.name, ...of.map((m) => periodCell(m.get(r.name)))])}
+      />
+      <p className="mt-1.5 text-slate-500">
+        {t(
+          `不到 ${ENOUGH} ${item}写“太少”，那时的胜率基本是运气。各时段是重叠的：短的包含在长的里面，不能当作几次独立的印证。近 2 天以内按每一${item}的时间算（10 分钟一段），更长的按${series}开始的时间算。`,
+          `Below ${ENOUGH} is marked "too few": the win rate is mostly luck. Periods overlap, so they do not confirm each other. Up to 2 days uses each item's own time (10-minute steps); longer periods go by when the series started.`,
+        )}
+      </p>
+    </section>
+  );
+}
+
+export function ResearchBody({ spec, since, periods }: { spec: Research; since: number | null; periods: { label: string; since: number | null }[] }) {
   const { research: state, run } = useStore();
   const [vendor, setVendor] = useState('');
   const [kind, setKind] = useState('');
@@ -59,7 +90,7 @@ export function ResearchBody({ spec, since }: { spec: Research; since: number | 
       fn();
     };
     api()
-      .researchView({ since, vendor, source, kind, part })
+      .researchView({ since, vendor, source, kind, part, periods: periods.map((p) => p.since) })
       .then((v) => use(() => (setView(v), setError(''))))
       .catch((e: unknown) => use(() => setError(errorText(e))));
   }, [query, state]);
@@ -139,6 +170,7 @@ export function ResearchBody({ spec, since }: { spec: Research; since: number | 
             </p>
           )}
           {r.rows.length ? <Rows rows={r.rows} trained={r.split && part === 'test' ? r.trained : undefined} /> : <p className="text-slate-500">{t('还没有能比较的数据。', 'Nothing to compare yet.')}</p>}
+          <Periods periods={periods} rows={view.periods} item={u.item} series={u.series} />
           {r.acts.length > 0 && (
             <section>
               <h3 className="mb-1.5 text-[13px] font-medium text-slate-200">{t('自己的记录，和同一方案在收集数据上的成绩对比', 'Your own records, next to the same plan on collected data')}</h3>

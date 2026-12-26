@@ -142,13 +142,28 @@ async function gotoIfNeeded(page: Page, url: string): Promise<void> {
 
 // ───────────────────────── 外部 Chrome ─────────────────────────
 
+export interface Rect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+/** 窗口放在 area 的左上角，右边至少给应用留 beside 宽；放好后把实际的位置告诉 done */
+export interface Placement {
+  area: Rect;
+  beside: number;
+  done: (window: Rect) => void;
+}
+/** 给应用留出宽度后，页面要缩得比这还小就不并排（如电脑版页面）：看不清 */
+const MIN_BESIDE_SCALE = 0.6;
+
 /**
  * 自己启动本机 Chrome（见 chrome-process.ts），Playwright 经 WorkerMask 的转发连接，Worker 的身份由它在启动前改写。
  * seed 为指纹噪声种子的来源（按账号固定）。代理设在浏览器上下文上，认证由 Playwright 应答。
  */
 export async function launchChrome(
   settings: BrowserSettings,
-  opts: { headless?: boolean; seed?: string; proxy?: ProxyConfig | null; region?: Region } = {},
+  opts: { headless?: boolean; seed?: string; proxy?: ProxyConfig | null; region?: Region; place?: Placement } = {},
 ): Promise<BrowserSession> {
   const proxy = opts.proxy;
   const chrome = await startChrome({
@@ -166,7 +181,7 @@ export async function launchChrome(
   try {
     workers = await WorkerMask.start(chrome.wsEndpoint);
     browser = await chromium.connectOverCDP(workers.endpoint);
-    return await openChrome(chrome, browser, workers, settings, opts.seed ?? '', opts.region ?? {}, proxy ?? null, opts.headless ?? false);
+    return await openChrome(chrome, browser, workers, settings, opts.seed ?? '', opts.region ?? {}, proxy ?? null, opts.headless ?? false, opts.place ?? null);
   } catch (e) {
     await browser?.close().catch(() => undefined);
     workers?.close();
@@ -184,6 +199,7 @@ async function openChrome(
   region: Region,
   proxy: ProxyConfig | null,
   headless: boolean,
+  place: Placement | null,
 ): Promise<BrowserSession> {
   const h5 = settings.pageMode === 'h5';
   // 外部 Chrome 不支持自适应，按固定视口选机型；Web 模式沿用 Chrome 自己的 UA，系统版本与显卡报固定值
@@ -211,7 +227,8 @@ async function openChrome(
     { identity, mask, region, touchPoints: h5 ? MOBILE_TOUCH_POINTS : 0 },
     h5 ? { width, height, screenWidth: screen.width, screenHeight: screen.height, screenOrientation: height >= width ? { type: 'portraitPrimary', angle: 0 } : { type: 'landscapePrimary', angle: 90 } } : null,
   );
-  return ChromeSession.open(chrome, browser, workers, context, identity, mask, h5, region, headless ? null : settings.viewport);
+  const beside = place && (place.area.width - place.beside) / width >= MIN_BESIDE_SCALE ? place : null;
+  return ChromeSession.open(chrome, browser, workers, context, identity, mask, h5, region, headless ? null : settings.viewport, beside);
 }
 
 async function browserUserAgent(browser: Browser): Promise<string> {
@@ -241,6 +258,7 @@ class ChromeSession implements BrowserSession {
     private region: Region,
     /** 要按它调窗口大小；无头时没有窗口，为 null */
     private readonly fit: { width: number; height: number } | null,
+    private readonly place: Placement | null,
     public page: Page,
   ) {
     this.watch();
@@ -256,13 +274,15 @@ class ChromeSession implements BrowserSession {
     mobile: boolean,
     region: Region,
     fit: { width: number; height: number } | null,
+    place: Placement | null,
   ): Promise<ChromeSession> {
-    const { page, scale } = await ChromeSession.newWindow(context, workers, mobile, fit);
-    const session = new ChromeSession(chrome, browser, workers, identity, mask, mobile, region, fit, page);
+    const { page, scale, window } = await ChromeSession.newWindow(context, workers, mobile, fit, place);
+    const session = new ChromeSession(chrome, browser, workers, identity, mask, mobile, region, fit, place, page);
     session.pointerScale = scale;
     // 被测页 window.open 打开的新页面同样要模拟
     context.on('page', (p) => void session.prepare(p).catch(() => undefined));
     await session.usePage(page);
+    if (place && window) place.done(window);
     // 与内置浏览器一致：主页面要开新窗口时在原页面打开，不多出一个浏览器窗口
     workers.takePopup = (opener, url) => {
       if (opener !== session.mainTarget) return false;
@@ -280,7 +300,7 @@ class ChromeSession implements BrowserSession {
    * 打开主页面，窗口正好包住它。手机竖屏比笔记本屏幕高，放不下时整体缩小显示（底部的筹码、余额才不会被截掉），
    * 网页看到的尺寸不变；返回缩放比例
    */
-  private static async newWindow(context: BrowserContext, workers: WorkerMask, mobile: boolean, fit: { width: number; height: number } | null): Promise<{ page: Page; scale: number }> {
+  private static async newWindow(context: BrowserContext, workers: WorkerMask, mobile: boolean, fit: { width: number; height: number } | null, place: Placement | null): Promise<{ page: Page; scale: number; window?: Rect }> {
     if (!fit) return { page: await context.newPage(), scale: 1 };
     const { takePopup } = workers;
     workers.takePopup = null;
@@ -300,6 +320,11 @@ class ChromeSession implements BrowserSession {
       }
       cdp = await context.newCDPSession(page);
       ({ windowId } = await cdp.send('Browser.getWindowForTarget'));
+      if (place) {
+        // 先摆到位、撑满高度，再量能放多大
+        const { area, beside } = place;
+        await cdp.send('Browser.setWindowBounds', { windowId, bounds: { left: area.x, top: area.y, width: Math.min(fit.width, area.width - beside), height: area.height } });
+      }
       const room = await page.evaluate(() => new Promise<{ width: number; height: number }>((r) => setTimeout(() => r({ width: innerWidth, height: innerHeight }), 300)));
       const { bounds } = await cdp.send('Browser.getWindowForTarget');
       bar = (bounds.height ?? room.height) - room.height;
@@ -313,9 +338,10 @@ class ChromeSession implements BrowserSession {
     // 尺寸没变时 Playwright 不会重新设置，所以先差 1 像素再改回来
     await page.setViewportSize({ width: fit.width, height: fit.height + 1 });
     await page.setViewportSize(fit);
-    await cdp.send('Browser.setWindowBounds', { windowId, bounds: { width: Math.ceil(fit.width * scale), height: Math.ceil(fit.height * scale) + bar } });
+    await cdp.send('Browser.setWindowBounds', { windowId, bounds: { ...(place && { left: place.area.x, top: place.area.y }), width: Math.ceil(fit.width * scale), height: Math.ceil(fit.height * scale) + bar } });
+    const { bounds: b } = await cdp.send('Browser.getWindowForTarget');
     await cdp.detach();
-    return { page, scale };
+    return { page, scale, window: { x: b.left ?? 0, y: b.top ?? 0, width: b.width ?? 0, height: b.height ?? 0 } };
   }
 
   private prepare(page: Page): Promise<CDPSession> {
@@ -362,7 +388,7 @@ class ChromeSession implements BrowserSession {
 
   async recover(url: string): Promise<void> {
     const old = this.page;
-    const { page, scale } = await ChromeSession.newWindow(old.context(), this.workers, this.mobile, this.fit);
+    const { page, scale } = await ChromeSession.newWindow(old.context(), this.workers, this.mobile, this.fit, this.place);
     this.page = page;
     this.pointerScale = scale;
     await this.usePage(page);

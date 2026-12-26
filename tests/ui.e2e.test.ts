@@ -59,7 +59,7 @@ beforeAll(async () => {
           split: { field: 'mode', values: ['模拟', '实盘'] },
           filters: [{ field: 'plan', label: '方案' }],
           groups: [{ label: '按方案', field: 'plan' }],
-          columns: [{ label: '方案', field: 'plan' }, { label: '输赢', field: 'net', format: 'signed' }],
+          columns: [{ label: '方案', field: 'plan' }, { label: '输赢', field: 'net', format: 'signed' }, { label: '理由', field: 'why', missing: '照常' }],
         },
         sections: [{ title: '设置', controls: ['模式', '深度', '不要的'] }, { title: '高级', controls: ['少用'], collapsed: true }, ...Array.from({ length: 40 }, (_, i) => ({ title: `占位 ${i}` }))],
         actions: [{ label: '改回五秒', setVariable: { name: '快速·超时', value: '5' } }],
@@ -895,11 +895,29 @@ it('选外部 Chrome：中间区域收起、两栏占满；换回内置浏览器
   await ui.mouse.up();
   await expect.poll(async () => Math.abs((await width(ui.locator('aside').first())) - (left - 60))).toBeLessThanOrEqual(1);
   await ui.screenshot({ path: shot('ui-chrome.png') });
+  // 真的打开：浏览器在左、应用在右，应用正好占满右边剩下的；换回内置浏览器时窗口回到原位
+  if (process.platform !== 'linux' || process.env.DISPLAY) {
+    const place = () =>
+      app.evaluate(({ BrowserWindow, screen }) => {
+        const b = BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().startsWith('about:'))!.getBounds();
+        return { b, area: screen.getDisplayMatching(b).workArea };
+      });
+    const { b: old, area } = await place();
+    await ui.getByRole('button', { name: '打开', exact: true }).click();
+    await ui.getByRole('button', { name: '关闭', exact: true }).waitFor({ timeout: 30_000 });
+    const { b } = await place();
+    expect(b.x).toBeGreaterThan(area.x + 100);
+    expect([b.x + b.width, b.y, b.height]).toEqual([area.x + area.width, area.y, area.height]);
+    await ui.getByRole('button', { name: '内置浏览器' }).click();
+    await expect.poll(async () => (await place()).b, { timeout: 20_000 }).toEqual(old);
+    await ui.getByRole('button', { name: '关闭', exact: true }).click();
+    await ui.getByRole('button', { name: '打开', exact: true }).waitFor();
+  }
   await ui.getByRole('button', { name: '内置浏览器' }).click();
   await expect.poll(() => width(main)).toBe(before);
   await ui.getByRole('button', { name: '打开', exact: true }).click();
   await ui.getByRole('button', { name: '关闭', exact: true }).waitFor();
-}, 40_000);
+}, 90_000);
 
 it('执行日志按天写入数据目录 logs/', async () => {
   const dir = join(dataDir, 'logs');
@@ -1097,8 +1115,15 @@ it('看板：面板上显示今天的概况，点开是独立窗口，可按时�
   const tile = (title: string) => board.getByText(title, { exact: true }).locator('..').locator('div').last().innerText();
   await expect.poll(() => tile('净输赢')).toBe('+120');
   expect(await Promise.all(['总单数', '下单单数', '赢 / 输 / 平', '预期输赢'].map(tile))).toEqual(['4', '3', '2 / 1 / 0', '-3']);
-  await board.getByText('没有信号').waitFor();
+  await board.getByRole('listitem').getByText('没有信号').waitFor();
   await board.getByRole('img', { name: '累计曲线' }).waitFor();
+  // 明细默认连没下的也列出来，可以只看一种
+  const latest = () => board.locator('table').last().locator('tbody tr').evaluateAll((l) => l.map((r) => [...r.querySelectorAll('td')].map((c) => c.textContent).join(' ')));
+  await expect.poll(latest).toEqual(['乙 — 没有信号', '乙 -10 照常', '甲 +30 照常', '甲 +100 照常']);
+  await board.getByRole('button', { name: '只看没下单的' }).click();
+  await expect.poll(latest).toEqual(['乙 — 没有信号']);
+  await board.getByRole('button', { name: '只看下单的' }).click();
+  await expect.poll(latest).toEqual(['乙 -10 照常', '甲 +30 照常', '甲 +100 照常']);
   await win.screenshot({ path: shot('ui-dashboard.png') });
   // 样式也带过去了；窗口能移动、能缩放，页面照常显示
   expect(await board.evaluate((el) => getComputedStyle(el).display)).toBe('flex');
@@ -1114,6 +1139,8 @@ it('看板：面板上显示今天的概况，点开是独立窗口，可按时�
   await board.getByRole('button', { name: '按方案', exact: true }).click();
   const rows = () => board.locator('table').first().locator('tbody tr').evaluateAll((l) => l.map((r) => [...r.querySelectorAll('td')].map((c) => c.textContent).slice(0, 2).join(' ')));
   await expect.poll(rows).toEqual(['甲 2', '乙 1']);
+  await board.getByLabel('时间范围').selectOption('1h');
+  await expect.poll(() => tile('净输赢')).toBe('+20');
   await board.getByLabel('时间范围').selectOption('today');
   await expect.poll(() => tile('净输赢')).toBe('+20');
   await board.getByLabel('方案', { exact: true }).selectOption('乙');
@@ -1124,7 +1151,7 @@ it('看板：面板上显示今天的概况，点开是独立窗口，可按时�
   await expect.poll(() => win.isClosed()).toBe(true);
 
   win = await open();
-  await win.getByText('没有信号').waitFor();
+  await win.getByRole('listitem').getByText('没有信号').waitFor();
   await ui.getByRole('tab', { name: '流程', exact: true }).click();
   expect(win.isClosed()).toBe(false);
   await scheme.selectOption(before);

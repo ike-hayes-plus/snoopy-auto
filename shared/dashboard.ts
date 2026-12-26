@@ -47,8 +47,8 @@ export const DashboardSchema = z.object({
       }),
     )
     .default([]),
-  /** 明细的列；field 可以是点分路径。items 不为空时取这些子字段连起来：字段是数组时取每一项的，是对象时如「88 / 42」（format 为 number 时取整、加千分位） */
-  columns: z.array(z.object({ label: z.string(), field: z.string(), items: z.array(z.string()).default([]), format: z.enum(['text', 'time', 'number', 'signed']).default('text') })).default([]),
+  /** 明细的列；field 可以是点分路径。items 不为空时取这些子字段连起来：字段是数组时取每一项的，是对象时如「88 / 42」（format 为 number 时取整、加千分位）。missing 为取不到值时显示的文字 */
+  columns: z.array(z.object({ label: z.string(), field: z.string(), items: z.array(z.string()).default([]), format: z.enum(['text', 'time', 'number', 'signed']).default('text'), missing: z.string().default('') })).default([]),
 });
 export type Dashboard = z.infer<typeof DashboardSchema>;
 
@@ -57,8 +57,10 @@ export const DashboardQuerySchema = z.object({
   /** 只看这个时间（毫秒）及以后的；null 为全部 */
   since: z.number().nullable().default(null),
   filters: z.record(z.string().max(200), z.string().max(2000)).default({}),
+  /** 明细列哪些：参与了的、没参与的（含没做决定的）、全部 */
+  show: z.enum(['acted', 'skipped', 'all']).default('acted'),
 });
-export type DashboardQuery = z.infer<typeof DashboardQuerySchema>;
+export type DashboardQuery = z.input<typeof DashboardQuerySchema>;
 
 export interface DashboardGroupRow {
   key: string;
@@ -103,7 +105,7 @@ export interface DashboardStats {
   /** 按天（新的在前） */
   days: DashboardGroupRow[];
   groups: DashboardGroupRow[][];
-  /** 最近参与的记录（新的在前），只含声明的列 */
+  /** 最近的记录（新的在前，哪些见查询的 show），只含声明的列 */
   recent: unknown[][];
   /** 各筛选字段在时间范围内的取值 */
   options: Record<string, string[]>;
@@ -148,9 +150,10 @@ export function dashboardStats(rows: Row[], spec: Dashboard, q: DashboardQuery):
   const sum = (list: Row[], field: string) => list.reduce((a, r) => a + num(r, field), 0);
   const settledOf = (list: Row[]) => list.filter((r) => num(r, spec.amount) > 0 && isNum(r[spec.value]));
 
-  const ranged = spec.time && q.since !== null ? rows.filter((r) => num(r, spec.time) >= q.since!) : rows;
+  const since = q.since ?? null;
+  const ranged = spec.time && since !== null ? rows.filter((r) => num(r, spec.time) >= since) : rows;
   const options = Object.fromEntries(spec.filters.map((f) => [f.field, [...new Set(ranged.map((r) => valueKey(r[f.field])))].filter(Boolean).sort()]));
-  const scope = ranged.filter((r) => spec.filters.every((f) => !q.filters[f.field] || valueKey(r[f.field]) === q.filters[f.field]));
+  const scope = ranged.filter((r) => spec.filters.every((f) => !q.filters?.[f.field] || valueKey(r[f.field]) === q.filters[f.field]));
   const mine = scope.filter((r) => valueKey(r[spec.split.field]) === q.split);
   if (spec.time) mine.sort((a, b) => num(a, spec.time) - num(b, spec.time));
   const acted = mine.filter((r) => num(r, spec.amount) > 0);
@@ -198,6 +201,10 @@ export function dashboardStats(rows: Row[], spec: Dashboard, q: DashboardQuery):
   const reasons = new Map<string, number>();
   for (const r of mine) if (!(num(r, spec.amount) > 0)) reasons.set(valueKey(r[spec.reason]), (reasons.get(valueKey(r[spec.reason])) ?? 0) + 1);
 
+  const isActed = (r: Row) => num(r, spec.amount) > 0;
+  const shown = !q.show || q.show === 'acted' ? acted : scope.filter((r) => ['', q.split].includes(valueKey(r[spec.split.field])) && (q.show === 'all' || !isActed(r)));
+  if (spec.time && shown !== acted) shown.sort((a, b) => num(a, spec.time) - num(b, spec.time));
+
   const total = tally('', acted, true);
   const variance = sum(settled, spec.variance);
   return {
@@ -232,10 +239,10 @@ export function dashboardStats(rows: Row[], spec: Dashboard, q: DashboardQuery):
       const name = (r: Row) => { const key = valueKey(getPath(r, g.field)); return g.names[key] ?? key; };
       return groupBy(items, name, !g.list).sort((a, b) => b.acted - a.acted || a.key.localeCompare(b.key)).slice(0, MAX_ROWS);
     }),
-    recent: acted
+    recent: shown
       .slice(-MAX_RECENT)
       .reverse()
-      .map((r) => spec.columns.map((c) => columnValue(r, c))),
+      .map((r) => spec.columns.map((c) => columnValue(r, c) ?? (c.missing || null))),
     options,
   };
 }

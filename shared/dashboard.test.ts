@@ -46,6 +46,11 @@ describe('看板', () => {
     expect(run({ since: day(2, 0) })).toMatchObject({ total: 6, acted: 3, value: -20, options: { plan: ['a'] } });
     const b = run({ filters: { plan: 'b' } });
     expect(b).toMatchObject({ total: 1, value: 20, options: { plan: ['a', 'b'] }, recent: [[day(1, 14), 'x 5、y 5']] });
+    const all = [...rows.map((r) => ({ ...r })), { time: day(9), why: null }];
+    const shown = (show: 'acted' | 'skipped' | 'all') => dashboardStats(all, { ...spec, columns: [{ label: '额', field: spec.amount, items: [], format: 'text', missing: '没下' }] }, { split: '模拟', show }).recent.flat();
+    expect(shown('acted')).not.toContain('没下');
+    expect(new Set(shown('skipped').map((v) => v || '没下'))).toEqual(new Set(['没下']));
+    expect(shown('all')).toHaveLength(shown('acted').length + shown('skipped').length);
     expect(dashboardStats([], spec, { split: '模拟', since: null, filters: {} })).toMatchObject({ total: 0, acted: 0, value: 0, z: null, curve: [{ n: 0, y: 0, ref: 0 }], days: [], recent: [] });
   });
 

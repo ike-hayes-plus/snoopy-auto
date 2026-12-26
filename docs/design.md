@@ -59,6 +59,7 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
 
 - 两种浏览器都加 `--disable-site-isolation-trials`，让跨站 iframe 与页面同进程：否则 Chrome 会对另一个进程里的 iframe 多除一次像素比，里面的尺寸变成三分之一，触摸也点偏；Web 模式下里面的 `screen` 会露出电脑真实的屏幕，与外层页面对不上。
 - 外部 Chrome 的窗口正好包住页面（`ChromeSession.newWindow`）：先在不模拟尺寸的空白页量出窗口里能放多大，放不下时（手机竖屏比笔记本屏幕高）整体缩小显示，由 `WorkerMask` 给每个页面的尺寸模拟加上 `scale`，网页看到的尺寸不变，点击坐标乘以 `pointerScale`。普通窗口最窄 500，H5 模式改用弹出式窗口，地址栏只读、没有标签栏。
+- 打开外部 Chrome 时和应用并排（`Placement`、`besideChrome`）：浏览器在工作区左上角、撑满高度后再量缩放，应用占右边剩下的；给应用留出最小宽度后页面要缩到 0.6 以下的不并排。每次打开摆一次，换回内置浏览器时没挪过的放回原位。
 - 分析模式的收集页（`openSide`）在外部 Chrome 里是隐藏页面（`Target.createTarget` 的 `hidden`）：没有窗口和标签，身份、登录、代理与主页面相同，画面照常刷新。Chrome 把它的类型报成 `other`，`WorkerMask` 改成 `page` 后 Playwright 才接管。
 - DOM 组件、Canvas 区域、脚本条件都可配置 `framePath`（从外到内每层 iframe 的选择器），支持多层、跨域 iframe。
 - 不使用 Playwright `boundingBox`：它对 iframe 内元素漏算了 iframe 的边框与内边距。改为逐层累加 iframe 内容区原点。
@@ -339,7 +340,7 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
 
 ```
 Panel = { title,
-          dashboard?: { dataset, value, amount, expected?, variance?, time?, bonus?, reason?, split, filters?, groups?（可按两边相差的倍数分段）, columns?（field 可为点分路径，items 取子字段连成一格）, title?, note?, unit?, acted? },
+          dashboard?: { dataset, value, amount, expected?, variance?, time?, bonus?, reason?, split, filters?, groups?（可按两边相差的倍数分段）, columns?（field 可为点分路径，items 取子字段连成一格，missing 为取不到值时的文字）, title?, note?, unit?, acted? },
           sections: [{ title, collapsed?, controls?: [变量名],
                        readouts?: [{ label, data: 运行数据名, fields: [字段路径], big?: 大字显示, grid?: 多列显示 }],
                        paramsOf?: 选库变量名,
@@ -347,13 +348,13 @@ Panel = { title,
           actions?: [{ label, runScript?, setVariable? }] }
 ```
 
-- 看板（`shared/dashboard.ts`、`Dashboard.tsx`）：包只声明数据集的哪些字段是输赢、投入、预期、时间，统计由工具在主进程对全部记录算。面板顶部是今天的概况，点开是独立窗口（可拖动、缩放，开着时内嵌页面照常显示，换方案时关掉）：筛选、汇总、实际与预期的累计曲线、分组对比、没参与的理由、最近明细。`split` 的各个值（如模拟与实盘）永远分开统计。`bonus` 是输赢以外的所得（如返利），单独列出，也列出合计。
+- 看板（`shared/dashboard.ts`、`Dashboard.tsx`）：包只声明数据集的哪些字段是输赢、投入、预期、时间，统计由工具在主进程对全部记录算。面板顶部是今天的概况，点开是独立窗口（可拖动、缩放，开着时内嵌页面照常显示，换方案时关掉）：筛选、汇总、实际与预期的累计曲线、分组对比、没参与的理由、最近明细（可只看参与的或没参与的）。`split` 的各个值（如模拟与实盘）永远分开统计。`bonus` 是输赢以外的所得（如返利），单独列出，也列出合计。
 - 分析模式（`shared/research.ts`、`core/research/`、`ResearchBody.tsx`）：包用 `research` 声明从哪些 WebSocket 消息取数据、怎么解析、怎么判断在不在收集的页面、怎么走一遍页面、怎么评分。只读旁听（Playwright 的 `websocket` 事件，不包页面的 WebSocket、不发消息）。
   - 在单独的隐藏页面里收集，和流程同时进行。地址由包的 `link` 脚本从主页面取，用同一个登录会话直接打开（`BrowserSession.openSide`，与主页面共用一条调试连接，身份一致）；不注入包的页面脚本，免得它们改写运行数据。主页面还没进去时：流程在跑就等，没有流程在跑就运行方案当前的流程，一进去立刻停，这一段一律按观察模式执行（`forceObserve`）。隐藏页面一打开主页面就失效的，关掉它，流程结束前不再收集。主页面换账号、崩溃恢复、关闭时隐藏页面一起关，开关还开着就重新打开。
   - 数据存 `research/名称.db`（SQLite），不设上限：`sources` 来源 → `series` 序列 → `items` 条目。消息给的是整条序列，接得上只补新增的，接不上算新的一条，所以重复收到不会重复存。
   - 自己的记录（`research.records` 指定的数据集）也进同一个库，和分析模式开没开无关，数据集一变就同步。条目不管从哪看到都只存一份：同一来源、时间对得上、走势一致的并到同一条序列，只补细节；自己的记录单独存在 `records`，指向对应的条目。看板里自己的记录和同一方案在收集数据上的成绩并排比，不混在一起算。
   - `research.kinds` 按名称给来源分类型，查询时现算，不存库。默认只比标了 `base` 的（规则相同）；评分脚本拿到类型，派彩规则不同又算不出金额的只给输赢次数。
-  - 评分按序列缓存，只算新增、变长和补过细节的；没从头看起的序列不评分；评分代码或参数变了，先把上一版结论存进 `reports` 再全部重算。误差按序列算（同一序列里的输赢互相牵连）。
+  - 评分按序列缓存，只算新增、变长和补过细节的；没从头看起的序列不评分；评分代码或参数变了，先把上一版结论存进 `reports` 再全部重算。误差按序列算（同一序列里的输赢互相牵连）。近 3 天的另按 10 分钟一段存在 `slots`（评分脚本返回），范围起点在 3 天内的按每一条的时间算，更早的按序列开始的时间算；订阅时补发的一批同时到，按平常的间隔往前推算时间。
 - 按名称引用变量、运行数据和数据集，不走前缀规则；找不到时面板上显示“未找到”，不列为问题（运行数据运行前不存在是正常的）。`runScript` 是脚本 id，照常加前缀。
 - 运行、停止、观察模式、分析模式只在顶栏，面板不重复放。面板不保存自己的状态。
 - 变量的三种类型（数值、下拉、选库）是通用能力，面板和变量面板共用；值仍是字符串。选库的控件下面显示所选的库的说明（`LibraryNote`，取自代码开头的注释，`{名字}` 换成变量现在的值）。

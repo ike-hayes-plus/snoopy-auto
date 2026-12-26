@@ -12,7 +12,7 @@ import type { LogLevel, RunStatus } from '../../shared/ipc';
 import { t } from '../../shared/i18n';
 import { RESEARCH_OFF, type Research, type ResearchState } from '../../shared/research';
 import type { UserScript } from '../../shared/types';
-import type { ResearchStore } from './store';
+import { KEEP_MS, SLOT_MS, type ResearchStore } from './store';
 
 /** 包声明的分析，以及它用到的脚本 */
 export interface ResearchPlan {
@@ -56,7 +56,7 @@ const Snapshots = z.array(z.object({ code: z.string().min(1), seq: z.array(z.arr
 const Parsed = z.object({ list: Snapshots, state: z.unknown().optional() });
 const Fed = z.object({ vendor: z.string().min(1), names: z.record(z.string(), z.string()).default({}), list: Snapshots });
 const n = z.number();
-const Scored = z.array(z.object({ id: z.number().int(), scores: z.array(z.tuple([z.string().min(1), n, n, n, n, n, n])) }));
+const Scored = z.array(z.object({ id: z.number().int(), scores: z.array(z.tuple([z.string().min(1), n, n, n, n, n, n])), slots: z.array(z.tuple([n, z.string().min(1), n, n, n, n, n, n])).default([]) }));
 
 const BATCH_MS = 500;
 const POLL_MS = 250;
@@ -424,8 +424,8 @@ export class Analysis {
       const store = this.deps.store();
       store.useVersion(version, Object.entries(vars).map(([k, v]) => `${k}=${v}`).join('，'));
       for (let list = store.toScore(SCORE_BATCH); list.length && !signal?.aborted; list = store.toScore(SCORE_BATCH)) {
-        const got = new Map(Scored.parse(await this.deps.compute(score, { series: list }, vars)).map((x) => [x.id, x.scores]));
-        store.saveScores(list.map((s) => ({ id: s.id, count: s.items.length, scores: got.get(s.id) ?? [] })));
+        const got = new Map(Scored.parse(await this.deps.compute(score, { series: list, slotMs: SLOT_MS, slotsFrom: Date.now() - KEEP_MS }, vars)).map((x) => [x.id, x]));
+        store.saveScores(list.map((s) => ({ id: s.id, count: s.items.length, scores: got.get(s.id)?.scores ?? [], slots: got.get(s.id)?.slots ?? [], at: s.at })));
       }
     })().finally(() => (this.scoring = null)));
   }

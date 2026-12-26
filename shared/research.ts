@@ -54,7 +54,9 @@ export const ResearchSchema = z.object({
   silentMs: z.number().int().min(5000).default(90_000),
   /**
    * 计算脚本：data.series 为一批序列 [{ id, name, vendor, kind, items }]（kind 为来源的类型），返回 [{ id, scores: [[方案, 参与, 赢, 输, 投入, 输赢, 预期输赢]] }]；
-   * 不适用的序列 scores 为空；只知道输赢次数、算不出金额的，投入、输赢、预期都写 0
+   * 不适用的序列 scores 为空；只知道输赢次数、算不出金额的，投入、输赢、预期都写 0。
+   * 要能按近几小时、几天看，还要返回 slots: [[段的开始, 方案, 参与, …同上]]：每条序列另带 at（各条的时间），
+   * 时间不早于 data.slotsFrom 的条目按 Math.floor(时间 / data.slotMs) * data.slotMs 分段合计
    */
   score: script(),
   /** 评分脚本能用的变量名，以 * 结尾的按开头匹配；它们的值变了就全部重算 */
@@ -94,7 +96,7 @@ export interface ResearchState {
 export const RESEARCH_OFF: ResearchState = { on: false, phase: 'off', message: '', sources: 0, series: 0, items: 0 };
 
 export const ResearchQuerySchema = z.object({
-  /** 只看这个时间（毫秒）及以后开始的序列；null 为全部 */
+  /** 只看这个时间（毫秒）及以后的；null 为全部。近几天的按每一条的时间算，更早的按序列开始的时间算 */
   since: z.number().nullable().default(null),
   vendor: z.string().max(200).default(''),
   source: z.string().max(200).default(''),
@@ -102,6 +104,8 @@ export const ResearchQuerySchema = z.object({
   kind: z.string().max(200).default(''),
   /** 划分过训练 / 验证的：只看哪一段；没划分过时都是全部 */
   part: z.enum(['all', 'train', 'test']).default('all'),
+  /** 另外按这些起点各算一份成绩，并排比较 */
+  periods: z.array(z.number().nullable()).max(12).default([]),
 });
 export type ResearchQuery = z.infer<typeof ResearchQuerySchema>;
 
@@ -179,6 +183,8 @@ export interface SavedReport {
 }
 export interface ResearchView {
   report: ResearchReport;
+  /** 按查询里的 periods 依次 */
+  periods: ResearchRow[][];
   params: string;
   saved: SavedReport[];
 }

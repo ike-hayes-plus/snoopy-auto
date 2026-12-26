@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { stillNeeded, type ResearchRecord } from '../../shared/research';
 import { syncRecords } from './records';
-import { ResearchStore, type Cell } from './store';
+import { ResearchStore, SLOT_MS, type Cell } from './store';
 
 const FIELDS = ['result', 'point'];
 const seq = (s: string): Cell[][] => [...s].map((c, i) => [c, i]);
@@ -50,7 +50,7 @@ it('评分：只算新增和变长的；误差按序列算；换版本先存下�
   expect(s.toScore(10)).toEqual([]); // 还不知道名称
   s.setNames('V', { a: '甲', b: '乙', c: '丙', d: '丁' });
   const todo = s.toScore(10);
-  expect(todo[0]).toEqual({ id: 1, name: '甲', vendor: 'V', kind: '', items: [['B', 0], ['P', 1]] });
+  expect(todo[0]).toEqual({ id: 1, name: '甲', vendor: 'V', kind: '', items: [['B', 0], ['P', 1]], at: [1 - MIN, 1] });
   s.saveScores(todo.map((x, i) => ({ id: x.id, count: 2, scores: i === 3 ? [] : [['跟', 2, 1, 1, 100, [10, -20, 4][i]!, -1]] })));
   expect(s.toScore(10)).toEqual([]);
   const r = s.report(ALL);
@@ -179,4 +179,30 @@ it('还差多少次：误差越大、理论越接近不输不赢，要的越多�
   expect(stillNeeded({ acted: 200_000, margin: 0.41, expected: -1.15 })).toBe(0);
   expect(stillNeeded({ acted: 10, margin: null, expected: -1 })).toBeNull();
   expect(stillNeeded({ acted: 10, margin: 3, expected: null })).toBeNull();
+});
+
+it('近几天按每一条的时间算：长序列只算范围里的那一段；补发的按平常的间隔往前推；更早的按整条序列', () => {
+  const s = new ResearchStore(':memory:', FIELDS);
+  const NOW = 1e12;
+  const at = (min: number) => NOW - min * MIN;
+  // 5 小时前开始看时已经有 3 条，之后每分钟一条
+  s.take('V', [{ code: 'a', seq: seq('BPB'), live: false }], at(300));
+  s.take('V', [{ code: 'a', seq: seq('BPBB'), live: true }], at(299));
+  s.take('V', [{ code: 'a', seq: seq('BPBBP'), live: true }], at(298));
+  s.take('V', [{ code: 'a', seq: seq('BPBBPB'), live: true }], at(180));
+  s.take('V', [{ code: 'a', seq: seq('BPBBPBP'), live: true }], at(30));
+  s.setNames('V', { a: '甲' });
+  const [todo] = s.toScore(9);
+  expect(todo!.at).toEqual([302, 301, 300, 299, 298, 180, 30].map(at));
+  const slot = (min: number) => Math.floor(at(min) / SLOT_MS) * SLOT_MS;
+  s.saveScores([{ id: 1, count: 7, scores: [['跟', 7, 3, 4, 700, -100, -7]], at: todo!.at, slots: [[slot(298), '跟', 5, 1, 4, 500, -300, -5], [slot(180), '跟', 1, 1, 0, 100, 100, -1], [slot(30), '跟', 1, 1, 0, 100, 100, -1]] }], NOW);
+  const r = (hours: number | null) => s.report({ ...ALL, since: hours === null ? null : at(hours * 60) }, NOW);
+  expect(r(1)).toMatchObject({ series: 1, items: 1, rows: [{ acted: 1, wins: 1, losses: 0 }] });
+  expect(r(4)).toMatchObject({ items: 2, rows: [{ acted: 2, wins: 2, losses: 0 }] });
+  expect(r(24)).toMatchObject({ items: 7, rows: [{ acted: 7, wins: 3, losses: 4 }] });
+  expect(r(null)).toMatchObject({ items: 7, rows: [{ acted: 7 }] });
+  expect(s.rows({ ...ALL, since: at(60) }, NOW)).toEqual(r(1).rows);
+  expect(s.report({ ...ALL, since: at(24 * 60 * 7) }, NOW).rows).toEqual(r(null).rows);
+  s.useVersion('2', '');
+  expect(r(1).rows).toEqual([]);
 });

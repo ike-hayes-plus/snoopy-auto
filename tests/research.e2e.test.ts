@@ -61,7 +61,7 @@ beforeAll(async () => {
         { id: 'ready', name: '在大厅', timing: 'now', code: "return { ok: !!document.querySelector('#hall li') };" },
         { id: 'sweep', name: '走一遍', timing: 'now', code: "return { names: Object.fromEntries([...document.querySelectorAll('#hall li')].map((li) => [li.id, li.textContent])) };" },
         { id: 'read', name: '读记录', timing: 'compute', code: "return data.rows.map((r) => ({ id: r.id, vendor: '甲', code: 'a', name: '房间 a', at: r.at, road: [...r.road], index: r.road.length, values: [r.road.at(-1)], act: { mode: r.mode, plan: '固定一边', amount: r.cost, value: r.net, expected: 0 } }));" },
-        { id: 'score', name: '评分', timing: 'compute', code: "return data.series.map(({ id, items }) => { const w = items.filter(([x]) => x === vars.押哪边).length, l = items.length - w; return { id, scores: [['固定一边', items.length, w, l, items.length * 10, (w - l) * 10, 0]] }; });" },
+        { id: 'score', name: '评分', timing: 'compute', code: "return data.series.map(({ id, items, at }) => { const w = items.filter(([x]) => x === vars.押哪边).length, l = items.length - w, sum = ['固定一边', items.length, w, l, items.length * 10, (w - l) * 10, 0]; return { id, scores: [sum], slots: [[Math.floor(at.at(-1) / data.slotMs) * data.slotMs, ...sum]] }; });" },
       ],
       panel: { dashboard: { title: '看板', dataset: '订单', value: 'net', amount: 'cost', split: { field: 'mode', values: ['模拟', '实盘'] } } },
       research: { store: 'demo', vendor: '甲', note: '两个房间的说明', units: { source: '房间', series: '组', item: '条' }, messages: '"hall.', fields: ['r'], parse: 'parse', link: 'link', ready: 'ready', sweep: 'sweep', score: 'score', scoreVars: ['押哪边'], kinds: [{ name: '甲类', match: 'a$', base: true }, { name: '乙类', base: false }], kindsLabel: '规则一样的', records: { dataset: '订单', read: 'read' }, intervalMs: 1000, silentMs: 600_000 },
@@ -101,7 +101,7 @@ it('收集、评分、在看板里看；进去的流程按观察模式执行；�
     window.api.onLogs((l) => (window as any).seen.push(...l.map((x) => x.message)));
   });
   const seen = () => ui.evaluate(() => ((window as any).seen as string[]).join('\n'));
-  const view = () => ui.evaluate(() => window.api.researchView({ since: null, vendor: '', source: '', kind: '*', part: 'all' }).then((v) => v.report));
+  const view = () => ui.evaluate(() => window.api.researchView({ since: null, vendor: '', source: '', kind: '*', part: 'all', periods: [] }).then((v) => v.report));
   const state = () => ui.evaluate(() => window.api.getResearchState());
   await ui.getByRole('switch', { name: '分析模式' }).click();
   await expect.poll(async () => (await state()).phase, { timeout: 30_000 }).toBe('collecting');
@@ -150,7 +150,9 @@ it('收集、评分、在看板里看；进去的流程按观察模式执行；�
   win = await openBoard();
   board = win.getByRole('main', { name: '看板' });
   await board.getByRole('button', { name: '分析', exact: true }).click();
-  await expect.poll(() => board.locator('table').nth(1).locator('tbody tr').first().innerText()).toMatch(/^实盘\s+固定一边\s+1\s+100\.0%\s+\+100\s/);
+  // 刚收的都在一小时内：每个时段都一样
+  await expect.poll(() => board.getByRole('region', { name: '各时段对比' }).locator('tbody tr').innerText()).toMatch(/^固定一边(\s+80\.0% 太少 · 5){8}$/);
+  await expect.poll(() => board.locator('table').nth(2).locator('tbody tr').first().innerText()).toMatch(/^实盘\s+固定一边\s+1\s+100\.0%\s+\+100\s/);
   expect(await row()).toMatch(/^固定一边\s+5\s/); // 默认只比规则一样的
   await win.screenshot({ path: join(tmpdir(), 'ui-research.png') });
 

@@ -27,7 +27,7 @@ import { PageBridge } from '../core/browser/page-bridge';
 import { watchPages } from '../core/browser/page-watch';
 import { runSelfCheck, summarize } from '../core/browser/self-check';
 import { ScriptHost } from '../core/browser/scripts';
-import { EmbeddedSession, launchChrome, WEBRTC_PROXY_ONLY, type BrowserSession } from '../core/browser/sessions';
+import { EmbeddedSession, launchChrome, WEBRTC_PROXY_ONLY, type BrowserSession, type Placement, type Rect } from '../core/browser/sessions';
 import { checkExit } from '../core/browser/exit-check';
 import { OcrEngine } from '../core/ocr';
 import { ComputeHost } from './compute-host';
@@ -103,6 +103,8 @@ export class AppController {
   private viewArea: ViewArea | null = null;
   /** 启动后是否已按视口调整过窗口大小 */
   private windowFitted = false;
+  /** 和外部 Chrome 并排时：并排前、并排后窗口的位置 */
+  private tiled: { before: Rect; after: Rect } | null = null;
   /** 显示比例（界面偏好，不存入方案） */
   private viewZoom: ViewZoom = 'fit';
   /** 内置浏览器当前实际视口 */
@@ -513,7 +515,7 @@ export class AppController {
     const { vars } = this.researchPlan();
     const store = this.researchStore();
     const scoring = this.analysis.score();
-    const view: ResearchView = { report: store.report(query), params: Object.entries(vars).map(([k, v]) => `${k}=${v}`).join('，'), saved: store.saved() };
+    const view: ResearchView = { report: store.report(query), periods: query.periods.map((since) => store.rows({ ...query, since })), params: Object.entries(vars).map(([k, v]) => `${k}=${v}`).join('，'), saved: store.saved() };
     void scoring.then(
       () => view.report.pending > 0 && this.events.research(this.analysis.view()),
       (e: Error) => this.log('warn', t(`策略评分出错：${e.message}`, `Scoring failed: ${e.message}`)),
@@ -1045,7 +1047,8 @@ export class AppController {
     this.emitBrowserState();
     // 指纹噪声按方案与账号固定：同一账号每次打开结果一致，不同账号各不相同
     const seed = this.partition(accountId);
-    this.session = settings.kind === 'chrome' ? await launchChrome(settings, { seed, proxy: plan.proxy, region }) : await this.openEmbedded(accountId, plan.proxy, region);
+    if (settings.kind !== 'chrome') this.untile();
+    this.session = settings.kind === 'chrome' ? await launchChrome(settings, { seed, proxy: plan.proxy, region, place: this.besideChrome() }) : await this.openEmbedded(accountId, plan.proxy, region);
     await this.attachPage(this.session);
     if (settings.kind === 'chrome') watchPages(this.session.page.context(), (level, message) => this.log(level, message));
     const size = settings.responsive && settings.kind === 'builtin' ? t('自适应', 'responsive') : `${settings.viewport.width}×${settings.viewport.height}`;
@@ -1504,6 +1507,34 @@ export class AppController {
       const b = this.view.getBounds();
       this.view.setBounds({ ...b, x: Math.round(area.x + (area.width - b.width) / 2), y: Math.round(area.y + (area.height - b.height) / 2) });
     } else void this.layout();
+  }
+
+  /** 外部 Chrome 放屏幕左边，应用占满右边剩下的。每次打开浏览器时摆一次，之后用户自己挪不干预；全屏时不动 */
+  private besideChrome(): Placement | undefined {
+    const win = this.win;
+    if (win.isDestroyed() || win.isFullScreen()) return undefined;
+    const area = screen.getDisplayMatching(win.getBounds()).workArea;
+    return {
+      area,
+      beside: win.getMinimumSize()[0]!,
+      done: (chrome) => {
+        if (win.isDestroyed() || win.isFullScreen()) return;
+        const x = Math.max(area.x, chrome.x + chrome.width);
+        const before = this.tiled?.before ?? win.getBounds();
+        if (win.isMaximized()) win.unmaximize();
+        win.setBounds({ x, y: area.y, width: area.x + area.width - x, height: area.height });
+        this.tiled = { before, after: win.getBounds() };
+      },
+    };
+  }
+
+  /** 换回内置浏览器：并排后没再挪过的，窗口放回原来的位置 */
+  private untile(): void {
+    const { tiled, win } = this;
+    this.tiled = null;
+    if (!tiled || win.isDestroyed()) return;
+    const now = win.getBounds();
+    if ((['x', 'y', 'width', 'height'] as const).every((k) => Math.abs(now[k] - tiled.after[k]) <= 2)) win.setBounds(tiled.before);
   }
 
   /**
