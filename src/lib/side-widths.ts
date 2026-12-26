@@ -1,7 +1,9 @@
 /**
  * 左右两栏的宽度：拖两栏与中间的分隔条调整，存在本机（localStorage），不写入方案。
  * - 内置浏览器视口固定时：页面显示的宽度不变，拖哪条都是在左右两栏之间挪，两个值当作比例用（窗口变宽变窄时按比例分）；
- * - 自适应或外部 Chrome：中间没有固定宽度，拖哪条就只改那一栏。
+ * - 自适应：中间没有固定宽度，拖哪条就只改那一栏；
+ * - 外部 Chrome：页面在它自己的窗口里，中间收起来只剩一条分隔条，两栏分完整个窗口，也当作比例用。
+ * 三种情况各记各的。
  * 没拖过（null）用默认的分法。
  */
 import { useEffect, useState } from 'react';
@@ -12,9 +14,15 @@ export interface Widths {
   right: number;
 }
 
+/** builtin 视口固定 / 自适应 / 中间收起 */
+export type CenterMode = 'fixed' | 'free' | 'none';
+
 export const MIN_WIDTH: Widths = { left: 360, right: 380 };
 /** 中间没有固定宽度时至少留这么宽 */
 const MIN_CENTER = 240;
+
+/** 窗口最窄多少：两栏的最小宽度加中间；中间收起时只剩分隔条，加上窗口边框留 40 */
+export const minWindowWidth = (mode: CenterMode) => MIN_WIDTH.left + MIN_WIDTH.right + (mode === 'none' ? 40 : MIN_CENTER);
 
 const clamp = (v: number, min: number, max: number) => Math.round(Math.max(min, Math.min(v, max)));
 
@@ -36,17 +44,21 @@ function read(key: string): Widths | null {
   }
 }
 
-export function useSideWidths(fixed: boolean) {
-  const [all, setAll] = useState(() => ({ fixed: read('sideWidths.fixed'), free: read('sideWidths.free') }));
-  const mode = fixed ? 'fixed' : 'free';
+const MODES: CenterMode[] = ['fixed', 'free', 'none'];
+
+export function useSideWidths(mode: CenterMode) {
+  const [all, setAll] = useState(() => ({ fixed: read('sideWidths.fixed'), free: read('sideWidths.free'), none: read('sideWidths.none') }));
   useEffect(() => {
-    for (const k of ['fixed', 'free'] as const) {
+    for (const k of MODES) {
       if (all[k]) localStorage.setItem(`sideWidths.${k}`, JSON.stringify(all[k]));
       else localStorage.removeItem(`sideWidths.${k}`);
     }
   }, [all]);
   const widths = all[mode];
   // 中间区域的 flex-grow 是 1：两栏的权重放大，免得中间也分到一两个像素
-  const style = (side: Side) => (widths ? { maxWidth: 'none', flex: fixed ? `${widths[side] * 1000} 1 0px` : `0 1 ${widths[side]}px` } : undefined);
+  const style = (side: Side) => {
+    if (widths) return { maxWidth: 'none', flex: mode === 'free' ? `0 1 ${widths[side]}px` : `${widths[side] * 1000} 1 0px` };
+    return mode === 'none' ? { maxWidth: 'none' } : undefined; // 没有中间区域，两栏要占满
+  };
   return { widths, style, set: (w: Widths | null) => setAll((a) => ({ ...a, [mode]: w })) };
 }

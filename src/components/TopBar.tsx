@@ -94,7 +94,8 @@ export function TopBar({ zoom, setZoom }: { zoom: ViewZoom; setZoom(zoom: ViewZo
   };
 
   const statusText = {
-    idle: t('就绪', 'Ready'),
+    // 外部 Chrome 时中间区域收起来了，启动进度显示在这里
+    idle: (settings.kind === 'chrome' && browser.loading) || t('就绪', 'Ready'),
     running: t('运行中', 'Running'),
     // 失败暂停策略会带上失败原因
     paused: runner.error ? t('等待人工处理', 'Waiting for manual action') : t('已暂停', 'Paused'),

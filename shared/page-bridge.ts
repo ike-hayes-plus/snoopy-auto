@@ -65,7 +65,8 @@ export function pageBridge(token: string): PageBridge {
       new Promise((resolve, reject) => {
         const k = kit();
         const pending = (k.store.pending ??= new Map());
-        const id = (k.store.next = (k.store.next ?? 0) + 1);
+        // 从随机数开始：上一个文档没送到的结果，不会被换页后的新文档当成自己的
+        const id = (k.store.next = (k.store.next ?? Math.floor(Math.random() * 1e12)) + 1);
         pending.set(id, { resolve, reject });
         try {
           k.send({ ch, id, payload });

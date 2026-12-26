@@ -945,7 +945,7 @@ function LogSection() {
     return () => resize.disconnect();
   }, [logs, tab, follow]);
   return (
-    <section className="flex h-[34%] min-h-[180px] shrink-0 flex-col">
+    <section className="flex h-[34%] min-h-[120px] shrink-0 flex-col">
       <div className="flex items-center justify-between px-4 pt-3 pb-2">
         <div className="flex gap-3" role="tablist">
           {(

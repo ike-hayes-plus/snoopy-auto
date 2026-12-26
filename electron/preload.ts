@@ -22,6 +22,7 @@ const api: AppApi = {
   goBack: () => ipcRenderer.invoke(IPC.goBack),
   setViewArea: (area) => ipcRenderer.send(IPC.setViewArea, area),
   setViewZoom: (zoom) => ipcRenderer.send(IPC.setViewZoom, zoom),
+  setMinWidth: (width) => ipcRenderer.send(IPC.setMinWidth, width),
   getBrowserState: () => ipcRenderer.invoke(IPC.getBrowserState),
   runFlow: (flowId) => ipcRenderer.invoke(IPC.runFlow, flowId),
   step: (flowId) => ipcRenderer.invoke(IPC.step, flowId),

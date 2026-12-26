@@ -68,17 +68,72 @@ describe('外部 Chrome 指纹', () => {
     }
   }, 60_000);
 
-  it('弹出的新窗口：第一个请求就带着模拟的 UA，与脚本里看到的一致', async () => {
+  it('提交表单开的新窗口（带着数据，不能换到原页面打开）：第一个请求就带着模拟的 UA，与脚本里看到的一致', async () => {
     const session = await open('a');
     try {
       for (let i = 0; i < 5; i++) {
-        const [popup] = await Promise.all([session.page.waitForEvent('popup'), session.page.evaluate((n) => void window.open(`/ua?${n}`), i)]);
-        await popup.waitForLoadState();
+        const [popup] = await Promise.all([session.page.waitForEvent('popup'), session.page.evaluate((n) => {
+          const f = Object.assign(document.createElement('form'), { method: 'post', target: '_blank', action: `/ua?${n}` });
+          document.body.append(f);
+          f.submit();
+        }, i)]);
+        await popup.waitForURL(/\/ua/);
         expect(await popup.evaluate(() => document.title)).toBe(await session.page.evaluate(() => navigator.userAgent));
         await popup.close();
       }
     } finally {
       await session.close();
+    }
+  }, 60_000);
+
+  it.each(['h5', 'web'] as const)('网站开新窗口（%s）：在原页面打开、只请求一次；收集页隐藏着、照常刷新画面', async (pageMode) => {
+    const asked: string[] = [];
+    const s = createServer((q, r) => (asked.push(q.url!), void r.setHeader('content-type', 'text/html').end('<meta name="viewport" content="width=device-width"><p>x</p>')));
+    await new Promise<void>((r) => s.listen(0, () => r()));
+    const { port } = s.address() as AddressInfo;
+    const viewport = pageMode === 'h5' ? { width: 390, height: 844 } : { width: 1280, height: 720 };
+    const session = await launchChrome(BrowserSettingsSchema.parse({ kind: 'chrome', pageMode, viewport }), { headless: true });
+    const { page } = session;
+    const pages = () => page.context().pages().length;
+    try {
+      const home = `http://127.0.0.1:${port}/`;
+      const link = "document.body.append(Object.assign(document.createElement('a'), { href: '/c', target: '_blank', id: 'l' })), l.click()";
+      for (const [path, js] of [['/a', "window.open('/a', '_blank', 'width=1200,height=700')"], ['/b', "window.open('/b', '_blank', 'noopener')"], ['/c', link], ['/f', "const w = window.open('', '_blank', 'width=900,height=600'); setTimeout(() => (w.location.href = '/f'), 100)"]] as const) {
+        await page.goto(home);
+        await page.evaluate(`void setTimeout(() => { ${js} })`);
+        await page.waitForURL(`**${path}`);
+        expect(asked.filter((u) => u === path)).toHaveLength(1);
+        await expect.poll(pages).toBe(1);
+      }
+      // 跨站框架里开的也一样
+      await page.goto(home);
+      await page.evaluate((src) => new Promise((r) => document.body.append(Object.assign(document.createElement('iframe'), { src, onload: r }))), `http://localhost:${port}/frame`);
+      await page.frames()[1]!.evaluate("void setTimeout(() => window.open('/d'))");
+      await page.waitForURL('**/d');
+      expect(asked.filter((u) => u === '/d')).toHaveLength(1);
+      await expect.poll(pages).toBe(1);
+
+      const side = await session.openSide();
+      const browser = await page.context().browser()!.newBrowserCDPSession();
+      const targets = (await browser.send('Target.getTargets')).targetInfos.filter((x) => x.type === 'page' && x.browserContextId);
+      expect(targets).toHaveLength(1); // Chrome 不把它算作标签页
+      await side.page.goto(home);
+      expect(await side.page.evaluate('[innerWidth, innerHeight, document.visibilityState]')).toEqual([viewport.width, viewport.height, 'visible']);
+      const id = () => side.page.evaluate('[navigator.userAgent, navigator.platform, navigator.maxTouchPoints, devicePixelRatio].join()');
+      expect(await id()).toBe(await page.evaluate('[navigator.userAgent, navigator.platform, navigator.maxTouchPoints, devicePixelRatio].join()'));
+      expect(await side.page.evaluate('new Promise((r) => { let n = 0; const f = () => (++n < 10 ? requestAnimationFrame(f) : r(n)); f(); setTimeout(() => r(n), 3000); })')).toBe(10);
+      await side.close();
+      await expect.poll(pages).toBe(1);
+      expect(page.isClosed()).toBe(false);
+
+      // 恢复后换了页面，仍在新的主页面里打开
+      await session.recover(home);
+      await session.page.evaluate("void setTimeout(() => window.open('/e'))");
+      await session.page.waitForURL('**/e');
+    } finally {
+      await session.close();
+      s.closeAllConnections();
+      s.close();
     }
   }, 60_000);
 
@@ -98,6 +153,60 @@ describe('外部 Chrome 指纹', () => {
         expect(await frame.evaluate(read)).toEqual(outer);
         expect(await frame.title().catch(() => frame.evaluate(() => document.title))).toBe(outer.ua);
       }
+    } finally {
+      await session.close();
+    }
+  }, 60_000);
+
+  it('网站指定大小弹出窗口、再提交表单进去：仍是设定的手机尺寸，第一段脚本看到的就对', async () => {
+    const server = createServer((_q, r) => void r.setHeader('content-type', 'text/html').end('<meta name="viewport" content="width=device-width"><script>window.first = [innerWidth, innerHeight, screen.width, screen.height, navigator.maxTouchPoints, screen.orientation.type]</script>'));
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
+    const url = `http://127.0.0.1:${(server.address() as { port: number }).port}/`;
+    const session = await launchChrome(BrowserSettingsSchema.parse({ kind: 'chrome', pageMode: 'h5', viewport: { width: 390, height: 844 }, antiDetect: true }), { headless: true });
+    try {
+      await session.page.goto(url);
+      const main = await session.page.evaluate('window.first');
+      const [popup] = await Promise.all([session.page.context().waitForEvent('page'), session.page.evaluate((u) => {
+        window.open('', 'pop', 'width=1200,height=700');
+        const f = Object.assign(document.createElement('form'), { method: 'post', target: 'pop', action: u });
+        document.body.append(f);
+        f.submit();
+      }, url)]);
+      await popup.waitForURL(url);
+      expect(main).toEqual([390, 844, 390, 844, 5, 'portrait-primary']);
+      expect(await popup.evaluate('window.first')).toEqual(main);
+      await expect.poll(() => popup.viewportSize()).toEqual({ width: 390, height: 844 });
+      expect(await popup.evaluate('[innerWidth, innerHeight]')).toEqual([390, 844]);
+    } finally {
+      await session.close();
+      server.close();
+    }
+  });
+
+  // 要真的开窗口：没有屏幕的机器上跳过
+  it.skipIf(process.platform === 'linux' && !process.env.DISPLAY)('窗口放不下整个页面：缩小到整页都看得见，网页看到的尺寸不变，点按落在目标上', async () => {
+    const viewport = { width: 390, height: 1500 };
+    const session = await launchChrome(BrowserSettingsSchema.parse({ kind: 'chrome', pageMode: 'h5', viewport }), { headless: false });
+    try {
+      const { page } = session;
+      await page.context().route('http://fit.localhost/', (r) => r.fulfill({ contentType: 'text/html', body: '<meta name="viewport" content="width=device-width"><body style="margin:0"><script>hits = []; addEventListener("click", (e) => hits.push([Math.round(e.clientX), Math.round(e.clientY)]))</script>' }));
+      for (const round of [1, 2]) {
+        if (round === 1) await page.goto('http://fit.localhost/');
+        else await session.recover('http://fit.localhost/');
+        const k = session.pointerScale;
+        // 窗口贴着页面，右边不留空
+        const { bounds } = await (await session.page.context().newCDPSession(session.page)).send('Browser.getWindowForTarget');
+        expect(Math.abs(bounds.width! - 390 * k)).toBeLessThan(60);
+        expect(k).toBeLessThan(0.9);
+        expect(await session.page.evaluate('[innerWidth, innerHeight, document.visibilityState]')).toEqual([390, 1500, 'visible']);
+        await session.page.waitForTimeout(500);
+        await session.page.touchscreen.tap(360 * k, 1470 * k);
+        await expect.poll(() => session.page.evaluate('hits.length')).toBe(1);
+        const [x, y] = await session.page.evaluate<[number, number]>('hits[0]');
+        expect(Math.abs(x - 360)).toBeLessThanOrEqual(3);
+        expect(Math.abs(y - 1470)).toBeLessThanOrEqual(3);
+      }
+      expect(session.page.context().pages()).toHaveLength(1);
     } finally {
       await session.close();
     }

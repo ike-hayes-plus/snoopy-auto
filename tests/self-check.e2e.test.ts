@@ -10,6 +10,7 @@ import { ScriptHost } from '../core/browser/scripts';
 import { runSelfCheck, type SelfCheckRow } from '../core/browser/self-check';
 import { launchChrome, type BrowserSession } from '../core/browser/sessions';
 import type { LogEntry } from '../shared/ipc';
+import { startCrossFrame } from './fixtures/cross-frame';
 import { AppConfigSchema, BrowserSettingsSchema, UserScriptSchema } from '../shared/types';
 
 let session: BrowserSession | null = null;
@@ -18,8 +19,8 @@ afterEach(async () => {
   session = null;
 });
 
-async function attach(viewport: { width: number; height: number }, antiDetect: boolean) {
-  const browser = BrowserSettingsSchema.parse({ kind: 'chrome', pageMode: 'h5', viewport, antiDetect });
+async function attach(viewport: { width: number; height: number }, antiDetect: boolean, pageMode: 'h5' | 'web' = 'h5') {
+  const browser = BrowserSettingsSchema.parse({ kind: 'chrome', pageMode, viewport, antiDetect });
   session = await launchChrome(browser, { headless: true, seed: 's' });
   const config = AppConfigSchema.parse({ browser });
   const logs: string[] = [];
@@ -36,10 +37,20 @@ const failed = (rows: SelfCheckRow[]) => rows.filter((r) => r.ok === false).map(
 
 describe('反检测自检', () => {
   it.each([
-    ['Android', { width: 360, height: 800 }],
-    ['iPhone', { width: 390, height: 844 }],
-  ])('开了反检测（%s）：全部通过，脚本日志、运行数据与对话框照常', async (_label, viewport) => {
-    const { session, scripts, logs } = await attach(viewport, true);
+    ['Android', { width: 360, height: 800 }, 'h5'],
+    ['iPhone', { width: 390, height: 844 }, 'h5'],
+    ['Web 模式', { width: 1280, height: 720 }, 'web'],
+  ] as const)('开了反检测（%s）：全部通过，跨站框架里也一样，脚本日志、运行数据与对话框照常', async (_label, viewport, pageMode) => {
+    const { session, scripts, logs } = await attach(viewport, true, pageMode);
+    const cross = await startCrossFrame();
+    try {
+      await session.page.goto(cross.url);
+      const { page, frame } = await session.page.evaluate<{ page: object; frame: object }>('window.both');
+      expect(frame).toEqual(page);
+      expect(frame).toMatchObject({ webdriver: false, leaks: [] });
+    } finally {
+      cross.close();
+    }
     const rows = await runSelfCheck(session.page);
     expect(failed(rows)).toEqual([]);
     expect(rows.filter((r) => r.ok).length).toBeGreaterThan(15);

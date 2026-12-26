@@ -166,6 +166,8 @@ export interface AppApi {
   goBack(): Promise<void>;
   setViewArea(area: ViewArea): void;
   setViewZoom(zoom: ViewZoom): void;
+  /** 窗口最窄能缩到多少；现在比它还窄时撑到这么宽 */
+  setMinWidth(width: number): void;
   getBrowserState(): Promise<BrowserState>;
 
   runFlow(flowId: string): Promise<void>;
@@ -290,6 +292,7 @@ export const IPC = {
   goBack: 'browser:goBack',
   setViewArea: 'browser:set-view-area',
   setViewZoom: 'browser:set-view-zoom',
+  setMinWidth: 'window:set-min-width',
   getBrowserState: 'browser:state',
   runFlow: 'runner:run',
   step: 'runner:step',

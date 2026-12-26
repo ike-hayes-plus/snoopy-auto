@@ -875,6 +875,32 @@ it('拖分隔条调整左右两栏宽度：页面大小不变、跟着挪；双�
   await expect.poll(sizes).toEqual(before);
 });
 
+it('选外部 Chrome：中间区域收起、两栏占满；换回内置浏览器恢复', async () => {
+  await ui.getByRole('button', { name: '关闭', exact: true }).click(); // 开着时切换会真的打开 Chrome
+  await ui.getByRole('button', { name: '打开', exact: true }).waitFor();
+  const width = (l: ReturnType<typeof ui.locator>) => l.evaluate((e) => Math.round(e.getBoundingClientRect().width));
+  const main = ui.locator('main');
+  const before = await width(main);
+  await ui.getByRole('button', { name: '外部 Chrome' }).click();
+  await expect.poll(() => width(main)).toBe(12);
+  expect(await ui.locator('#view-slot').isVisible()).toBe(false);
+  expect(await ui.getByRole('separator').count()).toBe(1);
+  const left = await width(ui.locator('aside').first());
+  expect(left + 12 + (await width(ui.locator('aside').last()))).toBeGreaterThanOrEqual((await ui.evaluate(() => innerWidth)) - 1);
+  // 只剩的一条分隔条在两栏之间挪
+  const bar = (await ui.getByRole('separator').boundingBox())!;
+  await ui.mouse.move(bar.x + 6, bar.y + 200);
+  await ui.mouse.down();
+  await ui.mouse.move(bar.x - 54, bar.y + 200, { steps: 4 });
+  await ui.mouse.up();
+  await expect.poll(async () => Math.abs((await width(ui.locator('aside').first())) - (left - 60))).toBeLessThanOrEqual(1);
+  await ui.screenshot({ path: shot('ui-chrome.png') });
+  await ui.getByRole('button', { name: '内置浏览器' }).click();
+  await expect.poll(() => width(main)).toBe(before);
+  await ui.getByRole('button', { name: '打开', exact: true }).click();
+  await ui.getByRole('button', { name: '关闭', exact: true }).waitFor();
+}, 40_000);
+
 it('执行日志按天写入数据目录 logs/', async () => {
   const dir = join(dataDir, 'logs');
   const files = (await readdir(dir)).filter((f) => /^\d{4}-\d{2}-\d{2}\.log$/.test(f));

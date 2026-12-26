@@ -12,6 +12,7 @@ import { _electron, type ElectronApplication, type Page } from 'playwright-core'
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import type { LogEntry, RunnerState } from '../shared/ipc';
 import { DomComponentSchema, FlowSchema } from '../shared/types';
+import { startCrossFrame } from './fixtures/cross-frame';
 import { demoConfig } from './fixtures/demo-config';
 import { PAGE, SW } from './fixtures/fingerprint-page';
 import { startFixtures, type FixtureServers } from './fixtures/server';
@@ -413,6 +414,37 @@ it('内置浏览器指纹（Android 机型）：页面与各类 Worker 身份一
   } finally {
     server.closeAllConnections();
     server.close();
+  }
+}, 60_000);
+
+it.each([
+  ['iPhone', 'h5', { width: 390, height: 844 }],
+  ['Android', 'h5', { width: 360, height: 800 }],
+  ['Web 模式', 'web', { width: 1280, height: 720 }],
+] as const)('内置浏览器开反检测（%s）：自检全部通过，跨站框架里也一样', async (_label, pageMode, viewport) => {
+  const cross = await startCrossFrame();
+  const inPage = (code: string) =>
+    app.evaluate(({ BrowserWindow }, js) => (BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().startsWith('about:'))!.contentView.children[0] as Electron.WebContentsView).webContents.executeJavaScript(js), code);
+  try {
+    const base = demoConfig(fx.host);
+    await ui.evaluate(
+      async (c) => {
+        const s = (window as any).api;
+        await s.closeBrowser();
+        await s.saveConfig(c);
+        await s.openBrowser();
+      },
+      { ...base, browser: { ...base.browser, kind: 'builtin', pageMode, responsive: false, viewport, url: cross.url, antiDetect: true } },
+    );
+    const { page, frame } = await inPage('window.both');
+    expect(frame).toEqual(page);
+    expect(frame).toMatchObject({ webdriver: false, leaks: [] });
+    await ui.evaluate(() => (window as any).api.selfCheck());
+    const rows: { name: string; ok: boolean | null; detail: string }[] = await inPage('window.selfCheck');
+    expect(rows.filter((x) => x.ok === false).map((x) => `${x.name}：${x.detail}`)).toEqual([]);
+    expect(rows.filter((x) => x.ok).length).toBeGreaterThan(15);
+  } finally {
+    cross.close();
   }
 }, 60_000);
 

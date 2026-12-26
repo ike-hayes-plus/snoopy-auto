@@ -32,6 +32,8 @@ function isAppUrl(url: string): boolean {
 
 // 内置浏览器由 Playwright 经本进程调试端口驱动；端口 0 = 随机，只监听本机
 app.commandLine.appendSwitch('remote-debugging-port', '0');
+// 跨站 iframe 与页面同进程：另一个进程里的 iframe 会露出电脑真实的屏幕与像素比，和外层页面对不上（外部 Chrome 同样，见 launchChrome）
+app.commandLine.appendSwitch('disable-site-isolation-trials');
 
 if (!app.requestSingleInstanceLock()) app.quit();
 
@@ -39,8 +41,8 @@ async function createWindow(): Promise<void> {
   const win = new BrowserWindow({
     width: 1440,
     height: 900,
-    minWidth: 1100,
-    minHeight: 700,
+    minWidth: 780, // 界面按中间是否收起再调（IPC.setMinWidth）
+    minHeight: 600,
     backgroundColor: '#0b0f17',
     title: DISPLAY_NAME,
     webPreferences: {

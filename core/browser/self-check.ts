@@ -168,7 +168,7 @@ const pageScript = (L: Texts) => `window.selfCheck = (async () => {
     : true;
   add(I, L.uaGpu, gpuOk, page.renderer);
   if (safari) add(I, L.safariCores, [2, 4, 8].includes(page.cores) && page.memory === null, page.cores + L.cores + 'deviceMemory ' + (page.memory ?? L.none));
-  else add(I, L.coresMemory, page.cores > 0 && (page.memory === null || page.memory <= 8), page.cores + L.cores + (page.memory ?? L.none) + ' GB');
+  else add(I, L.coresMemory, page.cores > 0 && (page.memory === null || page.memory <= (mobile ? 8 : 32)), page.cores + L.cores + (page.memory ?? L.none) + ' GB');
   const scr = screen.width + '×' + screen.height + L.viewport + innerWidth + '×' + innerHeight + L.pixelRatio + devicePixelRatio;
   add(I, L.screenViewport, screen.width >= innerWidth && screen.height >= innerHeight && (!mobile || screen.width <= 1366), scr);
   const voices = speechSynthesis.getVoices();

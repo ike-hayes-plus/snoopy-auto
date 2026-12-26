@@ -26,6 +26,7 @@ export interface TargetInfo {
   targetId: string;
   type: string;
   browserContextId?: string;
+  openerId?: string;
 }
 
 export interface WorkerIdentity {
@@ -59,12 +60,20 @@ const OWN_ID_BASE = 1_000_000_000;
 /** 只解析要处理的消息：截图等大回应原样转发，不做 JSON 解析（浏览器发出的回应以 id 开头、事件以 method 开头） */
 const RESPONSE_ID = /^\{"id":(\d+)/;
 const EVENT_METHOD = /^\{"method":"([^"]+)"/;
-const HANDLED_EVENTS = new Set(['Target.attachedToTarget', 'Target.detachedFromTarget', 'Debugger.paused', 'Inspector.targetReloadedAfterCrash']);
+const HANDLED_EVENTS = new Set(['Target.attachedToTarget', 'Target.detachedFromTarget', 'Debugger.paused', 'Inspector.targetReloadedAfterCrash', 'Fetch.requestPaused']);
 
 /** 由这里接管的 Worker 会话；persistent 为 Service Worker（会重启，断点常驻） */
 interface WorkerSession {
   targetId: string;
   persistent: boolean;
+}
+
+export interface ScreenMetrics {
+  width: number;
+  height: number;
+  screenWidth: number;
+  screenHeight: number;
+  screenOrientation: { type: 'portraitPrimary' | 'landscapePrimary'; angle: number };
 }
 
 export class WorkerMask {
@@ -77,6 +86,20 @@ export class WorkerMask {
   private readonly hidden = new Map<string, WorkerSession | null>();
   /** 跨域 iframe 的会话：身份变化时一起换 */
   private readonly frames = new Set<string>();
+  /** 模拟手机时每个页面固定用的尺寸，见 fixMetrics */
+  private metrics: ScreenMetrics | null = null;
+  /** 显示缩放：窗口放不下整个页面时小于 1；页面自己看到的尺寸不变 */
+  scale = 1;
+  /** 正在量窗口里实际能放多大：这时不模拟尺寸 */
+  measuring = false;
+  /** 正在建隐藏页面：Chrome 把它的类型报成 other，改成 page，Playwright 才当页面接管 */
+  expectHidden = false;
+  /** 隐藏页面的会话：没有窗口，Playwright 查、调窗口的命令由这里代答 */
+  private readonly windowless = new Set<string>();
+  /** 网站开的新窗口，还没打开网页：sessionId → 窗口与发起页面；playwright 为它也在这个会话上拦请求（代理要登录时） */
+  private readonly popups = new Map<string, { targetId: string; opener: string; playwright: boolean }>();
+  /** 新窗口要打开网页时先问它（opener 为发起页面的 targetId）：返回 true 表示已另行打开，新窗口在发出请求前就关掉 */
+  takePopup: ((opener: string, url: string) => boolean) | null = null;
   /** 已接管的 Worker：targetId → 负责它的会话 */
   private readonly ownerByTarget = new Map<string, string>();
   private upstream: WebSocket | null = null;
@@ -116,8 +139,9 @@ export class WorkerMask {
   }
 
   /** 开始接管 inScope 内的 Worker；之后启动的 Worker 按这个身份 */
-  activate(inScope: (target: TargetInfo) => boolean, worker: WorkerIdentity): void {
+  activate(inScope: (target: TargetInfo) => boolean, worker: WorkerIdentity, metrics: ScreenMetrics | null = null): void {
     this.inScope = inScope;
+    this.metrics = metrics;
     this.update(worker);
   }
 
@@ -145,7 +169,9 @@ export class WorkerMask {
     this.upstream = upstream;
     const queued: string[] = [];
     client.on('message', (data) => {
-      const text = this.fixTouchPoints(data.toString());
+      this.noteFetch(data);
+      if (this.windowless.size && this.answerWindow(client, data.toString())) return;
+      const text = this.fixMetrics(this.fixTouchPoints(data.toString()));
       if (upstream.readyState === WebSocket.OPEN) upstream.send(text);
       else queued.push(text);
     });
@@ -164,12 +190,66 @@ export class WorkerMask {
     }
   }
 
+  private answerWindow(client: WebSocket, text: string): boolean {
+    if (!text.includes('"Browser.') || !text.includes('Window')) return false;
+    const m = JSON.parse(text) as Message;
+    if (!m.sessionId || !this.windowless.has(m.sessionId)) return false;
+    if (m.method !== 'Browser.getWindowForTarget' && m.method !== 'Browser.setWindowBounds') return false;
+    const result = m.method === 'Browser.getWindowForTarget' ? { windowId: 0, bounds: {} } : {};
+    client.send(JSON.stringify({ id: m.id, result, sessionId: m.sessionId }));
+    return true;
+  }
+
+  private noteFetch(data: RawData): void {
+    if (!this.popups.size) return;
+    const text = data.toString();
+    if (!text.includes('"Fetch.enable"')) return;
+    const popup = this.popups.get((JSON.parse(text) as Message).sessionId ?? '');
+    if (popup) popup.playwright = true;
+  }
+
+  /** 新窗口的网页请求；返回 true 为不转给 Playwright */
+  private onPopupRequest(m: Message): boolean {
+    const popup = m.sessionId ? this.popups.get(m.sessionId) : undefined;
+    if (!popup) return false;
+    const { requestId, frameId, resourceType, request } = m.params as { requestId: string; frameId: string; resourceType: string; request: { url: string; method: string } };
+    // 顶层网页的 frameId 就是 targetId。提交表单开的窗口带着数据，换个页面打开就丢了，照常放行
+    if (resourceType === 'Document' && frameId === popup.targetId && request.method === 'GET' && this.takePopup?.(popup.opener, request.url)) {
+      this.popups.delete(m.sessionId!);
+      void this.send('Fetch.failRequest', { requestId, errorReason: 'Aborted' }, m.sessionId)
+        .catch(() => undefined)
+        .then(() => this.send('Target.closeTarget', { targetId: popup.targetId }))
+        .catch(() => undefined);
+      return true;
+    }
+    const used = resourceType === 'Document' && frameId === popup.targetId;
+    if (used) this.popups.delete(m.sessionId!); // 这个窗口留着用了，之后不再管
+    if (popup.playwright) return false;
+    void this.send('Fetch.continueRequest', { requestId }, m.sessionId)
+      .catch(() => undefined)
+      .then(() => used && this.send('Fetch.disable', {}, m.sessionId))
+      .catch(() => undefined);
+    return true;
+  }
+
   /** Playwright 给每个页面与跨域 iframe 打开触摸时不带点数，浏览器按 1 点算：补成机型的点数 */
   private fixTouchPoints(text: string): string {
     if (!this.worker?.touchPoints || !text.includes('"Emulation.setTouchEmulationEnabled"')) return text;
     const m = JSON.parse(text) as Message;
     if (m.method !== 'Emulation.setTouchEmulationEnabled' || !m.params?.enabled || m.params.maxTouchPoints) return text;
     return JSON.stringify({ ...m, params: { ...m.params, maxTouchPoints: this.worker.touchPoints } });
+  }
+
+  /**
+   * 网站用 window.open 指定大小开新窗口时，Playwright 按那个大小模拟，手机会变成横屏的大窗口。
+   * 改回设定的尺寸；Playwright 设好尺寸才放行新窗口，所以第一个网页看到的就是对的
+   */
+  private fixMetrics(text: string): string {
+    if ((!this.metrics && this.scale === 1 && !this.measuring) || !text.includes('"Emulation.setDeviceMetricsOverride"')) return text;
+    const m = JSON.parse(text) as Message;
+    if (m.method !== 'Emulation.setDeviceMetricsOverride') return text;
+    if (this.measuring) return JSON.stringify({ ...m, params: { width: 0, height: 0, deviceScaleFactor: 0, mobile: false } });
+    return JSON.stringify({ ...m, params: { ...m.params, ...this.metrics, ...(this.scale === 1 ? {} : { scale: this.scale, dontSetVisibleSize: true }) } });
   }
 
   private onUpstream(data: RawData): void {
@@ -197,10 +277,24 @@ export class WorkerMask {
 
   /** 处理了的事件返回 true，不转给 Playwright */
   private onEvent(m: Message): boolean {
+    if (m.method === 'Fetch.requestPaused') return this.popups.size > 0 && this.onPopupRequest(m);
     if (m.method === 'Target.attachedToTarget') {
       const { sessionId, targetInfo, waitingForDebugger } = m.params as { sessionId: string; targetInfo: TargetInfo; waitingForDebugger: boolean };
+      if (this.expectHidden && targetInfo.type === 'other') {
+        this.expectHidden = false;
+        targetInfo.type = 'page';
+        this.windowless.add(sessionId);
+        void this.overrideIdentity('Emulation.setUserAgentOverride', sessionId);
+        this.client?.send(JSON.stringify(m));
+        return true;
+      }
       // 跨域 iframe、弹出的新窗口：赶在转给 Playwright（它随即放行）之前设好身份。放行后再设就晚了，
       // 第一个请求会带着 Chrome 本来的 UA，网站按电脑版返回网页，脚本里看到的却是手机
+      if (targetInfo.type === 'page' && waitingForDebugger && targetInfo.openerId && this.takePopup) {
+        // 直接带地址的、先开空白窗口再换地址的都一样：拦在它发出第一个网页请求之前
+        this.popups.set(sessionId, { targetId: targetInfo.targetId, opener: targetInfo.openerId, playwright: false });
+        void this.send('Fetch.enable', { patterns: [{ urlPattern: 'http*', resourceType: 'Document' }] }, sessionId).catch(() => undefined);
+      }
       if (targetInfo.type === 'page' && waitingForDebugger && this.worker && this.inScope(targetInfo)) void this.overrideIdentity('Emulation.setUserAgentOverride', sessionId);
       if (targetInfo.type === 'iframe' && (!this.worker || this.inScope(targetInfo))) {
         this.frames.add(sessionId);
@@ -213,6 +307,8 @@ export class WorkerMask {
     if (m.method === 'Target.detachedFromTarget') {
       const { sessionId } = m.params as { sessionId: string };
       this.frames.delete(sessionId);
+      this.popups.delete(sessionId);
+      this.windowless.delete(sessionId);
       if (!this.hidden.has(sessionId)) return false;
       const worker = this.hidden.get(sessionId);
       this.hidden.delete(sessionId);

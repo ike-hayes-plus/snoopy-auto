@@ -52,7 +52,7 @@ pnpm dev
 
 ## Usage
 
-The window has four areas: the top bar (browser and run controls), the left panel (variables and components), the center (the page under test), and the right panel (flows and logs). Drag the dividers on either side of the page to resize the left and right panels; the page keeps its displayed size. Double-click a divider to reset. Each section of the left panel folds with the arrow left of its title and stays that way next time; only "Environment and variables" and "Accounts" are expanded by default.
+The window has four areas: the top bar (browser and run controls), the left panel (variables and components), the center (the page under test), and the right panel (flows and logs). Drag the dividers on either side of the page to resize the left and right panels; the page keeps its displayed size. Double-click a divider to reset. With external Chrome the page is in its own window, so the center collapses and the two panels fill the window; it comes back with the built-in browser. Each section of the left panel folds with the arrow left of its title and stays that way next time; only "Environment and variables" and "Accounts" are expanded by default.
 
 ### 1. Open the page under test
 

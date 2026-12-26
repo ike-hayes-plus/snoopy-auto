@@ -104,6 +104,13 @@ export function registerIpc(win: BrowserWindow, ctl: AppController, updater: Upd
   ipcMain.on(IPC.setViewArea, (e, area: unknown) => {
     if (fromUi(e)) ctl.setViewArea(Area.parse(area));
   });
+  ipcMain.on(IPC.setMinWidth, (e, v: unknown) => {
+    if (!fromUi(e)) return;
+    const min = z.number().int().min(300).max(2000).parse(v);
+    win.setMinimumSize(min, win.getMinimumSize()[1]!);
+    const [width, height] = win.getSize();
+    if (width! < min) win.setSize(min, height!);
+  });
   ipcMain.on(IPC.setViewZoom, (e, zoom: unknown) => {
     if (fromUi(e)) ctl.setViewZoom(z.union([z.literal('fit'), z.number().min(0.1).max(4)]).parse(zoom));
   });

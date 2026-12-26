@@ -114,7 +114,7 @@ export interface BrowserSession {
   readonly page: Page;
   /**
    * 页面 CSS 像素 → CDP 输入坐标的倍数。内嵌视图缩放显示时，Chromium 按缩放后的视图像素
-   * 解释 Input.dispatch* 坐标，需乘以显示缩放；外部 Chrome 恒为 1。
+   * 解释 Input.dispatch* 坐标，需乘以显示缩放；外部 Chrome 的窗口放不下整个页面时同样缩小显示。
    */
   readonly pointerScale: number;
   /** 当前页面已崩溃（等待 recover） */
@@ -156,8 +156,9 @@ export async function launchChrome(
     args: [
       ...(proxy ? [`--webrtc-ip-handling-policy=${WEBRTC_PROXY_ONLY}`] : []),
       // 模拟手机的像素比时，Chrome 对另一个进程里的跨站 iframe 多除一次：里面以为自己只有三分之一大，触摸也点偏。
-      // 让 iframe 与页面同进程就没有这个问题；Web 模式像素比为 1，不受影响
-      ...(settings.pageMode === 'h5' ? ['--disable-site-isolation-trials'] : []),
+      // Web 模式的 screen 只在页面所在的进程里模拟，另一个进程里的 iframe 会露出电脑真实的屏幕。
+      // 让 iframe 与页面同进程，两个问题都没有
+      '--disable-site-isolation-trials',
     ],
   });
   let workers: WorkerMask | undefined;
@@ -165,7 +166,7 @@ export async function launchChrome(
   try {
     workers = await WorkerMask.start(chrome.wsEndpoint);
     browser = await chromium.connectOverCDP(workers.endpoint);
-    return await openChrome(chrome, browser, workers, settings, opts.seed ?? '', opts.region ?? {}, proxy ?? null);
+    return await openChrome(chrome, browser, workers, settings, opts.seed ?? '', opts.region ?? {}, proxy ?? null, opts.headless ?? false);
   } catch (e) {
     await browser?.close().catch(() => undefined);
     workers?.close();
@@ -182,6 +183,7 @@ async function openChrome(
   seed: string,
   region: Region,
   proxy: ProxyConfig | null,
+  headless: boolean,
 ): Promise<BrowserSession> {
   const h5 = settings.pageMode === 'h5';
   // 外部 Chrome 不支持自适应，按固定视口选机型；Web 模式沿用 Chrome 自己的 UA，系统版本与显卡报固定值
@@ -202,8 +204,14 @@ async function openChrome(
   });
   const mask = stealthMask(settings, identity, seed);
   if (mask.stealth) await context.addInitScript(maskFingerprint, mask);
-  workers.activate(() => true, { identity, mask, region, touchPoints: h5 ? MOBILE_TOUCH_POINTS : 0 });
-  return ChromeSession.open(chrome, browser, workers, context, identity, mask, h5, region);
+  const { width, height } = settings.viewport;
+  const screen = settings.antiDetect && device ? device.screen : settings.viewport;
+  workers.activate(
+    () => true,
+    { identity, mask, region, touchPoints: h5 ? MOBILE_TOUCH_POINTS : 0 },
+    h5 ? { width, height, screenWidth: screen.width, screenHeight: screen.height, screenOrientation: height >= width ? { type: 'portraitPrimary', angle: 0 } : { type: 'landscapePrimary', angle: 90 } } : null,
+  );
+  return ChromeSession.open(chrome, browser, workers, context, identity, mask, h5, region, headless ? null : settings.viewport);
 }
 
 async function browserUserAgent(browser: Browser): Promise<string> {
@@ -217,8 +225,9 @@ async function browserUserAgent(browser: Browser): Promise<string> {
 
 class ChromeSession implements BrowserSession {
   readonly kind = 'chrome' as const;
-  readonly pointerScale = 1;
+  pointerScale = 1;
   crashed = false;
+  private mainTarget = '';
   /** 已应用身份的页面与它的 CDP 会话；会话需一直挂着，断开后覆盖即失效 */
   private readonly prepared = new WeakMap<Page, Promise<CDPSession>>();
 
@@ -230,6 +239,8 @@ class ChromeSession implements BrowserSession {
     private readonly mask: FingerprintMask,
     private readonly mobile: boolean,
     private region: Region,
+    /** 要按它调窗口大小；无头时没有窗口，为 null */
+    private readonly fit: { width: number; height: number } | null,
     public page: Page,
   ) {
     this.watch();
@@ -244,13 +255,67 @@ class ChromeSession implements BrowserSession {
     mask: FingerprintMask,
     mobile: boolean,
     region: Region,
+    fit: { width: number; height: number } | null,
   ): Promise<ChromeSession> {
-    const page = await context.newPage();
-    const session = new ChromeSession(chrome, browser, workers, identity, mask, mobile, region, page);
+    const { page, scale } = await ChromeSession.newWindow(context, workers, mobile, fit);
+    const session = new ChromeSession(chrome, browser, workers, identity, mask, mobile, region, fit, page);
+    session.pointerScale = scale;
     // 被测页 window.open 打开的新页面同样要模拟
     context.on('page', (p) => void session.prepare(p).catch(() => undefined));
-    await session.prepare(page);
+    await session.usePage(page);
+    // 与内置浏览器一致：主页面要开新窗口时在原页面打开，不多出一个浏览器窗口
+    workers.takePopup = (opener, url) => {
+      if (opener !== session.mainTarget) return false;
+      void session.page.goto(url).catch(() => undefined);
+      return true;
+    };
     return session;
+  }
+
+  private async usePage(page: Page): Promise<void> {
+    this.mainTarget = (await (await this.prepare(page)).send('Target.getTargetInfo')).targetInfo.targetId;
+  }
+
+  /**
+   * 打开主页面，窗口正好包住它。手机竖屏比笔记本屏幕高，放不下时整体缩小显示（底部的筹码、余额才不会被截掉），
+   * 网页看到的尺寸不变；返回缩放比例
+   */
+  private static async newWindow(context: BrowserContext, workers: WorkerMask, mobile: boolean, fit: { width: number; height: number } | null): Promise<{ page: Page; scale: number }> {
+    if (!fit) return { page: await context.newPage(), scale: 1 };
+    const { takePopup } = workers;
+    workers.takePopup = null;
+    workers.measuring = true; // 模拟过尺寸的页面量不出窗口里实际能放多大，先不模拟；这时还是空白页
+    let page: Page;
+    let scale: number;
+    let bar: number;
+    let cdp: CDPSession;
+    let windowId: number;
+    try {
+      page = await context.newPage();
+      if (mobile) {
+        // 普通窗口最窄 500，手机页面右边会空一大条；弹出式窗口没有这个限制
+        const base = page;
+        [page] = await Promise.all([context.waitForEvent('page', { timeout: SIDE_TIMEOUT_MS }), base.evaluate(({ width, height }) => void window.open('', '_blank', `popup,noopener,width=${width},height=${height}`), fit)]);
+        await base.close();
+      }
+      cdp = await context.newCDPSession(page);
+      ({ windowId } = await cdp.send('Browser.getWindowForTarget'));
+      const room = await page.evaluate(() => new Promise<{ width: number; height: number }>((r) => setTimeout(() => r({ width: innerWidth, height: innerHeight }), 300)));
+      const { bounds } = await cdp.send('Browser.getWindowForTarget');
+      bar = (bounds.height ?? room.height) - room.height;
+      scale = Math.min(1, room.width / fit.width, room.height / fit.height);
+      if (scale < 0.2) scale = 1; // 没量准
+    } finally {
+      workers.measuring = false;
+      workers.takePopup = takePopup;
+    }
+    workers.scale = scale;
+    // 尺寸没变时 Playwright 不会重新设置，所以先差 1 像素再改回来
+    await page.setViewportSize({ width: fit.width, height: fit.height + 1 });
+    await page.setViewportSize(fit);
+    await cdp.send('Browser.setWindowBounds', { windowId, bounds: { width: Math.ceil(fit.width * scale), height: Math.ceil(fit.height * scale) + bar } });
+    await cdp.detach();
+    return { page, scale };
   }
 
   private prepare(page: Page): Promise<CDPSession> {
@@ -261,6 +326,10 @@ class ChromeSession implements BrowserSession {
         await setIdentity(cdp, this.identity, this.region);
         await applyRegion(cdp, this.region);
         if (this.mobile) await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: MOBILE_TOUCH_POINTS });
+        // 网站指定大小弹出的窗口：页面已按设定的尺寸模拟（见 WorkerMask.fixMetrics），窗口本身也改过来
+        const want = this.page.viewportSize();
+        const now = page.viewportSize();
+        if (this.mobile && want && now && (now.width !== want.width || now.height !== want.height)) await page.setViewportSize(want);
         return cdp;
       })();
       this.prepared.set(page, ready);
@@ -293,8 +362,10 @@ class ChromeSession implements BrowserSession {
 
   async recover(url: string): Promise<void> {
     const old = this.page;
-    this.page = await old.context().newPage();
-    await this.prepare(this.page);
+    const { page, scale } = await ChromeSession.newWindow(old.context(), this.workers, this.mobile, this.fit);
+    this.page = page;
+    this.pointerScale = scale;
+    await this.usePage(page);
     this.crashed = false;
     this.watch();
     await old.close({ runBeforeUnload: false }).catch(() => undefined);
@@ -305,20 +376,33 @@ class ChromeSession implements BrowserSession {
     await sealPage(this.page, this.mask);
   }
 
-  /** 单独开一个窗口、不抢前台：在同一窗口开标签页会把主页面挤到后台 */
+  /**
+   * 同一个 Chrome 里的隐藏页面：不占窗口和标签页，身份、登录、代理与主页面相同，画面照常刷新。
+   * 不另开无头浏览器：那是另一个浏览器，登录不通用，也更容易被认出来
+   */
   async openSide(): Promise<SidePage> {
     const context = this.page.context();
     const { targetInfo } = await (await this.prepare(this.page)).send('Target.getTargetInfo');
-    const cdp = await this.browser.newBrowserCDPSession();
+    const cdp = await this.browser.newBrowserCDPSession(); // 一直挂着，断开后隐藏页面就被关掉
+    const detach = () => cdp.detach().catch(() => undefined);
+    this.workers.expectHidden = true;
     try {
       const [page] = await Promise.all([
         context.waitForEvent('page', { timeout: SIDE_TIMEOUT_MS }),
-        cdp.send('Target.createTarget', { url: 'about:blank', browserContextId: targetInfo.browserContextId, newWindow: true, background: true }),
+        // hidden 是新参数，Playwright 的类型里还没有
+        cdp.send('Target.createTarget', { url: 'about:blank', browserContextId: targetInfo.browserContextId, hidden: true } as Parameters<typeof cdp.send<'Target.createTarget'>>[1]),
       ]);
       await this.prepare(page);
-      return { page, seal: async () => void (await sealPage(page, this.mask)), close: () => page.close({ runBeforeUnload: false }).catch(() => undefined) };
+      const close = async () => {
+        await page.close({ runBeforeUnload: false }).catch(() => undefined);
+        await detach();
+      };
+      return { page, seal: async () => void (await sealPage(page, this.mask)), close };
+    } catch (e) {
+      await detach();
+      throw e;
     } finally {
-      await cdp.detach().catch(() => undefined);
+      this.workers.expectHidden = false;
     }
   }
 

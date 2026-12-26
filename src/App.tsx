@@ -9,7 +9,7 @@ import { SchemeDialog } from './components/SchemeDialog';
 import { TopBar } from './components/TopBar';
 import { Viewport } from './components/Viewport';
 import { api } from './lib/api';
-import { useSideWidths } from './lib/side-widths';
+import { minWindowWidth, useSideWidths } from './lib/side-widths';
 import { useStore } from './store';
 
 const ZOOM_KEY = 'viewZoom';
@@ -21,9 +21,12 @@ function readZoom(): ViewZoom {
 }
 
 export function App() {
-  const { config, scriptDialog, schemeDialog, datasetDialog, dashboard, workspace } = useStore();
-  const fixed = config.browser.kind === 'builtin' && !config.browser.responsive;
-  const sides = useSideWidths(fixed);
+  const { config, browser, scriptDialog, schemeDialog, datasetDialog, dashboard, workspace } = useStore();
+  // 外部 Chrome 的页面在它自己的窗口里，中间不用留；刚切过去、内置浏览器还没关时先不收
+  const embedded = browser.open && browser.kind === 'builtin';
+  const center = config.browser.kind === 'chrome' && !embedded ? 'none' : config.browser.responsive ? 'free' : 'fixed';
+  const sides = useSideWidths(center);
+  useEffect(() => api().setMinWidth(minWindowWidth(center)), [center]);
   const [zoom, setZoom] = useState<ViewZoom>(readZoom);
   useEffect(() => {
     localStorage.setItem(ZOOM_KEY, String(zoom));
@@ -35,7 +38,7 @@ export function App() {
       <TopBar zoom={zoom} setZoom={setZoom} />
       <div className="flex min-h-0 flex-1">
         <LeftPanel style={sides.style('left')} />
-        <Viewport zoom={zoom} widths={sides.widths} onWidths={sides.set} />
+        <Viewport zoom={zoom} hidden={center === 'none'} widths={sides.widths} onWidths={sides.set} />
         <RightPanel style={sides.style('right')} />
       </div>
       {scriptDialog && <ScriptDialog />}

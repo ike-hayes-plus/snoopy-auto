@@ -22,7 +22,7 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
 - **主界面来源校验**：调用必须来自主窗口的顶层页面，而且页面地址是应用自己的界面。
 - **禁止主窗口跳转**：Electron 默认会打开拖进窗口的文件或链接，预加载脚本会对新页面同样生效，所以必须禁止主窗口跳到别处。
 - **日志**：主进程合并后每 100ms 批量推送界面（`debug` 级别不推送，只写文件；命令行也不打印），同时同步写入 `logs/YYYY-MM-DD.log`。只保留 14 天；单日超过 100MB 后当天不再写入文件；写入失败只提示一次，不影响运行。执行器只依赖 Playwright `Page`，两种浏览器共用同一套执行逻辑。 界面打开后主进程没接住的异常也写进日志（调用位置只写文件）并继续运行，不弹 Electron 默认的错误框：没人点会卡住整个主进程。
-- **外部 Chrome 的窗口**（`core/browser/page-watch.ts`）：弹出的新窗口、它的去向（只记主机与路径）和网页卡住写进日志。网页卡住又注册了 `beforeunload` 时，挂着调试连接的 Chrome 会一直等它答复，点 ✕ 关不掉；「关闭浏览器」由浏览器进程关，不受影响。
+- **外部 Chrome 的窗口**（`core/browser/page-watch.ts`）：网站要开新窗口时在原页面打开，与内置浏览器一致（`WorkerMask.takePopup` 在新窗口发出请求前关掉它，免得一次性地址被用掉；先开空白窗口再换地址的也一样）；自己往空白窗口里写内容、提交表单打开的照常打开，它的去向（只记主机与路径）和网页卡住写进日志。网页卡住又注册了 `beforeunload` 时，挂着调试连接的 Chrome 会一直等它答复，点 ✕ 关不掉；「关闭浏览器」由浏览器进程关，不受影响。
 
 ## 2. 浏览器
 
@@ -57,7 +57,9 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
 
 ## 3. 定位、iframe 与坐标
 
-- 外部 Chrome 在 H5 模式下加 `--disable-site-isolation-trials`，让跨站 iframe 与页面同进程：否则 Chrome 会对另一个进程里的 iframe 多除一次像素比，里面的尺寸变成三分之一，触摸也点偏。
+- 两种浏览器都加 `--disable-site-isolation-trials`，让跨站 iframe 与页面同进程：否则 Chrome 会对另一个进程里的 iframe 多除一次像素比，里面的尺寸变成三分之一，触摸也点偏；Web 模式下里面的 `screen` 会露出电脑真实的屏幕，与外层页面对不上。
+- 外部 Chrome 的窗口正好包住页面（`ChromeSession.newWindow`）：先在不模拟尺寸的空白页量出窗口里能放多大，放不下时（手机竖屏比笔记本屏幕高）整体缩小显示，由 `WorkerMask` 给每个页面的尺寸模拟加上 `scale`，网页看到的尺寸不变，点击坐标乘以 `pointerScale`。普通窗口最窄 500，H5 模式改用弹出式窗口，地址栏只读、没有标签栏。
+- 分析模式的收集页（`openSide`）在外部 Chrome 里是隐藏页面（`Target.createTarget` 的 `hidden`）：没有窗口和标签，身份、登录、代理与主页面相同，画面照常刷新。Chrome 把它的类型报成 `other`，`WorkerMask` 改成 `page` 后 Playwright 才接管。
 - DOM 组件、Canvas 区域、脚本条件都可配置 `framePath`（从外到内每层 iframe 的选择器），支持多层、跨域 iframe。
 - 不使用 Playwright `boundingBox`：它对 iframe 内元素漏算了 iframe 的边框与内边距。改为逐层累加 iframe 内容区原点。
 - 遮挡检测从顶层文档逐层向内做命中测试，外层弹窗盖住 iframe 也能识别。

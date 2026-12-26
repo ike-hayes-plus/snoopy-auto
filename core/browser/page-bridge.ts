@@ -59,7 +59,11 @@ export class PageBridge {
       ok = false;
       value = (e as Error).message;
     }
-    // frame 已离开或关闭时调用方的 Promise 随文档一起消失
-    if (id) await frame.evaluate(deliverResult, { token: BRIDGE_TOKEN, id, ok, value }).catch(() => undefined);
+    if (!id) return;
+    // 正在换页时可能送不到，而调用方会一直等：稍后再送。文档已经换掉的，新文档不认这个 id
+    for (let i = 0; i < 3 && !frame.isDetached(); i++) {
+      if (i) await new Promise((r) => setTimeout(r, 300));
+      if (await frame.evaluate(deliverResult, { token: BRIDGE_TOKEN, id, ok, value }).then(() => true, () => false)) return;
+    }
   }
 }
