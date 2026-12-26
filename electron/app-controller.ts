@@ -19,6 +19,7 @@ import type { ComponentStatuses, OverlayEvent, PickMode } from '../shared/overla
 import { acceptedClientHints, clientHintHeaders, sendsClientHints, type BrowserIdentity } from '../shared/devices';
 import { activeProxy, proxyLabel, regionOf, resolveNetwork, type ExitInfo, type NetworkPlan, type ProxyConfig, type Region } from '../shared/network';
 import { createDefaultConfig, NETWORK_DATA_KEY, type Account, type AppConfig, type PackInfo, type UserScript } from '../shared/types';
+import { accountLabel, loginProblem } from '../shared/accounts';
 import { interpolate, resolveAccount, variablesFor } from '../shared/variables';
 import { DialogGuard } from '../core/browser/dialogs';
 import { OverlayController } from '../core/browser/overlay';
@@ -210,7 +211,7 @@ export class AppController {
       validate: (flowId) => this.runProblem(flowId),
       getAccountId: () => this.account?.id ?? null,
       switchAccount: (id) => this.replaceSession(id),
-      compute: (job, timeoutMs, signal) => this.computeHost.run({ ...job, account: this.account?.name ?? '' }, timeoutMs, signal),
+      compute: (job, timeoutMs, signal) => this.computeHost.run({ ...job, account: this.accountName }, timeoutMs, signal),
       ocr: (png, mode) => this.ocr.read(png, mode),
       get screenshotDir() {
         return ctl.screenshotDir;
@@ -242,7 +243,7 @@ export class AppController {
   /** 配置了账号时，日志加上当前账号前缀 */
   private tagged(e: LogEntry): LogEntry {
     const account = this.config.accounts.length ? this.account : null;
-    return account ? { ...e, message: `[${account.name || t('未命名账号', 'Unnamed account')}] ${e.message}` } : e;
+    return account ? { ...e, message: `[${this.accountName}] ${e.message}` } : e;
   }
 
   /**
@@ -250,9 +251,23 @@ export class AppController {
    * 否则为界面选择的账号；没有配置账号时为 null
    */
   get account(): Account | null {
-    if (this.session) return this.sessionAccountId ? resolveAccount(this.config.accounts, this.sessionAccountId) : null;
+    if (this.session) {
+      // 没有账号时打开的浏览器，用的就是后来转成的第一个账号的登录状态
+      return this.sessionAccountId ? resolveAccount(this.config.accounts, this.sessionAccountId) : (this.config.accounts.find((a) => a.schemeLogin) ?? null);
+    }
     const chosen = this.chosenAccount?.scheme === this.workspace?.activeId ? this.chosenAccount?.id : this.config.activeAccountId;
     return resolveAccount(this.config.accounts, chosen);
+  }
+
+  /** 当前账号的显示名（日志、脚本里的 auto.account）；没有账号时为空 */
+  private get accountName(): string {
+    return accountLabel(this.account, this.config.variables);
+  }
+
+  /** 账号的存储分区；从没有账号的方案转来的第一个账号沿用方案原来的分区，不用重新登录 */
+  private partition(accountId: string | null): string {
+    const own = this.config.accounts.find((a) => a.id === accountId);
+    return partitionFor(this.ws.activeId, own?.schemeLogin ? null : accountId);
   }
 
   /** 方案配置与引用的包合成的结果（不含账号覆盖）；方案配置与包都没变时返回同一对象 */
@@ -278,7 +293,9 @@ export class AppController {
     const base = this.composition().config;
     const account = this.account;
     if (this.effective?.base !== base || this.effective.account !== account) {
-      this.effective = { base, account, cfg: account ? { ...base, variables: variablesFor(base.variables, account) } : base };
+      // 合成后的账号带上了给同名包变量的值
+      const own = base.accounts.find((a) => a.id === account?.id) ?? account;
+      this.effective = { base, account, cfg: own ? { ...base, variables: variablesFor(base.variables, own) } : base };
     }
     return this.effective.cfg;
   }
@@ -288,7 +305,8 @@ export class AppController {
     const tree = callTree(this.effectiveConfig(), flowId);
     if (tree.error) return tree.error;
     const blocking = blockingIssues(this.composition(), tree.flowIds);
-    return blocking.length ? t(`包的配置有问题：${blocking.map((i) => i.message).join('；')}`, `Pack configuration problems: ${blocking.map((i) => i.message).join('; ')}`) : undefined;
+    if (blocking.length) return t(`包的配置有问题：${blocking.map((i) => i.message).join('；')}`, `Pack configuration problems: ${blocking.map((i) => i.message).join('; ')}`);
+    return loginProblem(this.effectiveConfig(), this.account, tree.flowIds);
   }
 
   /**
@@ -298,20 +316,20 @@ export class AppController {
   async clearBrowserData(): Promise<void> {
     if (this.runner.getState().status !== 'idle') throw new Error(t('流程运行中，不能清除浏览器数据', "Can't clear browser data while a flow is running"));
     const account = this.account;
-    const s = session.fromPartition(partitionFor(this.ws.activeId, account?.id ?? null));
+    const s = session.fromPartition(this.partition(account?.id ?? null));
     await s.clearStorageData();
     await s.clearCache();
     // sessionStorage 跟着页面走，清分区数据清不到
     if (this.view && this.login) {
       await this.view.webContents.executeJavaScript('sessionStorage.clear()').catch(() => undefined);
       this.login.clear();
-    } else await LoginState.remove(this.loginDir, partitionFor(this.ws.activeId, account?.id ?? null));
+    } else await LoginState.remove(this.loginDir, this.partition(account?.id ?? null));
     const scheme = this.ws.state().schemes.find((x) => x.id === this.ws.activeId)?.name ?? '';
     this.log(
       'info',
       t(
-        `已清除内置浏览器数据（方案「${scheme}」${account ? `、账号「${account.name || '未命名账号'}」` : ''}）：Cookie、本地存储与缓存`,
-        `Cleared built-in browser data (scheme "${scheme}"${account ? `, account "${account.name || 'Unnamed account'}"` : ''}): cookies, local storage and cache`,
+        `已清除内置浏览器数据（方案「${scheme}」${account ? `、账号「${accountLabel(account, this.config.variables)}」` : ''}）：Cookie、本地存储与缓存`,
+        `Cleared built-in browser data (scheme "${scheme}"${account ? `, account "${accountLabel(account, this.config.variables)}"` : ''}): cookies, local storage and cache`,
       ),
     );
     if (this.view) this.view.webContents.reload();
@@ -338,7 +356,7 @@ export class AppController {
     this.chosenAccount = { scheme: this.ws.activeId, id };
     if (this.session) await this.replaceSession(id);
     else this.emitBrowserState();
-    this.log('info', t(`已切换到账号「${account.name || '未命名账号'}」`, `Switched to account "${account.name || 'Unnamed account'}"`));
+    this.log('info', t(`已切换到账号「${accountLabel(account, this.config.variables)}」`, `Switched to account "${accountLabel(account, this.config.variables)}"`));
   }
 
   /** 合并推送运行数据变化到界面 */
@@ -470,7 +488,7 @@ export class AppController {
     const side = await this.session.openSide();
     try {
       const { page } = side;
-      const scripts = await ScriptHost.attach(page, await PageBridge.attach(page), (level, message) => this.log(level, message), null, () => null, this.account?.name ?? '');
+      const scripts = await ScriptHost.attach(page, await PageBridge.attach(page), (level, message) => this.log(level, message), null, () => null, this.accountName);
       await side.seal();
       return { page, run: (script, timeoutMs) => scripts.apply(script, timeoutMs), close: () => side.close() };
     } catch (e) {
@@ -723,6 +741,7 @@ export class AppController {
     if (schemeId !== undefined && schemeId !== this.ws.activeId) throw new Error(t('方案已切换，已忽略对原方案的保存', 'The scheme was switched; the save to the previous scheme was ignored'));
     const prev = this.config.browser;
     const observed = this.config.observeMode;
+    const account = this.account?.id;
     this.config = await this.ws.save(this.ws.activeId, input);
     if (observed !== this.config.observeMode) {
       if (this.config.observeMode) this.logObserving();
@@ -732,6 +751,7 @@ export class AppController {
     if (this.session && (prev.pageMode !== next.pageMode || prev.viewport.width !== next.viewport.width || prev.viewport.height !== next.viewport.height || prev.responsive !== next.responsive)) {
       await this.layout();
     }
+    if (this.account?.id !== account) this.emitBrowserState();
     this.configChanged();
     return this.config;
   }
@@ -1017,14 +1037,14 @@ export class AppController {
       this.runtimeData.onSet((key, { value }) => this.analysis.feed(key, value));
       new AutoCompute(this.runtimeData, {
         getConfig: () => this.effectiveConfig(),
-        run: (job, timeoutMs) => this.autoHost.run({ ...job, account: this.account?.name ?? '' }, timeoutMs),
+        run: (job, timeoutMs) => this.autoHost.run({ ...job, account: this.accountName }, timeoutMs),
         log: (level, message) => this.log(level, message),
       });
     }
     this.busy = t('正在启动浏览器…', 'Starting the browser…');
     this.emitBrowserState();
     // 指纹噪声按方案与账号固定：同一账号每次打开结果一致，不同账号各不相同
-    const seed = partitionFor(this.ws.activeId, accountId);
+    const seed = this.partition(accountId);
     this.session = settings.kind === 'chrome' ? await launchChrome(settings, { seed, proxy: plan.proxy, region }) : await this.openEmbedded(accountId, plan.proxy, region);
     await this.attachPage(this.session);
     if (settings.kind === 'chrome') watchPages(this.session.page.context(), (level, message) => this.log(level, message));
@@ -1118,7 +1138,7 @@ export class AppController {
     await this.overlay.setLocked(this.runner.getState().status !== 'idle');
 
     this.dialogs = await DialogGuard.attach(page, bridge, () => this.config.dialogs, (level, message) => this.log(level, message));
-    this.scripts = await ScriptHost.attach(page, bridge, (level, message) => this.log(level, message), this.runtimeData, () => this.datasets, this.account?.name ?? '');
+    this.scripts = await ScriptHost.attach(page, bridge, (level, message) => this.log(level, message), this.runtimeData, () => this.datasets, this.accountName);
     // 页面级的 binding 与注入都挂好了：开了反检测时收起它们留在 window 上的痕迹
     await session.seal();
     await this.scripts.syncAuto(this.effectiveConfig().scripts);
@@ -1187,7 +1207,7 @@ export class AppController {
   private async openEmbedded(accountId: string | null, proxy: ProxyConfig | null, region: Region): Promise<EmbeddedSession> {
     // 代理按存储分区设置（分区在应用运行期间一直存在，不开代理时也要设回直连）；断开旧连接、清掉记住的代理认证，
     // 之后的请求按新设置走（否则改了代理密码仍沿用旧的）
-    const partition = partitionFor(this.ws.activeId, accountId);
+    const partition = this.partition(accountId);
     const ses = session.fromPartition(partition);
     await ses.setProxy(proxy ? { proxyRules: proxy.server, proxyBypassRules: proxy.bypass } : { mode: 'direct' });
     await ses.clearAuthCache();
@@ -1389,7 +1409,7 @@ export class AppController {
     const name = script.name.trim();
     if (script.timing === 'library' && !name) throw new Error(t('库脚本需要名称，其他脚本用 lib(名称) 引用', 'A library needs a name; other scripts reference it with lib(name)'));
     const code = script.timing === 'library' ? `const m = lib(${JSON.stringify(name)}); return m && typeof m === 'object' ? Object.keys(m) : typeof m;` : script.code;
-    const value = await this.tryHost.run({ ...computeJob({ config: cfg, data: this.runtimeData, observing: () => cfg.observeMode }, { name: script.name, code }), account: this.account?.name ?? '' }, timeoutMs, signal);
+    const value = await this.tryHost.run({ ...computeJob({ config: cfg, data: this.runtimeData, observing: () => cfg.observeMode }, { name: script.name, code }), account: this.accountName }, timeoutMs, signal);
     if (script.timing === 'library') this.log('info', t(
         `库「${name}」可用，导出：${Array.isArray(value) ? value.join('、') || '（无）' : String(value)}`,
         `Library "${name}" is ready, exports: ${Array.isArray(value) ? value.join(', ') || '(none)' : String(value)}`,
@@ -1470,6 +1490,7 @@ export class AppController {
   }
 
   setViewArea(area: ViewArea): void {
+    const prev = this.viewArea;
     this.viewArea = area;
     if (!this.windowFitted) {
       this.windowFitted = true;
@@ -1478,7 +1499,11 @@ export class AppController {
         .then(() => this.fitWindowToViewport(area))
         .catch(() => undefined);
     }
-    void this.layout();
+    // 只挪了位置（拖动两栏宽度时每帧都会来）：不用重新模拟视口
+    if (this.view && prev?.width === area.width && prev.height === area.height) {
+      const b = this.view.getBounds();
+      this.view.setBounds({ ...b, x: Math.round(area.x + (area.width - b.width) / 2), y: Math.round(area.y + (area.height - b.height) / 2) });
+    } else void this.layout();
   }
 
   /**

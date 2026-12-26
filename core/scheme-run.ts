@@ -11,6 +11,7 @@ import { regionOf, resolveNetwork } from '../shared/network';
 import { blockingIssues, callTree, composeConfig, datasetOwners, packOf } from '../shared/packs';
 import type { RunReport } from '../shared/report';
 import { NETWORK_DATA_KEY, type Account, type AppConfig, type Pack, type Variable } from '../shared/types';
+import { accountLabel, loginProblem } from '../shared/accounts';
 import { interpolate, resolveAccount, variablesFor } from '../shared/variables';
 import type { SchemeFileData } from '../shared/scheme-file';
 import { DialogGuard } from './browser/dialogs';
@@ -96,9 +97,9 @@ export function prepareRun(opts: RunOptions): PreparedRun {
 
   let account: Account | null;
   if (opts.account !== undefined) {
-    account = base.accounts.find((a) => a.name === opts.account) ?? base.accounts.find((a) => a.id === opts.account) ?? null;
+    account = base.accounts.find((a) => accountLabel(a, base.variables) === opts.account) ?? base.accounts.find((a) => a.id === opts.account) ?? null;
     if (!account) {
-      const all = base.accounts.map((a) => a.name || a.id).join(t('、', ', ')) || t('（方案没有账号）', '(the scheme has no accounts)');
+      const all = base.accounts.map((a) => accountLabel(a, base.variables)).join(t('、', ', ')) || t('（方案没有账号）', '(the scheme has no accounts)');
       throw new UsageError(t(`没有账号「${opts.account}」：${all}`, `No account "${opts.account}": ${all}`));
     }
   } else account = resolveAccount(base.accounts, null);
@@ -169,7 +170,7 @@ async function runOnce({ opts, base, flowId, flowName, account: initial, row, da
     return cfg;
   };
   const emit = (e: LogEntry) => {
-    const tagged = base.accounts.length && account ? { ...e, message: `[${account.name || t('未命名账号', 'Unnamed account')}] ${e.message}` } : e;
+    const tagged = base.accounts.length && account ? { ...e, message: `[${accountLabel(account, base.variables)}] ${e.message}` } : e;
     recorder.log(tagged);
     opts.onLog(tagged);
   };
@@ -186,7 +187,7 @@ async function runOnce({ opts, base, flowId, flowName, account: initial, row, da
   const deps = { getData: () => data, getDatasets: () => datasets, log, observe };
   const compute = new NodeComputeHost(deps);
   const autoHost = new NodeComputeHost(deps);
-  const auto = new AutoCompute(data, { getConfig: config, run: (job, timeoutMs) => autoHost.run({ ...job, account: account?.name ?? '' }, timeoutMs), log });
+  const auto = new AutoCompute(data, { getConfig: config, run: (job, timeoutMs) => autoHost.run({ ...job, account: accountLabel(account, base.variables) }, timeoutMs), log });
   const ocr = new OcrEngine(opts.ocrCacheDir, log);
   let session: BrowserSession | null = null;
   let scripts: ScriptHost | null = null;
@@ -195,7 +196,7 @@ async function runOnce({ opts, base, flowId, flowName, account: initial, row, da
   const attach = async (s: BrowserSession) => {
     const bridge = await PageBridge.attach(s.page);
     dialogs = await DialogGuard.attach(s.page, bridge, () => config().dialogs, log);
-    scripts = await ScriptHost.attach(s.page, bridge, log, data, () => datasets, account?.name ?? '');
+    scripts = await ScriptHost.attach(s.page, bridge, log, data, () => datasets, accountLabel(account, base.variables));
     await s.seal();
     await scripts.syncAuto(config().scripts);
   };
@@ -258,6 +259,7 @@ async function runOnce({ opts, base, flowId, flowName, account: initial, row, da
         log('info', t(`页面已恢复：${s.page.url()}`, `Page recovered: ${s.page.url()}`));
       })().finally(() => (recovering = null))),
     getConfig: config,
+    validate: (id) => loginProblem(config(), account, callTree(config(), id).flowIds),
     forceObserve: () => observed,
     getAccountId: () => account?.id ?? null,
     switchAccount: async (id) => {
@@ -268,7 +270,7 @@ async function runOnce({ opts, base, flowId, flowName, account: initial, row, da
       account = next;
       await open();
     },
-    compute: (job, timeoutMs, signal) => compute.run({ ...job, account: account?.name ?? '' }, timeoutMs, signal),
+    compute: (job, timeoutMs, signal) => compute.run({ ...job, account: accountLabel(account, base.variables) }, timeoutMs, signal),
     ocr: (png, mode) => ocr.read(png, mode),
     screenshotDir: join(opts.reportDir, 'shots'),
     onLog: emit,

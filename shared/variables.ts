@@ -28,9 +28,9 @@ export function variablesFor(variables: readonly Variable[], account: Account | 
   return variables.map((v) => (account.values[v.id] ? { ...v, value: account.values[v.id]! } : v));
 }
 
-/** 解析当前账号：指定的且启用的，否则第一个启用的；没有账号时为 null */
+/** 解析当前账号：指定的，否则第一个参与自动换号的，再否则第一个；没有账号时为 null */
 export function resolveAccount(accounts: readonly Account[], id: string | null | undefined): Account | null {
-  return accounts.find((a) => a.id === id && a.enabled) ?? accounts.find((a) => a.enabled) ?? null;
+  return accounts.find((a) => a.id === id) ?? accounts.find((a) => a.enabled) ?? accounts[0] ?? null;
 }
 
 export function interpolate(template: string, variables: readonly Variable[], extra?: (name: string) => string | undefined): InterpolateResult {

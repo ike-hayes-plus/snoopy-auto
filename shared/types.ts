@@ -100,18 +100,24 @@ export const VariableSchema = z.object({
   showWhen: z.object({ name: z.string(), value: z.string() }).optional(),
   /** 说明（包声明的变量在界面上显示） */
   description: z.string().optional(),
+  /** 每个账号各填各的（如账号、密码）：只在账号里填，不在变量列表里显示。没有时为旧方案，读入时按名称判断一次（见 accounts.ts） */
+  perAccount: z.boolean().optional(),
 });
 export type Variable = z.infer<typeof VariableSchema>;
 
 /**
- * 账号：一组变量值的覆盖（按变量 id，非空才覆盖），用于同一方案下换着用多套账号密码等参数。
+ * 账号：一组变量值（按变量 id，非空才覆盖），用于同一方案下换着用多套账号密码。每次只用一个。
  * 每个账号的内置浏览器登录状态独立保存；流程中的 {{变量}} 按当前账号取值。
  */
 export const AccountSchema = z.object({
   id,
+  /** 备注名；空的显示它的账号（见 accountLabel） */
   name: z.string().default(''),
+  /** 参与自动换号 */
   enabled: z.boolean().default(true),
   values: z.record(z.string(), z.string()).default({}),
+  /** 登录状态沿用方案原来的那份：从没有账号的方案转来的第一个账号 */
+  schemeLogin: z.boolean().optional(),
 });
 export type Account = z.infer<typeof AccountSchema>;
 

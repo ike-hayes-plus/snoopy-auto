@@ -213,6 +213,10 @@ it('点击运行流程，步骤全部完成', async () => {
 }, 40_000);
 
 it('取色器采集回填为新 DOM 组件（含绑定网址）', async () => {
+  // 默认折叠，标题上有数量
+  expect(await ui.getByRole('button', { name: '取色器采集' }).count()).toBe(0);
+  await ui.getByRole('heading', { name: /DOM 组件（绑定网址）\s*\d+ 个/ }).waitFor();
+  await ui.getByRole('button', { name: '展开DOM 组件' }).click();
   await ui.getByRole('button', { name: '取色器采集' }).click();
   await ui.getByText('取色器：在页面中点击要采集的元素').waitFor();
   const view = await viewPage();
@@ -766,7 +770,7 @@ it('循环起点、无人值守失效规则与会话保持：界面编辑后保�
   await ui.getByText(/会话保持已开启：每 10 分钟请求 \/api\/ping/).waitFor();
 });
 
-it('账号：按账号覆盖变量，切换时换成该账号的会话，登录状态（存储）按账号隔离并保留', async () => {
+it('账号：只在账号区填，每次用一个；第一个账号沿用原来的登录状态，各账号的登录状态隔离并保留', async () => {
   const who = async (set?: string) => {
     const p = await viewPage();
     await p.waitForLoadState('domcontentloaded');
@@ -775,39 +779,84 @@ it('账号：按账号覆盖变量，切换时换成该账号的会话，登录�
       return localStorage.getItem('who');
     }, set);
   };
+  const value = (await savedConfig()).variables.find((v) => v.name === '测试账号')!.value;
   await who('default');
-  const add = ui.getByRole('button', { name: '添加账号' });
-  await add.click();
-  await add.click();
+  // 变量改为每个账号各填各的：从变量列表挪到账号里，填过的值成为第一个账号
+  await ui.getByRole('button', { name: /^「测试账号」改为每个账号各填各的/ }).click();
+  // 点箭头展开、折叠
+  await ui.getByRole('button', { name: value, exact: true }).locator('xpath=..').getByRole('button', { name: '展开', exact: true }).click();
+  await ui.getByRole('button', { name: '折叠', exact: true }).click();
+  await ui.getByLabel('账号变量 测试账号').waitFor({ state: 'detached' });
+  await ui.getByRole('button', { name: value, exact: true }).click();
+  await expect.poll(() => ui.getByLabel('账号变量 测试账号').inputValue()).toBe(value);
+  await ui.getByLabel('账号备注名').fill('账号1');
+  await ui.getByRole('button', { name: '添加账号' }).click();
+  await ui.getByText('没填：测试账号').waitFor();
   await ui.getByLabel('账号变量 测试账号').fill('user_b');
-  const pick = async (name: string) => {
+  await ui.getByRole('button', { name: 'user_b', exact: true }).waitFor(); // 没有备注名时显示账号
+  await ui.getByLabel('账号备注名').fill('账号2');
+  expect(await who()).toBe('default');
+  await expect.poll(async () => (await savedConfig()).accounts.map((a) => a.name)).toEqual(['账号1', '账号2']);
+
+  const using = (name: string) => ui.getByRole('switch', { name: new RegExp(`账号?「${name}」`) });
+  const switched = async (name: string, act: () => Promise<unknown>) => {
     const done = ui.getByText(`[${name}] 已切换到账号「${name}」`);
     const before = await done.count();
-    await ui.getByLabel('当前账号', { exact: true }).selectOption({ label: name });
+    await act();
     // 切换会重开浏览器，慢的机器上超过轮询默认的 1 秒
     await expect.poll(() => done.count(), { timeout: 10_000 }).toBe(before + 1);
   };
-  await pick('账号1');
+  await switched('账号2', () => ui.getByRole('switch', { name: '使用账号「账号2」' }).click());
+  expect(await ui.getByRole('switch', { name: /^正在用「账号2」/ }).getAttribute('aria-checked')).toBe('true');
+  expect(await using('账号1').getAttribute('aria-checked')).toBe('false');
+  expect(await ui.getByLabel('当前账号', { exact: true }).locator('option:checked').innerText()).toBe('账号2');
   expect(await who()).toBeNull();
-  await who('a1');
-  await pick('账号2');
-  expect(await who()).toBeNull();
-  await pick('账号1');
-  expect(await who()).toBe('a1');
+  await who('a2');
+  await switched('账号1', () => ui.getByLabel('当前账号', { exact: true }).selectOption({ label: '账号1' }));
+  expect(await who()).toBe('default');
+  await switched('账号2', () => ui.getByRole('switch', { name: '使用账号「账号2」' }).click());
+  expect(await who()).toBe('a2');
+  await switched('账号1', () => ui.getByRole('switch', { name: '使用账号「账号1」' }).click());
   await expect
     .poll(async () => {
       const c = await savedConfig();
-      return [c.accounts.map((a) => a.name), c.accounts[1]!.values[c.variables.find((v) => v.name === '测试账号')!.id], c.activeAccountId === c.accounts[0]!.id];
+      const id = c.variables.find((v) => v.name === '测试账号')!.id;
+      return [c.accounts.map((a) => a.values[id]), c.activeAccountId === c.accounts[0]!.id];
     })
-    .toEqual([['账号1', '账号2'], 'user_b', true]);
+    .toEqual([[value, 'user_b'], true]);
 
-  // 清理：删除账号（确认框自动确定）
+  // 清理：改回共用（取正在用的账号的值），删除账号（确认框自动确定）
   ui.on('dialog', (d) => void d.accept().catch(() => undefined));
+  await ui.getByRole('button', { name: /^「测试账号」改为所有账号共用/ }).click();
   await ui.getByRole('button', { name: '删除账号' }).first().click();
   await ui.getByRole('button', { name: '删除账号' }).first().click();
-  await expect.poll(async () => (await savedConfig()).accounts.length).toBe(0);
+  await expect.poll(async () => [(await savedConfig()).accounts.length, (await savedConfig()).variables.find((v) => v.name === '测试账号')!.value]).toEqual([0, value]);
   ui.removeAllListeners('dialog');
 }, 60_000);
+
+it('拖分隔条调整左右两栏宽度：页面大小不变、跟着挪；双击恢复', async () => {
+  const width = (l: ReturnType<typeof ui.locator>) => l.evaluate((e) => Math.round(e.getBoundingClientRect().width));
+  const sizes = async () => ({ left: await width(ui.locator('aside').first()), center: await width(ui.locator('main')), right: await width(ui.locator('aside').last()) });
+  const view = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.contentView.children.length)!.contentView.children[0]!.getBounds());
+  const slot = () => ui.locator('#view-slot').evaluate((e) => e.getBoundingClientRect().x + e.getBoundingClientRect().width / 2);
+  const before = await sizes();
+  const page = await view();
+  const bar = (await ui.getByRole('separator', { name: '调整左栏宽度' }).boundingBox())!;
+  await ui.mouse.move(bar.x + 6, bar.y + 200);
+  await ui.mouse.down();
+  await ui.mouse.move(bar.x - 14, bar.y + 200, { steps: 4 });
+  await ui.mouse.move(bar.x - 34, bar.y + 200, { steps: 4 });
+  await ui.mouse.up();
+  await expect.poll(async () => (await sizes()).left).toBeLessThan(before.left);
+  const after = await sizes();
+  expect(after.center).toBe(before.center);
+  expect(Math.abs(after.left + after.right - before.left - before.right)).toBeLessThanOrEqual(1); // 各自取整
+  // 原生视图跟着挪，大小不变
+  await expect.poll(async () => { const v = await view(); return Math.abs(v.x + v.width / 2 - (await slot())); }).toBeLessThanOrEqual(1);
+  expect([(await view()).width, (await view()).height]).toEqual([page.width, page.height]);
+  await ui.getByRole('separator', { name: '调整右栏宽度' }).dblclick();
+  await expect.poll(sizes).toEqual(before);
+});
 
 it('执行日志按天写入数据目录 logs/', async () => {
   const dir = join(dataDir, 'logs');

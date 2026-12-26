@@ -2,7 +2,7 @@
  * 右侧栏：流程编排（多流程、循环设置、步骤增删改排）与执行日志。
  */
 import { Copy, GripVertical, Hourglass, Pencil, Plus, Repeat, ShieldCheck, Trash2 } from 'lucide-react';
-import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { describeStep, stepTypeLabel } from '../../shared/describe';
 import { lang, t } from '../../shared/i18n';
 import { packOf } from '../../shared/packs';
@@ -1039,14 +1039,14 @@ const LogRow = memo(function LogRow({ log: l }: { log: UiLog }) {
   );
 });
 
-export function RightPanel() {
+export function RightPanel({ style }: { style?: CSSProperties }) {
   // 引用的包声明了操作面板时，流程编排旁多一个“面板”标签页，默认显示它：平时看面板，出了问题才看流程。编辑包时要改的是流程，默认显示流程
   const { composition, editingPack } = useStore();
   const hasPanel = composition.packs.some((u) => u.pack.panel);
   const [tab, setTab] = useState<'flow' | 'panel' | null>(null);
   const current = hasPanel ? (tab ?? (editingPack ? 'flow' : 'panel')) : 'flow';
   return (
-    <aside className="flex max-w-[800px] min-w-[380px] grow-[1000] basis-[380px] flex-col border-l border-line bg-panel">
+    <aside style={style} className="flex max-w-[800px] min-w-[380px] grow-[1000] basis-[380px] flex-col border-l border-line bg-panel">
       {hasPanel && (
         <div className="flex gap-3 border-b border-line px-4 pt-2.5 pb-2" role="tablist">
           {(

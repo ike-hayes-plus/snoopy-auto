@@ -69,13 +69,15 @@ describe('多方案存储', () => {
     const imported = await ws.importFrom(file);
     expect(imported.name).toBe('默认方案 (2)');
     const cfg = (await ws.load(imported.id)).config;
-    expect(cfg.variables.map((v) => v.value)).toEqual(['user', '']);
+    // 账号、密码只在账号里
+    expect(cfg.variables.map((v) => v.value)).toEqual(['', '']);
+    expect(cfg.accounts.map((a) => a.values.u)).toEqual(['user_a', 'user']);
 
     // 覆盖：id 不变，原文件另存一份；没有名称的文件按文件名
     expect(ws.findByName('默认方案')?.id).toBe(ws.activeId);
     await ws.overwrite(ws.activeId, file.config);
     expect(ws.state().schemes).toHaveLength(2);
-    expect((await ws.load(ws.activeId)).config.variables.map((v) => v.value)).toEqual(['user', '']);
+    expect((await ws.load(ws.activeId)).config.accounts.map((a) => a.values.u)).toEqual(['user_a', 'user']);
     expect((await readdir(join(dir, 'schemes'))).filter((f) => f.startsWith(`${ws.activeId}.replaced-`))).toHaveLength(1);
     const unnamed = join(dir, '无名.scheme.json');
     await writeFile(unnamed, JSON.stringify({ ...JSON.parse(text), name: '' }));
@@ -108,14 +110,13 @@ describe('多方案存储', () => {
 
     const reopened = (await Workspace.open(dir)).workspace;
     const cfg = (await reopened.load(ws.activeId)).config;
-    expect(cfg.variables[1]!.value).toBe('pw-var');
     expect(cfg.accounts[0]!.values.p).toBe('pw-account');
     expect(cfg.browser.network.proxies[0]!.password).toBe('pw-proxy');
 
     const out = join(dir, '带密码.scheme.json');
     await reopened.exportTo(ws.activeId, out, true);
     const text = await readFile(out, 'utf8');
-    for (const pw of ['pw-var', 'pw-account', 'pw-proxy']) expect(text).toContain(pw);
+    for (const pw of ['pw-account', 'pw-proxy']) expect(text).toContain(pw);
 
     await rm(join(dir, 'secret.key'));
     const rekeyed = (await Workspace.open(dir)).workspace;

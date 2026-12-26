@@ -29,6 +29,7 @@ import type { BrowserSession } from '../browser/sessions';
 import type { RuntimeData } from '../runtime-data';
 import { duration, ObserveStop, sleep, StopError, type RunContext, type StepComputeJob } from './context';
 import { PopupGuard } from './popup-guard';
+import { accountLabel } from '../../shared/accounts';
 import { describeCondition, describeStep } from '../../shared/describe';
 import { MAX_FLOW_DEPTH } from '../../shared/packs';
 import { computeJob, describePlan, executeStep, readPlan } from './steps';
@@ -837,8 +838,8 @@ export class FlowRunner {
   /** 换号：当前账号标记为用尽，按顺序换到下一个启用且未用尽的账号；都用尽则中止 */
   private async nextAccount(ctx: RunContext, flow: Flow, e: RecoveryNeeded, target: number): Promise<number> {
     const accounts = ctx.config.accounts.filter((a) => a.enabled);
-    if (!this.deps.switchAccount || !accounts.length) throw new AbortRun(t(`失效规则「${e.ruleName}」要求换号，但方案中没有启用的账号`, `Recovery rule "${e.ruleName}" asks to switch accounts, but the scheme has no enabled accounts`));
-    const label = (id: string | null) => accounts.find((a) => a.id === id)?.name || t('未命名账号', 'Unnamed account');
+    if (!this.deps.switchAccount || !accounts.length) throw new AbortRun(t(`失效规则「${e.ruleName}」要求换号，但方案中没有参与自动换号的账号`, `Recovery rule "${e.ruleName}" asks to switch accounts, but no account in the scheme takes part in automatic switching`));
+    const label = (id: string | null) => accountLabel(ctx.config.accounts.find((a) => a.id === id), ctx.config.variables) || t('未命名账号', 'Unnamed account');
     const cur = this.deps.getAccountId?.() ?? null;
     if (cur) this.exhausted.add(cur);
     const at = accounts.findIndex((a) => a.id === cur);

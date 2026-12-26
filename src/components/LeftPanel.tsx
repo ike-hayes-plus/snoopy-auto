@@ -1,15 +1,17 @@
 /**
  * 左侧栏：环境与变量、账号、DOM 组件、Canvas 组件、弹窗关闭、会话保持与通知。
  */
-import { ChevronDown, Eye, EyeOff, UserRound, Pencil, Pipette, Plus, Crosshair, SquareDashedMousePointer, Trash2, MousePointerClick, ShieldX, Image as ImageIcon } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { ChevronDown, Eye, EyeOff, UserRound, Pencil, Pipette, Plus, Crosshair, SquareDashedMousePointer, Trash2, Undo2, MousePointerClick, ShieldX, Image as ImageIcon } from 'lucide-react';
+import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { KEEP_ALIVE_DATA_KEY, type CanvasRegion, type CloseAction, type Variable } from '../../shared/types';
 import { t } from '../../shared/i18n';
 import { api } from '../lib/api';
-import { newAccount, newDom, newPopupRule, newRegion, newVariable } from '../lib/factory';
+import { newDom, newPopupRule, newRegion, newVariable, uid } from '../lib/factory';
+import { useCurrentAccount } from '../lib/use-account';
 import { useStore } from '../store';
 import { BindingEditor, ConditionEditor, FramePathEditor, TargetSelect } from './editors';
-import { resolveAccount, variableNameIssue } from '../../shared/variables';
+import { accountLabel, toPerAccount, toShared, withNewAccount } from '../../shared/accounts';
+import { variableNameIssue } from '../../shared/variables';
 import { Badge, Button, Card, Check, cx, Field, IconButton, Input, NumberInput, Section, Select, StatusBadge, Toggle } from './ui';
 import { LibraryNote, PackBadge, ReadOnly, setPackVariable, VariableValue } from './packs-ui';
 
@@ -76,7 +78,7 @@ function KindOptions({ v, set }: { v: Variable; set(mut: (x: Variable) => void):
 }
 
 function VariablesSection() {
-  const { config, view, composition, update } = useStore();
+  const { config, view, composition, update, editingPack } = useStore();
   const [shown, setShown] = useState<Record<string, boolean>>({});
   const [opened, setOpened] = useState<Record<string, boolean>>({});
   // 包声明的变量按包分组显示；方案里与它同名的变量只存值，不在上面单列。包有操作面板时默认收起：面板里改的是同一份
@@ -101,9 +103,10 @@ function VariablesSection() {
       }
     >
       <div className="space-y-1.5">
-        {config.variables.length === 0 && !groups.length && <p className="text-[12px] text-slate-500">{t('在网址、绑定网址、输入内容中用 {{变量名}} 引用。', 'Reference with {{name}} in URLs, bound URLs and input text.')}</p>}
+        {config.variables.every((v) => v.perAccount && !editingPack) && !groups.length && <p className="text-[12px] text-slate-500">{t('在网址、绑定网址、输入内容中用 {{变量名}} 引用。', 'Reference with {{name}} in URLs, bound URLs and input text.')}</p>}
         {config.variables.map((v, i) => {
-          if (declared.has(v.name.trim())) return null;
+          // 各账号各填的在“账号”里填
+          if (declared.has(v.name.trim()) || (v.perAccount && !editingPack)) return null;
           const issue = variableNameIssue(config.variables, i);
           const set = (mut: (x: Variable) => void) => update((d) => mut(d.variables[i]!));
           return (
@@ -130,6 +133,11 @@ function VariablesSection() {
                   ))}
                 </Select>
                 {v.kind === 'secret' ? reveal(v.id) : null}
+                {!editingPack && (
+                  <IconButton title={t(`「${v.name}」改为每个账号各填各的（移到“账号”里）`, `Set "${v.name}" per account (moves to "Accounts")`)} onClick={() => update((d) => void Object.assign(d, toPerAccount(d, [v.id])))}>
+                    <UserRound size={14} />
+                  </IconButton>
+                )}
                 <IconButton title={t('删除变量', 'Delete variable')} onClick={() => update((d) => void d.variables.splice(i, 1))}>
                   <Trash2 size={14} />
                 </IconButton>
@@ -175,11 +183,33 @@ function VariablesSection() {
 
 // ───────────────────────── 账号 ─────────────────────────
 
+/** 账号里的一项取值；密码默认掩码 */
+function AccountValue({ variable: v, value, onChange, children }: { variable: Variable; value: string; onChange(value: string): void; children?: ReactNode }) {
+  const [shown, setShown] = useState(false);
+  const secret = v.kind === 'secret';
+  return (
+    <div className="flex items-center gap-1.5">
+      <span className="w-[30%] max-w-[120px] shrink-0 truncate px-1 text-[12.5px] text-slate-400" title={v.name}>
+        {v.name || t('（未命名）', '(untitled)')}
+      </span>
+      <Input aria-label={t(`账号变量 ${v.name}`, `Account variable ${v.name}`)} type={secret && !shown ? 'password' : 'text'} value={value} placeholder={t('没填', 'Not set')} onChange={(e) => onChange(e.target.value)} />
+      {secret && (
+        <IconButton title={shown ? t('隐藏', 'Hide') : t('显示', 'Show')} onClick={() => setShown(!shown)}>
+          {shown ? <EyeOff size={14} /> : <Eye size={14} />}
+        </IconButton>
+      )}
+      {children}
+    </div>
+  );
+}
+
 function AccountsSection() {
-  const { config, view, update, browser } = useStore();
+  const { config, view, update } = useStore();
+  const current = useCurrentAccount();
   const [expanded, toggle, setExpanded] = useExpanded(config.accounts.map((a) => a.id));
-  const [shown, setShown] = useState<Record<string, boolean>>({});
-  const current = browser.open ? browser.accountId : resolveAccount(config.accounts, config.activeAccountId)?.id;
+  const fields = config.variables.filter((v) => v.perAccount);
+  const autoSwitch = config.flows.some((f) => f.unattended.autoSwitchAccount);
+  const inUse = config.accounts.find((a) => a.id === current.id) ?? null;
   return (
     <Section
       title={t('账号', 'Accounts')}
@@ -188,9 +218,9 @@ function AccountsSection() {
           className="h-7 px-2"
           onClick={() =>
             update((d) => {
-              const a = newAccount(d);
-              d.accounts.push(a);
-              setExpanded(a.id);
+              const r = withNewAccount(d, uid);
+              Object.assign(d, r.config);
+              setExpanded(r.id);
             })
           }
         >
@@ -202,72 +232,87 @@ function AccountsSection() {
       {config.accounts.length === 0 && (
         <p className="text-[12px] leading-snug text-slate-500">
           {t(
-            '同一方案要换着用多个账号时添加。每个账号可覆盖上面变量的值（如账号、密码），内置浏览器的登录状态按账号分开保存；顶部可切换，流程中也可按失效规则自动换号。',
-            'Add accounts to rotate several of them in one scheme. Each account can override the variable values above (e.g. username, password), and the built-in browser keeps a separate login state per account. Switch at the top; flows can also switch accounts automatically via recovery rules.',
+            '账号、密码在这里填，流程里用 {{账号}}、{{密码}} 引用。可以加多个，每次用一个；登录状态按账号分开保存，其他变量所有账号共用。',
+            'Fill in usernames and passwords here and reference them in flows with {{username}} and {{password}}. Add several and use one at a time; each keeps its own login state, and all other variables are shared.',
           )}
         </p>
       )}
       <div className="space-y-2">
         {config.accounts.map((a, i) => {
           const set = (mut: (x: typeof a) => void) => update((d) => mut(d.accounts[i]!));
+          const setValue = (id: string, value: string) =>
+            set((x) => {
+              if (value) x.values[id] = value;
+              else delete x.values[id];
+            });
+          const label = accountLabel(a, config.variables);
+          const missing = fields.filter((v) => !a.values[v.id]).map((v) => v.name);
+          // 以前按账号单独设过的共用变量：列出来，免得改了共用的值却不知道这个账号没跟着变
+          const special = view.variables.filter((v) => !v.perAccount && a.values[v.id]);
+          const on = a.id === current.id;
           return (
             <Card
               key={a.id}
               expanded={expanded === a.id}
-              accent={expanded === a.id}
+              onToggle={() => toggle(a.id)}
+              accent={on}
               header={
                 <>
-                  <UserRound size={15} className={cx('shrink-0', a.enabled ? 'text-blue-400' : 'text-slate-600')} />
-                  <button type="button" className="min-w-0 flex-1 truncate text-left text-[13px] text-slate-100" onClick={() => toggle(a.id)}>
-                    {a.name || t('未命名账号', 'Untitled account')}
+                  <UserRound size={15} className={cx('shrink-0', on ? 'text-blue-400' : 'text-slate-600')} />
+                  <button type="button" className="min-w-0 flex-1 text-left" onClick={() => toggle(a.id)}>
+                    <span className="block truncate text-[13px] text-slate-100">{label}</span>
+                    {missing.length > 0 && <span className="block truncate text-[11px] text-amber-400">{t(`没填：${missing.join('、')}`, `Not set: ${missing.join(', ')}`)}</span>}
                   </button>
-                  {a.id === current && <Badge tone="blue">{t('当前', 'Current')}</Badge>}
-                  <Toggle color="blue" checked={a.enabled} label={t('启用账号', 'Enable account')} onChange={(v) => set((x) => void (x.enabled = v))} />
-                  <IconButton title={t('编辑', 'Edit')} onClick={() => toggle(a.id)}>
-                    <Pencil size={14} />
-                  </IconButton>
-                  <IconButton title={t('删除账号', 'Delete account')} onClick={() => confirm(t(`删除账号「${a.name}」？`, `Delete account "${a.name}"?`)) && update((d) => void d.accounts.splice(i, 1))}>
+                  <Toggle
+                    color="blue"
+                    checked={on}
+                    disabled={!current.idle}
+                    label={
+                      !current.idle
+                        ? t('流程运行中，不能切换账号', "A flow is running; can't switch accounts")
+                        : on
+                          ? t(`正在用「${label}」，打开别的账号就会换过去`, `"${label}" is in use; turn on another account to switch`)
+                          : t(`使用账号「${label}」`, `Use account "${label}"`)
+                    }
+                    onChange={(v) => v && void current.choose(a.id)}
+                  />
+                  <IconButton title={t('删除账号', 'Delete account')} onClick={() => confirm(t(`删除账号「${label}」？`, `Delete account "${label}"?`)) && update((d) => void d.accounts.splice(i, 1))}>
                     <Trash2 size={14} />
                   </IconButton>
                 </>
               }
             >
-              <Field label={t('名称', 'Name')}>
-                <Input aria-label={t('账号名称', 'Account name')} value={a.name} onChange={(e) => set((x) => void (x.name = e.target.value))} />
-              </Field>
-              <Field label={t('变量取值（留空沿用上面的默认值）', 'Variable values (leave empty to use the defaults above)')}>
+              <div className="space-y-1.5">
+                {fields.map((v) => (
+                  <AccountValue key={v.id} variable={v} value={a.values[v.id] ?? ''} onChange={(value) => setValue(v.id, value)}>
+                    <IconButton
+                      title={t(`「${v.name}」改为所有账号共用（移回变量，用正在用的账号的值）`, `Share "${v.name}" across all accounts (moves back to variables with the value of the account in use)`)}
+                      onClick={() =>
+                        (config.accounts.length < 2 || confirm(t(`「${v.name}」改为所有账号共用？只保留正在用的账号的值，其他账号填的会去掉。`, `Share "${v.name}" across all accounts? Only the value of the account in use is kept; the others are removed.`))) &&
+                        update((d) => void Object.assign(d, toShared(d, v.id, inUse)))
+                      }
+                    >
+                      <Undo2 size={14} />
+                    </IconButton>
+                  </AccountValue>
+                ))}
+              </div>
+              {special.length > 0 && (
                 <div className="space-y-1.5">
-                  {view.variables.length === 0 && <p className="text-[12px] text-slate-500">{t('先在“环境与变量配置”中添加变量（如 账号、密码）。', 'Add variables (e.g. username, password) under "Environment and variables" first.')}</p>}
-                  {view.variables.map((v) => {
-                    const key = `${a.id}:${v.id}`;
-                    const masked = v.kind === 'secret' && !shown[key];
-                    return (
-                      <div key={v.id} className="flex items-center gap-1.5">
-                        <span className="w-[38%] max-w-[144px] shrink-0 truncate px-1 text-[12.5px] text-slate-400" title={v.name}>
-                          {v.name || t('（未命名）', '(untitled)')}
-                        </span>
-                        <Input
-                          aria-label={t(`账号变量 ${v.name}`, `Account variable ${v.name}`)}
-                          type={masked ? 'password' : 'text'}
-                          value={a.values[v.id] ?? ''}
-                          placeholder={masked ? t('沿用默认', 'Use default') : v.value || t('沿用默认', 'Use default')}
-                          onChange={(e) =>
-                            set((x) => {
-                              if (e.target.value) x.values[v.id] = e.target.value;
-                              else delete x.values[v.id];
-                            })
-                          }
-                        />
-                        {v.kind === 'secret' && (
-                          <IconButton title={shown[key] ? t('隐藏', 'Hide') : t('显示', 'Show')} onClick={() => setShown((s) => ({ ...s, [key]: !s[key] }))}>
-                            {shown[key] ? <EyeOff size={14} /> : <Eye size={14} />}
-                          </IconButton>
-                        )}
-                      </div>
-                    );
-                  })}
+                  <p className="text-[12px] text-slate-400">{t('这个账号单独设置的变量（不跟共用的值）：', 'Variables set just for this account (not following the shared value):')}</p>
+                  {special.map((v) => (
+                    <AccountValue key={v.id} variable={v} value={a.values[v.id] ?? ''} onChange={(value) => setValue(v.id, value)}>
+                      <IconButton title={t(`「${v.name}」恢复共用的值`, `Use the shared value for "${v.name}"`)} onClick={() => setValue(v.id, '')}>
+                        <Undo2 size={14} />
+                      </IconButton>
+                    </AccountValue>
+                  ))}
                 </div>
+              )}
+              <Field label={t('备注名（可不填，默认显示账号）', 'Label (optional; shows the username by default)')}>
+                <Input aria-label={t('账号备注名', 'Account label')} value={a.name} onChange={(e) => set((x) => void (x.name = e.target.value))} />
               </Field>
+              {autoSwitch && <Check label={t('参与自动换号', 'Include in automatic account switching')} checked={a.enabled} onChange={(v) => set((x) => void (x.enabled = v))} />}
             </Card>
           );
         })}
@@ -279,11 +324,33 @@ function AccountsSection() {
 // ───────────────────────── DOM 组件 ─────────────────────────
 
 function DomSection() {
-  const { view, update, statuses, startPick, pick, runner, packLabel, runtimeId } = useStore();
+  const { view, update, statuses, startPick, pick, runner, packLabel, runtimeId, focusId } = useStore();
   const [expanded, toggle] = useExpanded(view.domComponents.map((c) => c.id));
   const busy = runner.status !== 'idle';
+  // 流程固定后很少动，默认折叠；展开过就记在本机。新加了组件（采集、新增）自动展开
+  const [open, setOpen] = useState(() => localStorage.getItem('domOpen') === '1');
+  const count = view.domComponents.length;
+  const [seen, setSeen] = useState(count);
+  if (seen !== count) {
+    setSeen(count);
+    if (count > seen) setOpen(true);
+  }
+  // 从别处定位到某个组件：展开才看得到
+  const focused = view.domComponents.some((c) => c.id === focusId);
+  useEffect(() => {
+    if (focused) setOpen(true);
+  }, [focused, focusId]);
+  useEffect(() => localStorage.setItem('domOpen', open ? '1' : '0'), [open]);
   return (
-    <Section title={t('DOM 组件（绑定网址）', 'DOM components (bound to URL)')}>
+    <Section
+      fold={{ open, name: t('DOM 组件', 'DOM components'), onToggle: () => setOpen(!open) }}
+      title={
+        <>
+          {t('DOM 组件（绑定网址）', 'DOM components (bound to URL)')}
+          <span className="ml-2 text-[12px] font-normal text-slate-500">{t(`${count} 个`, `${count}`)}</span>
+        </>
+      }
+    >
       <div className="mb-2.5 grid grid-cols-2 gap-2">
         <Button disabled={busy} tone={pick?.kind === 'newDom' ? 'primary' : 'default'} onClick={() => void startPick({ kind: 'newDom' })}>
           <Pipette size={14} />
@@ -307,6 +374,7 @@ function DomSection() {
           <Card
             key={c.id}
             expanded={expanded === c.id}
+            onToggle={() => toggle(c.id)}
             accent={expanded === c.id}
             header={
               <>
@@ -457,6 +525,7 @@ function CanvasSection() {
             <Card
               key={r.id}
               expanded={expanded === r.id}
+              onToggle={() => toggle(r.id)}
               accent={expanded === r.id}
               header={
                 <>
@@ -644,6 +713,7 @@ function PopupSection() {
             <Card
               key={rule.id}
               expanded={expanded === rule.id}
+              onToggle={() => toggle(rule.id)}
               accent={expanded === rule.id}
               header={
                 <>
@@ -761,11 +831,11 @@ function KeepAliveSection() {
   );
 }
 
-export function LeftPanel() {
+export function LeftPanel({ style }: { style?: CSSProperties }) {
   // 编辑包时只显示包有的部分（账号、会话保持、对话框处理是方案的设置）
   const { editingPack } = useStore();
   return (
-    <aside className="flex max-w-[760px] min-w-[360px] grow-[1000] basis-[360px] flex-col overflow-y-auto border-r border-line bg-panel">
+    <aside style={style} className="flex max-w-[760px] min-w-[360px] grow-[1000] basis-[360px] flex-col overflow-y-auto border-r border-line bg-panel">
       <VariablesSection />
       {!editingPack && <AccountsSection />}
       <DomSection />

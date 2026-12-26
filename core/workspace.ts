@@ -19,6 +19,7 @@ import type { LoadResult } from './config-store';
 import { loadConfigFile, saveConfigFile, writeJsonAtomic } from './config-store';
 import type { SchemeMeta, WorkspaceState } from '../shared/ipc';
 import { createDefaultConfig, type AppConfig, type Pack } from '../shared/types';
+import { adoptLogins } from '../shared/accounts';
 import { mapSecrets, SecretBox } from './secrets';
 import { EXPORT_FORMAT, parseSchemeFile, type SchemeFileData } from '../shared/scheme-file';
 import { parseLang, t, type Lang } from '../shared/i18n';
@@ -166,7 +167,7 @@ export class Workspace {
   async load(id: string): Promise<LoadResult> {
     this.meta(id);
     const result = await loadConfigFile(this.file(id));
-    return { ...result, config: mapSecrets(result.config, (v) => this.box.reveal(v)) };
+    return { ...result, config: adoptLogins(mapSecrets(result.config, (v) => this.box.reveal(v))) };
   }
 
   /** 校验后加密密码写盘，返回明文配置；listed 为 false 时不检查方案是否已在列表里（新建方案时） */

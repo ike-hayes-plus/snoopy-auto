@@ -5,6 +5,7 @@
 import { z } from 'zod';
 import { uploadFiles } from './describe';
 import { t } from './i18n';
+import { accountLabel, adoptLogins } from './accounts';
 import { interpolate } from './variables';
 import { AppConfigSchema, PackSchema, type AppConfig, type Pack } from './types';
 
@@ -24,7 +25,7 @@ export type SchemeFileData = z.infer<typeof SchemeFileSchema>;
 export function parseSchemeFile(json: unknown): SchemeFileData {
   const parsed = SchemeFileSchema.safeParse(json);
   if (!parsed.success) throw new Error(t(`方案文件格式不符：\n${z.prettifyError(parsed.error)}`, `Invalid scheme file format:\n${z.prettifyError(parsed.error)}`));
-  return parsed.data;
+  return { ...parsed.data, config: adoptLogins(parsed.data.config) };
 }
 
 export interface CodeSummary {
@@ -92,7 +93,9 @@ export function mergeOverLocal(local: AppConfig, next: AppConfig): AppConfig {
     }),
     accounts: next.accounts.map((a) => {
       const mine = counterpart(local.accounts, a);
-      return { ...a, values: Object.fromEntries(Object.entries(a.values).map(([k, v]) => [k, v || (secrets.has(k) && mine?.values[secrets.get(k)?.id ?? k]) || v])) };
+      // 登录状态留在本机：归哪个账号以本机的为准
+      const schemeLogin = local.accounts.length ? mine?.schemeLogin : a.schemeLogin;
+      return { ...a, schemeLogin, values: Object.fromEntries(Object.entries(a.values).map(([k, v]) => [k, v || (secrets.has(k) && mine?.values[secrets.get(k)?.id ?? k]) || v])) };
     }),
     browser: {
       ...next.browser,
@@ -126,8 +129,9 @@ export function describeChanges(local: AppConfig, next: AppConfig): string[] {
   }
   const gone = local.variables.filter((v) => !counterpart(next.variables, v));
   if (gone.length) out.push(t(`去掉变量：${names(gone)}`, `Variables removed: ${names(gone)}`));
+  const accounts = (c: AppConfig) => c.accounts.map((a) => ({ ...a, name: accountLabel(a, c.variables) }));
   const listed: [string, readonly Named[], readonly Named[]][] = [
-    [t('账号', 'Accounts'), local.accounts, next.accounts],
+    [t('账号', 'Accounts'), accounts(local), accounts(next)],
     [t('代理', 'Proxies'), local.browser.network.proxies, next.browser.network.proxies],
     [t('流程', 'Flows'), local.flows, next.flows],
     [t('脚本', 'Scripts'), local.scripts, next.scripts],

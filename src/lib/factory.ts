@@ -2,7 +2,6 @@
  * 新建实体的默认值。统一经 schema 解析，保证与主进程校验一致。
  */
 import {
-  AccountSchema,
   CanvasRegionSchema,
   ConditionSchema,
   DomComponentSchema,
@@ -13,7 +12,6 @@ import {
   StepSchema,
   UserScriptSchema,
   VariableSchema,
-  type Account,
   type AppConfig,
   type CanvasRegion,
   type Condition,
@@ -52,10 +50,8 @@ export function pathOf(url: string | undefined): string {
 export const newProxy = (cfg: AppConfig, init: Partial<ProxyProfile> = {}): ProxyProfile =>
   ProxyProfileSchema.parse({ timezone: 'auto', ...init, id: uid(), name: init.name ?? nextName(t('代理', 'Proxy '), cfg.browser.network.proxies) });
 
-export const newAccount = (cfg: AppConfig): Account => AccountSchema.parse({ id: uid(), name: nextName(t('账号', 'Account '), cfg.accounts) });
-
 export const newVariable = (cfg: AppConfig): Variable =>
-  VariableSchema.parse({ id: uid(), name: nextName(t('变量', 'var'), cfg.variables) });
+  VariableSchema.parse({ id: uid(), name: nextName(t('变量', 'var'), cfg.variables), perAccount: false });
 
 export const newDom = (cfg: AppConfig, init: Partial<DomComponent> = {}): DomComponent =>
   DomComponentSchema.parse({ id: uid(), name: nextName('DOM ', cfg.domComponents), ...init });

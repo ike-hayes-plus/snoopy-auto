@@ -138,9 +138,11 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
 
 ## 5.1 账号
 
-- `config.accounts`：每个账号是一组按变量 id 的取值覆盖（非空才覆盖）。主进程用 `effectiveConfig()` 生成覆盖后的配置，交给执行器、标记层、会话保持和打开网址使用；配置与账号不变时返回同一对象，执行器不会误判为“配置已更新”。
-- 当前账号：浏览器开着时为会话所属账号；打开时还没有账号则为空，沿用默认变量和按方案的登录状态。浏览器关着时为界面选择的账号（`activeAccountId`）。
-- 会话隔离：内置浏览器的分区为 `persist:scheme-<方案id>-<账号id>`，未配置账号时为 `persist:scheme-<方案id>`。会话 Cookie 与主页面的 sessionStorage 不随分区落盘，由 `LoginState` 跟着记、加密存到 `logins/`，打开时放回（每个来源只放一次，网站退出登录后刷新不会又被放回）；删除方案、清除网站数据时一并删除。外部 Chrome 每次都是新上下文。
+- 变量的 `perAccount` 为真时（账号、密码等）只在账号里填，变量列表不显示，变量自己的 `value` 留空；其余变量所有账号共用。没有这个字段的是旧方案：读入方案文件时 `adoptLogins()`（`shared/accounts.ts`）按名称认出账号、密码转一次，已有账号留空的补上原默认值，没有账号就建第一个，并标 `schemeLogin`：沿用方案原来的分区和登录状态。
+- 运行前 `loginProblem()` 检查：这次会执行到的步骤引用了 `perAccount` 变量而当前账号没填，就拦下。
+- `config.accounts`：每个账号是一组按变量 id 的取值覆盖（非空才覆盖）；`enabled` 只表示参与自动换号。主进程用 `effectiveConfig()` 生成覆盖后的配置，交给执行器、标记层、会话保持和打开网址使用；配置与账号不变时返回同一对象，执行器不会误判为“配置已更新”。
+- 当前账号：浏览器开着时为会话所属账号；打开时还没有账号则为 `schemeLogin` 的账号（用的是同一份登录状态），没有就为空。浏览器关着时为界面选择的账号（`activeAccountId`）。
+- 会话隔离：内置浏览器的分区为 `persist:scheme-<方案id>-<账号id>`，未配置账号、或账号带 `schemeLogin` 时为 `persist:scheme-<方案id>`。会话 Cookie 与主页面的 sessionStorage 不随分区落盘，由 `LoginState` 跟着记、加密存到 `logins/`，打开时放回（每个来源只放一次，网站退出登录后刷新不会又被放回）；删除方案、清除网站数据时一并删除。外部 Chrome 每次都是新上下文。
 - 换会话（`replaceSession`）：手动切换和自动换号共用。先停会话保持、卸下页面级功能、清空运行数据、关闭旧会话，再用新账号的分区打开，并打开起始网址。不停止执行器；期间页面关闭事件不触发“浏览器已关闭”。执行器的 `ctx.page / scripts / data` 都是取值函数，自动指向新会话。
 - 自动换号（`unattended.autoSwitchAccount`，默认关）：规则动作为 `nextAccount` 时，当前账号加入本次运行的“用尽”集合，按配置顺序找下一个启用且未用尽的账号，调用 `switchAccount`，随后把 `ctx.config` 换成新账号的配置，从恢复起点继续。连续恢复计数清零；都用尽则中止。未开启时这类规则按 `restart` 处理，并提示一次。
 

@@ -84,9 +84,16 @@ export function composeConfig(scheme: AppConfig, available: readonly PackInfo[])
   checkSchemeIds(scheme, referenced, issues);
 
   const parts = used.map((u) => transformPack(u, issues));
+  const variables = mergeVariables(scheme.variables, used, parts, issues);
+  // 包声明了与方案里“各账号各填”的变量同名的变量：账号里填的值也给包变量
+  const alias = variables.flatMap((v) => {
+    const own = v.perAccount && packOf(v.id) ? scheme.variables.find((s) => s.name.trim() === v.name.trim()) : undefined;
+    return own ? [[v.id, own.id] as const] : [];
+  });
   const config: AppConfig = {
     ...scheme,
-    variables: mergeVariables(scheme.variables, used, parts, issues),
+    variables,
+    accounts: alias.length ? scheme.accounts.map((a) => ({ ...a, values: { ...Object.fromEntries(alias.flatMap(([id, own]) => (a.values[own] ? [[id, a.values[own]]] : []))), ...a.values } })) : scheme.accounts,
     scripts: [...scheme.scripts, ...parts.flatMap((p) => p.scripts)],
     domComponents: [...scheme.domComponents, ...parts.flatMap((p) => p.domComponents)],
     canvasRegions: [...scheme.canvasRegions, ...parts.flatMap((p) => p.canvasRegions)],
@@ -181,7 +188,7 @@ function mergeVariables(schemeVars: readonly Variable[], used: readonly UsedPack
     part.variables.map((v) => {
       const own = schemeByName.get(v.name.trim());
       if (!own && !v.value && !v.multiple && v.name.trim()) issues.push({ level: 'warn', message: t(`包「${packName(used[i]!.pack)}」的变量「${v.name}」还没有设置值`, `Variable "${v.name}" of pack "${packName(used[i]!.pack)}" has no value yet`) });
-      return own ? { ...v, value: own.value } : v;
+      return own ? { ...v, value: own.value, ...(own.perAccount && { perAccount: true }) } : v;
     }),
   );
   return [...schemeVars.filter((v) => !declared.has(v.name.trim())), ...packVars];

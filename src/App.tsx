@@ -9,6 +9,7 @@ import { SchemeDialog } from './components/SchemeDialog';
 import { TopBar } from './components/TopBar';
 import { Viewport } from './components/Viewport';
 import { api } from './lib/api';
+import { useSideWidths } from './lib/side-widths';
 import { useStore } from './store';
 
 const ZOOM_KEY = 'viewZoom';
@@ -20,7 +21,9 @@ function readZoom(): ViewZoom {
 }
 
 export function App() {
-  const { scriptDialog, schemeDialog, datasetDialog, dashboard, workspace } = useStore();
+  const { config, scriptDialog, schemeDialog, datasetDialog, dashboard, workspace } = useStore();
+  const fixed = config.browser.kind === 'builtin' && !config.browser.responsive;
+  const sides = useSideWidths(fixed);
   const [zoom, setZoom] = useState<ViewZoom>(readZoom);
   useEffect(() => {
     localStorage.setItem(ZOOM_KEY, String(zoom));
@@ -31,9 +34,9 @@ export function App() {
     <div key={workspace.activeId} className="flex h-full flex-col">
       <TopBar zoom={zoom} setZoom={setZoom} />
       <div className="flex min-h-0 flex-1">
-        <LeftPanel />
-        <Viewport zoom={zoom} />
-        <RightPanel />
+        <LeftPanel style={sides.style('left')} />
+        <Viewport zoom={zoom} widths={sides.widths} onWidths={sides.set} />
+        <RightPanel style={sides.style('right')} />
       </div>
       {scriptDialog && <ScriptDialog />}
       {schemeDialog && <SchemeDialog />}

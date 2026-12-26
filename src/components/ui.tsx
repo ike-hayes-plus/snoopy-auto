@@ -2,6 +2,7 @@
  * 基础控件（深色开发者工具风格）。
  */
 import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes, TextareaHTMLAttributes } from 'react';
+import { ChevronRight } from 'lucide-react';
 import { useState } from 'react';
 import { twMerge } from 'tailwind-merge';
 import type { ComponentStatus } from '../../shared/overlay';
@@ -164,23 +165,50 @@ export function StatusBadge({ status }: { status?: ComponentStatus }) {
   return <Badge tone={s.tone}>{s.text}</Badge>;
 }
 
-export function Section({ title, actions, children }: { title: ReactNode; actions?: ReactNode; children: ReactNode }) {
+/** 一块内容；给了 fold 就能整块折叠，点箭头或标题都行 */
+export function Section({ title, actions, fold, children }: { title: ReactNode; actions?: ReactNode; fold?: { open: boolean; name: string; onToggle(): void }; children: ReactNode }) {
+  const open = !fold || fold.open;
   return (
     <section className="border-b border-line px-4 py-3.5">
-      <div className="mb-2.5 flex items-center justify-between gap-2">
-        <h2 className="text-[14px] font-semibold text-slate-100">{title}</h2>
+      <div className={cx('flex items-center justify-between gap-2', open && 'mb-2.5')}>
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          {fold && <Chevron open={fold.open} name={fold.name} onClick={fold.onToggle} />}
+          <h2 className={cx('text-[14px] font-semibold text-slate-100', fold && 'flex-1 cursor-pointer')} onClick={fold?.onToggle}>
+            {title}
+          </h2>
+        </div>
         <div className="flex items-center gap-1.5">{actions}</div>
       </div>
-      {children}
+      {open && children}
     </section>
   );
 }
 
-/** 列表卡片：头部常显，展开后显示编辑器 */
-export function Card({ header, expanded, children, accent }: { header: ReactNode; expanded?: boolean; children?: ReactNode; accent?: boolean }) {
+/** 折叠箭头；name 为折叠的是什么，读屏时区分各个箭头 */
+function Chevron({ open, name = '', onClick }: { open: boolean; name?: string; onClick(): void }) {
+  const text = (open ? t('折叠', 'Collapse') : t('展开', 'Expand')) + (name && t(name, ` ${name}`));
+  return (
+    <button
+      type="button"
+      aria-expanded={open}
+      aria-label={text}
+      title={text}
+      onClick={onClick}
+      className="-ml-1 grid size-6 shrink-0 cursor-pointer place-items-center rounded bg-white/5 text-slate-300 transition-colors hover:bg-blue-500/25 hover:text-white"
+    >
+      <ChevronRight size={16} className={cx('transition-transform', open && 'rotate-90')} />
+    </button>
+  );
+}
+
+/** 列表卡片：头部常显，展开后显示编辑器；onToggle 有时左边显示展开 / 折叠箭头 */
+export function Card({ header, expanded, onToggle, children, accent }: { header: ReactNode; expanded?: boolean; onToggle?(): void; children?: ReactNode; accent?: boolean }) {
   return (
     <div className={cx('rounded-md border bg-panel-2', accent ? 'border-blue-500/50' : 'border-line')}>
-      <div className="flex min-h-11 items-center gap-2 px-2.5 py-1.5">{header}</div>
+      <div className="flex min-h-11 items-center gap-2 px-2.5 py-1.5">
+        {onToggle && <Chevron open={!!expanded} onClick={onToggle} />}
+        {header}
+      </div>
       {expanded && <div className="space-y-2.5 border-t border-line px-2.5 py-2.5">{children}</div>}
     </div>
   );

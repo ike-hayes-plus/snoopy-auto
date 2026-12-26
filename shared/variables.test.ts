@@ -42,9 +42,10 @@ describe('账号', () => {
     expect(variablesFor(vars, null)).toEqual(vars);
   });
 
-  it('解析当前账号：指定且启用的，否则第一个启用的', () => {
+  it('解析当前账号：指定的，否则第一个参与自动换号的，再否则第一个', () => {
     expect(resolveAccount([a, b, c], 'c')?.id).toBe('c');
-    expect(resolveAccount([a, b, c], 'b')?.id).toBe('a');
+    expect(resolveAccount([a, b, c], 'b')?.id).toBe('b');
+    expect(resolveAccount([b], undefined)?.id).toBe('b');
     expect(resolveAccount([b, c], undefined)?.id).toBe('c');
     expect(resolveAccount([], 'a')).toBeNull();
   });

@@ -2,12 +2,15 @@
  * 中央视口：内置浏览器的页面由主进程以原生视图叠放在 #view-slot 区域内；这里负责上报区域（缩放与采集提示在顶栏）。
  * 加载提示（启动浏览器、检查出口、加载页面）画在区域上方的边距里：原生视图盖在区域上，界面元素画不到它上面。
  * 视口大小固定时中间只占页面显示出来的宽度，窗口多出来的宽度先给两侧面板，面板到了最大宽度才留在页面两边。
+ * 两侧面板的宽度可以拖分隔条调整（见 lib/side-widths），页面显示的宽度不受影响。
  */
 import { AppWindow, Globe, LoaderCircle } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api';
 import { usePageSnapshot } from '../lib/hide-page';
 import { useStore } from '../store';
+import type { Widths } from '../lib/side-widths';
+import { Divider } from './Divider';
 import { Button } from './ui';
 import { t } from '../../shared/i18n';
 import type { ViewZoom } from '../../shared/ipc';
@@ -15,7 +18,7 @@ import type { ViewZoom } from '../../shared/ipc';
 /** 页面四周的边距（#view-slot 的 m-4） */
 const MARGIN = 16;
 
-export function Viewport({ zoom }: { zoom: ViewZoom }) {
+export function Viewport({ zoom, widths, onWidths }: { zoom: ViewZoom; widths: Widths | null; onWidths(w: Widths | null): void }) {
   const { config, browser, run, flush } = useStore();
   const snapshot = usePageSnapshot();
   const slot = useRef<HTMLDivElement>(null);
@@ -40,6 +43,12 @@ export function Viewport({ zoom }: { zoom: ViewZoom }) {
     };
   }, []);
 
+  // 拖分隔条时中间区域只挪位置、大小不变，ResizeObserver 不会触发
+  useEffect(() => {
+    const r = slot.current?.getBoundingClientRect();
+    if (r && r.width > 0 && r.height > 0) api().setViewArea({ x: r.left, y: r.top, width: r.width, height: r.height });
+  }, [widths]);
+
   const embedded = browser.open && browser.kind === 'builtin';
 
   const { responsive, kind, viewport } = config.browser;
@@ -48,6 +57,8 @@ export function Viewport({ zoom }: { zoom: ViewZoom }) {
 
   return (
     <main className="relative flex min-w-0 flex-col bg-[#0a0d14]" style={{ flex: pageWidth === null ? '100000 1 0' : `1 1 ${pageWidth + MARGIN * 2}px` }}>
+      <Divider side="left" fixed={pageWidth !== null} onChange={onWidths} />
+      <Divider side="right" fixed={pageWidth !== null} onChange={onWidths} />
       {browser.loading && (
         <div role="status" aria-label={t('加载中', 'Loading')} className="pointer-events-none absolute inset-x-4 top-0 h-4">
           <div className="absolute inset-x-0 top-0 h-[2px] overflow-hidden rounded-full bg-blue-500/15">

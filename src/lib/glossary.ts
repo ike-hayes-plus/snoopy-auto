@@ -5,7 +5,7 @@ export const appGlossary = (): [string, string][] => [
   [t('方案', 'Scheme'), t('一个项目的全部配置：网址、变量、账号、组件、脚本和流程。在「管理」里切换、复制、导入导出；每个方案的登录状态分开保存。', 'The whole configuration of one project: URLs, variables, accounts, components, scripts and flows. Switch, duplicate, import and export in "Manage"; each scheme keeps its own login state.')],
   [t('包', 'Pack'), t('一组可以被多个方案共用的脚本、组件、流程和变量。方案引用包以后就能用里面的东西；包更新了，所有引用它的方案一起更新。', 'Scripts, components, flows and variables shared by several schemes. A scheme that references a pack can use everything in it, and updating the pack updates every scheme that uses it.')],
   [t('变量', 'Variable'), t('会变的值（网址、账号、金额等）取个名字存起来，别处写 {{变量名}} 引用。改一处，所有用到的地方都跟着变。', 'A named value (URL, username, amount…). Reference it elsewhere as {{name}}; change it once and every use follows.')],
-  [t('账号', 'Account'), t('同一个方案换着用几套登录信息时添加。每个账号可以有自己的变量值，登录状态分开保存。', 'Add these to rotate between several logins in one scheme. Each can override variable values and keeps its own login state.')],
+  [t('账号', 'Account'), t('账号、密码在这里填，可以加多个，每次用一个。登录状态按账号分开保存，其他变量所有账号共用。', 'Usernames and passwords go here. Add several and use one at a time. Each keeps its own login state; all other variables are shared.')],
   [t('流程', 'Flow'), t('按顺序自动执行的一串步骤，如打开网页、点击、等待。点「运行流程」开始，可以设成循环。', 'A list of steps run in order, such as open a page, click, wait. Start it with "Run flow"; it can loop.')],
   [t('子流程', 'Sub-flow'), t('被别的流程用「调用子流程」步骤调用的流程，用来把常用的一段抽出来重复用。', 'A flow called from another flow by a "Call sub-flow" step, so a common sequence can be reused.')],
   [t('单步', 'Step'), t('一次只执行一个步骤就停下，用来看流程在哪一步出问题。', 'Runs one step at a time, to find where a flow goes wrong.')],

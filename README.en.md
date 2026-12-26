@@ -52,7 +52,7 @@ pnpm dev
 
 ## Usage
 
-The window has four areas: the top bar (browser and run controls), the left panel (variables and components), the center (the page under test), and the right panel (flows and logs).
+The window has four areas: the top bar (browser and run controls), the left panel (variables and components), the center (the page under test), and the right panel (flows and logs). Drag the dividers on either side of the page to resize the left and right panels; the page keeps its displayed size. Double-click a divider to reset.
 
 ### 1. Open the page under test
 
@@ -76,7 +76,7 @@ The built-in browser's site data (cookies, local storage, cache) is stored local
 
 ### 2. Configure variables
 
-Add URLs, usernames, passwords and other variables under "Environment and variables" in the left panel, and reference them as `{{variableName}}` in URLs, bound URLs and input text. Variable types:
+Add URLs and other variables under "Environment and variables" in the left panel, and reference them as `{{variableName}}` in URLs, bound URLs and input text. Variable types:
 - **URL**: appears in the bound URL's "Pick a URL variable…".
 - **Text**: plain text.
 - **Secret**: masked in the UI (click the eye to reveal) and stored encrypted locally (the key is `secret.key` in the data directory; copy it along with the data directory).
@@ -86,17 +86,21 @@ Add URLs, usernames, passwords and other variables under "Environment and variab
 
 All values are stored as strings; scripts convert them as needed. Compute scripts read variables on every run, so a change made while running takes effect in the next round (including the next round of a sub-flow).
 
-**Multiple accounts**: when one scheme needs to rotate between several sets of credentials (for example, a test account runs out of balance and you need another), add them under "Accounts" in the left panel:
-- Each account can override the variable values above, e.g. fill in only its own "username" and "password"; empty fields use the defaults. Flows stay the same: `{{username}}` resolves to the current account's value.
-- Switch accounts with the dropdown in the top bar. If the browser is open, it switches to that account's session: the built-in browser keeps sign-in state per account, so it's still there when you switch back. External Chrome starts a fresh session every time it opens. Switching clears runtime data, and you can't switch while a flow is running.
-- Once accounts are configured, log lines are prefixed with `[accountName]`; scripts can read the current account name as `auto.account` and include it in records.
-- Disabled accounts are never selected and are skipped by automatic account switching. When you export a scheme without passwords, secret variable values in accounts are cleared as well.
+**Accounts**: usernames and passwords are filled in under "Accounts" in the left panel, not in variables. Add as many as you need and use one at a time (for example, a test account runs out of balance and you need another):
+- Flows reference them as usual with `{{username}}` and `{{password}}`, which resolve to the account in use. All other variables are shared by every account, so there is only one place to change them.
+- Turn on the switch next to an account to use it; the previous one turns off. The dropdown in the top bar does the same. If the browser is open, it switches to that account's session: the built-in browser keeps sign-in state per account, so it's still there when you switch back. External Chrome starts a fresh session every time it opens. Switching clears runtime data, and you can't switch while a flow is running.
+- If a flow needs a username or password that isn't filled in, you're told before it runs and the run is blocked.
+- If something else differs per account (such as a merchant ID), click the person button next to the variable to move it to "Accounts"; the button next to each account field moves it back to a shared variable.
+- In older schemes, a username and password kept in variables become the first account when the scheme is opened, together with its sign-in state.
+- Once accounts are configured, log lines are prefixed with `[accountName]` (the label, or the username if there is none); scripts can read it as `auto.account` and include it in records.
+- When you export a scheme without passwords, secret values in accounts are cleared as well.
 
 ### 3. Pick components
 
 Components are the targets a flow acts on or checks. Open the browser and go to the page containing the target before picking. In the left panel, click a card's name or ✎ to expand it for editing; the card's second line shows its current binding, e.g. "Bound to: /login".
 
 **DOM components** (buttons, input fields and other web elements)
+This section is collapsed by default; click the arrow left of its title to expand it (it stays expanded next time).
 1. Click "Pick with picker". Moving the mouse over the page highlights elements; click the target to pick it. The click while picking doesn't actually trigger anything on the page.
 2. The **selector**, **iframe path** (if the element is in an iframe) and **bound URL** (the current page path) are filled in automatically, and the new entry expands.
 3. If something is off, edit it by hand or click "Re-pick". You can also click "New DOM" and fill in everything yourself.

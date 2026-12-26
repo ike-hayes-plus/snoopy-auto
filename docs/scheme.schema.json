@@ -278,6 +278,9 @@
                 "additionalProperties": {
                   "type": "string"
                 }
+              },
+              "schemeLogin": {
+                "type": "boolean"
               }
             },
             "required": [
@@ -1531,6 +1534,9 @@
         },
         "description": {
           "type": "string"
+        },
+        "perAccount": {
+          "type": "boolean"
         }
       },
       "required": [
