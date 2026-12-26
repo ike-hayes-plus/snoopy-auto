@@ -117,6 +117,27 @@ it('脚本里自己声明 auto、bridge 时遮住接口对象，不报重复声�
   expect(lines('脚本出错')).toHaveLength(0);
 });
 
+it('iframe 还是空白页时就执行过：换成同源的真页面后（window 是同一个）照样再执行，同一个页面里不重复', async () => {
+  const page = session.page;
+  await page.route('http://frame.localhost/**', async (r) => {
+    if (r.request().url().endsWith('/game')) await new Promise((ok) => setTimeout(ok, 500));
+    await r.fulfill({ contentType: 'text/html', body: '<p>x</p>' });
+  });
+  await host.syncAuto([{ ...config.scripts[0]!, id: 'where', name: '位置', scope: 'all', autoInject: true, code: 'auto.log(`在 ${location.href}`)' }]);
+  await page.goto('http://frame.localhost/');
+  await page.evaluate(() => {
+    const f = document.createElement('iframe');
+    f.src = '/game';
+    document.body.append(f);
+    void f.contentWindow!.length;
+  });
+  await page.frames()[1]!.evaluate('1');
+  await expect.poll(() => lines('在 http://frame.localhost/game').length).toBe(1);
+  await host.apply({ ...config.scripts[0]!, id: 'where', name: '位置', scope: 'all', autoInject: true, code: 'auto.log(`在 ${location.href}`)' }, 5000);
+  await page.waitForTimeout(300);
+  expect(lines('在 http://frame.localhost/game')).toHaveLength(1);
+});
+
 it('自动注入：打开页面前同步，取消后移除', async () => {
   await host.syncAuto([{ ...config.scripts[0]!, autoInject: true }]);
   await session.page.goto(`${fx.host}/ws.html`);

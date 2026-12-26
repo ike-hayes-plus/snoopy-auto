@@ -77,15 +77,18 @@ const auto = (() => {
 })();`;
 }
 
-/** 页面加载前注入用：带作用范围判断与同文档防重复（标记记在通道的 kit 里，不留全局） */
+/**
+ * 页面加载前注入用：带作用范围判断与同文档防重复（标记记在通道的 kit 里，不留全局）。
+ * 标记里要有 document：iframe 刚建好时是空白页，换成同源的真页面后 window 还是同一个，只认版本会当成已经执行过（见 rerun）
+ */
 export function initCode(s: UserScript, account = ''): string {
   const key = JSON.stringify(`script:${s.id}`);
   return `(async () => {
 ${s.scope === 'top' ? 'if (window.top !== window) return;' : ''}
 ${prelude(s.name, account)}
 const store = bridge.kit().store;
-if (store[${key}] === ${JSON.stringify(versionOf(s))}) return;
-store[${key}] = ${JSON.stringify(versionOf(s))};
+if (store[${key}]?.version === ${JSON.stringify(versionOf(s))} && store[${key}].document === document) return;
+store[${key}] = { version: ${JSON.stringify(versionOf(s))}, document };
 try {
 ${s.code}
 } catch (e) { auto.error(${JSON.stringify(t('脚本出错：', 'Script error: '))} + (e && e.stack || e)); }
@@ -124,7 +127,7 @@ function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
 }
 
 export class ScriptHost {
-  private installed = new Map<string, { version: string; disposable: Disposable; auto: boolean }>();
+  private installed = new Map<string, { version: string; code: string; disposable: Disposable; auto: boolean }>();
 
   private lastWarn = new Map<string, number>();
 
@@ -150,7 +153,17 @@ export class ScriptHost {
     });
     bridge.on('data', (_frame, payload) => host.dataCall(data, payload));
     bridge.on('dataset', (_frame, payload) => host.datasetCall(getDatasets(), payload));
+    page.on('framenavigated', (frame) => host.rerun(frame));
     return host;
+  }
+
+  /**
+   * iframe 还是空白页时就访问过它（流程在等里面的组件时常有），再打开同源的真页面，window 会沿用，Chrome 不再执行“页面加载前”的脚本：
+   * 换页后补一次。正常执行过的，脚本自己认得出来，不会重复
+   */
+  private rerun(frame: Frame): void {
+    if (!frame.parentFrame()) return;
+    for (const { code } of this.installed.values()) void frame.evaluate(code).catch(() => undefined);
   }
 
   private datasetCall(store: Datasets | null, payload: unknown): unknown {
@@ -226,7 +239,7 @@ export class ScriptHost {
     if (prev?.version !== version) {
       await prev?.disposable.dispose().catch(() => undefined);
       const disposable = await this.page.addInitScript({ content: code });
-      this.installed.set(s.id, { version, disposable, auto });
+      this.installed.set(s.id, { version, code, disposable, auto });
     } else if (!auto) {
       prev.auto = false; // 流程步骤显式应用后不再随自动注入设置移除
     }

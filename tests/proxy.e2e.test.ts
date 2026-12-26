@@ -136,7 +136,8 @@ describe('内置浏览器', () => {
   beforeAll(async () => {
     app = await _electron.launch({
       executablePath: electronPath as unknown as string,
-      args: [join(import.meta.dirname, '..')],
+      // 单独的 Electron 目录：应用同时只开一个，不隔开的话本机正开着应用时测试里的会马上退出
+      args: [join(import.meta.dirname, '..'), `--user-data-dir=${await mkdtemp(join(tmpdir(), 'test-electron-'))}`],
       env: appEnv({ DATA_DIR: await mkdtemp(join(tmpdir(), 'test-data-')) }),
     });
     ui = await app.firstWindow();
