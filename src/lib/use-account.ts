@@ -1,4 +1,4 @@
-/** 正在用的账号，与切换（左栏账号开关、顶栏下拉框共用）：每次只用一个 */
+/** 正在用的账号，与切换（左栏账号开关用）：每次只用一个 */
 import { resolveAccount } from '../../shared/variables';
 import { useStore } from '../store';
 import { api } from './api';

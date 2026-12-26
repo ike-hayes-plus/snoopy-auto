@@ -809,10 +809,9 @@ it('账号：只在账号区填，每次用一个；第一个账号沿用原来�
   await switched('账号2', () => ui.getByRole('switch', { name: '使用账号「账号2」' }).click());
   expect(await ui.getByRole('switch', { name: /^正在用「账号2」/ }).getAttribute('aria-checked')).toBe('true');
   expect(await using('账号1').getAttribute('aria-checked')).toBe('false');
-  expect(await ui.getByLabel('当前账号', { exact: true }).locator('option:checked').innerText()).toBe('账号2');
   expect(await who()).toBeNull();
   await who('a2');
-  await switched('账号1', () => ui.getByLabel('当前账号', { exact: true }).selectOption({ label: '账号1' }));
+  await switched('账号1', () => ui.getByRole('switch', { name: '使用账号「账号1」' }).click());
   expect(await who()).toBe('default');
   await switched('账号2', () => ui.getByRole('switch', { name: '使用账号「账号2」' }).click());
   expect(await who()).toBe('a2');

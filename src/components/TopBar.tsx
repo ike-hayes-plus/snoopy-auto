@@ -1,7 +1,7 @@
 /**
  * 顶部栏：浏览器 / H5 / 分辨率 / 网址 / 开关 / 运行控制与状态。
  */
-import { ArrowLeft, BookOpen, ChartLine, Eraser, Eye, Fingerprint, UserRound, FileCode2, FolderOpen, Globe, Languages, Layers, Monitor, Pause, Play, Power, ScanSearch, ShieldCheck, Square, StepForward, X, ZoomIn } from 'lucide-react';
+import { ArrowLeft, BookOpen, ChartLine, Eraser, Eye, Fingerprint, FileCode2, FolderOpen, Globe, Languages, Layers, Monitor, Pause, Play, Power, ScanSearch, ShieldCheck, Square, StepForward, X, ZoomIn } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { lang, t } from '../../shared/i18n';
 import { DEVICE_PRESETS } from '../../shared/devices';
@@ -9,8 +9,6 @@ import { VIEW_ZOOMS, type ViewZoom } from '../../shared/ipc';
 import type { BrowserSettings } from '../../shared/types';
 import { researchOf } from '../../shared/packs';
 import { proxyLabel } from '../../shared/network';
-import { accountLabel } from '../../shared/accounts';
-import { useCurrentAccount } from '../lib/use-account';
 import { api } from '../lib/api';
 import { IssuesButton, PackBadge } from './packs-ui';
 import { useStore, type PickTarget } from '../store';
@@ -67,7 +65,6 @@ export function TopBar({ zoom, setZoom }: { zoom: ViewZoom; setZoom(zoom: ViewZo
     if (browser.open && idle) await run(() => api().openBrowser());
   };
   // 浏览器开着时显示会话实际所属的账号（打开时还没有账号则为空）
-  const account = useCurrentAccount();
 
   /** 修改浏览器设置；需要重开的情况（换浏览器、开关反检测、外部 Chrome 改视口）自动重开 */
   const setBrowser = async (patch: Partial<BrowserSettings>) => {
@@ -324,34 +321,6 @@ export function TopBar({ zoom, setZoom }: { zoom: ViewZoom; setZoom(zoom: ViewZo
             {activeMissing && <option value={net.activeProxyId}>{t('（已删除的代理）', '(deleted proxy)')}</option>}
           </Select>
           {networkOpen && <NetworkDialog onClose={() => setNetworkOpen(false)} />}
-          {config.accounts.length > 0 && (
-            <>
-              <UserRound size={14} className="ml-2 text-slate-400" />
-              <Select
-                aria-label={t('当前账号', 'Current account')}
-                className="h-7 w-[120px] py-0"
-                value={account.id}
-                disabled={!idle}
-                title={
-                  idle
-                    ? t('切换账号（浏览器开着时换成该账号的登录状态）', "Switch account (if the browser is open, switches to that account's login state)")
-                    : t('流程运行中，不能切换账号', "A flow is running; can't switch accounts")
-                }
-                onChange={(e) => void account.choose(e.target.value)}
-              >
-                {!account.id && (
-                  <option value="" disabled>
-                    {t('（未选择）', '(none selected)')}
-                  </option>
-                )}
-                {config.accounts.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {accountLabel(a, config.variables)}
-                  </option>
-                ))}
-              </Select>
-            </>
-          )}
         </div>
         <label className="flex items-center gap-2 whitespace-nowrap text-slate-300" title={t(
             '开启后，勾选了“受观察模式控制”的步骤只记日志、不执行（如真实下单、提交）；运行中切换立即生效',

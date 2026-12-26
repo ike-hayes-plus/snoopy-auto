@@ -88,7 +88,7 @@ All values are stored as strings; scripts convert them as needed. Compute script
 
 **Accounts**: usernames and passwords are filled in under "Accounts" in the left panel, not in variables. Add as many as you need and use one at a time (for example, a test account runs out of balance and you need another):
 - Flows reference them as usual with `{{username}}` and `{{password}}`, which resolve to the account in use. All other variables are shared by every account, so there is only one place to change them.
-- Turn on the switch next to an account to use it; the previous one turns off. The dropdown in the top bar does the same. If the browser is open, it switches to that account's session: the built-in browser keeps sign-in state per account, so it's still there when you switch back. External Chrome starts a fresh session every time it opens. Switching clears runtime data, and you can't switch while a flow is running.
+- Turn on the switch next to an account to use it; the previous one turns off. If the browser is open, it switches to that account's session: the built-in browser keeps sign-in state per account, so it's still there when you switch back. External Chrome starts a fresh session every time it opens. Switching clears runtime data, and you can't switch while a flow is running.
 - If a flow needs a username or password that isn't filled in, you're told before it runs and the run is blocked.
 - If something else differs per account (such as a merchant ID), click the person button next to the variable to move it to "Accounts"; the button next to each account field moves it back to a shared variable.
 - In older schemes, a username and password kept in variables become the first account when the scheme is opened, together with its sign-in state.
