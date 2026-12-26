@@ -28,6 +28,25 @@ function useExpanded(ids: string[]) {
   return [expanded, toggle, setExpanded] as const;
 }
 
+/** 整块折叠，initial 为默认展不展开（组件、弹窗这些流程固定后很少动，默认折叠）；改过就记在本机（key）。新加了一项、从别处定位到其中一项时自动展开 */
+function useFold(key: string, ids: string[], name: string, initial = false) {
+  const { focusId } = useStore();
+  const [open, setOpen] = useState(() => (localStorage.getItem(key) ?? (initial ? '1' : '0')) === '1');
+  const [seen, setSeen] = useState(ids.length);
+  if (seen !== ids.length) {
+    setSeen(ids.length);
+    if (ids.length > seen) setOpen(true);
+  }
+  const focused = !!focusId && ids.includes(focusId);
+  useEffect(() => {
+    if (focused) setOpen(true);
+  }, [focused, focusId]);
+  useEffect(() => localStorage.setItem(key, open ? '1' : '0'), [key, open]);
+  return { open, name, setOpen, onToggle: () => setOpen(!open) };
+}
+
+const Count = ({ n }: { n: number }) => <span className="ml-2 text-[12px] font-normal text-slate-500">{t(`${n} 个`, `${n}`)}</span>;
+
 const bindingSummary = (pattern: string) => (pattern ? t(`绑定到：${pattern}`, `Bound to: ${pattern}`) : t('未绑定（任意页面）', 'Unbound (any page)'));
 
 // ───────────────────────── 环境与变量 ─────────────────────────
@@ -79,6 +98,7 @@ function KindOptions({ v, set }: { v: Variable; set(mut: (x: Variable) => void):
 
 function VariablesSection() {
   const { config, view, composition, update, editingPack } = useStore();
+  const fold = useFold('variablesOpen', config.variables.filter((v) => !v.perAccount).map((v) => v.id), t('环境与变量配置', 'Environment and variables'), true);
   const [shown, setShown] = useState<Record<string, boolean>>({});
   const [opened, setOpened] = useState<Record<string, boolean>>({});
   // 包声明的变量按包分组显示；方案里与它同名的变量只存值，不在上面单列。包有操作面板时默认收起：面板里改的是同一份
@@ -94,6 +114,7 @@ function VariablesSection() {
     );
   return (
     <Section
+      fold={fold}
       title={t('环境与变量配置', 'Environment and variables')}
       actions={
         <Button className="h-7 px-2" onClick={() => update((d) => void d.variables.push(newVariable(d)))}>
@@ -207,12 +228,19 @@ function AccountsSection() {
   const { config, view, update } = useStore();
   const current = useCurrentAccount();
   const [expanded, toggle, setExpanded] = useExpanded(config.accounts.map((a) => a.id));
+  const fold = useFold('accountsOpen', config.accounts.map((a) => a.id), t('账号', 'Accounts'), true);
   const fields = config.variables.filter((v) => v.perAccount);
   const autoSwitch = config.flows.some((f) => f.unattended.autoSwitchAccount);
   const inUse = config.accounts.find((a) => a.id === current.id) ?? null;
   return (
     <Section
-      title={t('账号', 'Accounts')}
+      fold={fold}
+      title={
+        <>
+          {t('账号', 'Accounts')}
+          {!fold.open && inUse && <span className="ml-2 text-[12px] font-normal text-slate-400">{t(`正在用 ${accountLabel(inUse, config.variables)}`, `Using ${accountLabel(inUse, config.variables)}`)}</span>}
+        </>
+      }
       actions={
         <Button
           className="h-7 px-2"
@@ -324,30 +352,17 @@ function AccountsSection() {
 // ───────────────────────── DOM 组件 ─────────────────────────
 
 function DomSection() {
-  const { view, update, statuses, startPick, pick, runner, packLabel, runtimeId, focusId } = useStore();
+  const { view, update, statuses, startPick, pick, runner, packLabel, runtimeId } = useStore();
   const [expanded, toggle] = useExpanded(view.domComponents.map((c) => c.id));
   const busy = runner.status !== 'idle';
-  // 流程固定后很少动，默认折叠；展开过就记在本机。新加了组件（采集、新增）自动展开
-  const [open, setOpen] = useState(() => localStorage.getItem('domOpen') === '1');
-  const count = view.domComponents.length;
-  const [seen, setSeen] = useState(count);
-  if (seen !== count) {
-    setSeen(count);
-    if (count > seen) setOpen(true);
-  }
-  // 从别处定位到某个组件：展开才看得到
-  const focused = view.domComponents.some((c) => c.id === focusId);
-  useEffect(() => {
-    if (focused) setOpen(true);
-  }, [focused, focusId]);
-  useEffect(() => localStorage.setItem('domOpen', open ? '1' : '0'), [open]);
+  const fold = useFold('domOpen', view.domComponents.map((c) => c.id), t('DOM 组件', 'DOM components'));
   return (
     <Section
-      fold={{ open, name: t('DOM 组件', 'DOM components'), onToggle: () => setOpen(!open) }}
+      fold={fold}
       title={
         <>
           {t('DOM 组件（绑定网址）', 'DOM components (bound to URL)')}
-          <span className="ml-2 text-[12px] font-normal text-slate-500">{t(`${count} 个`, `${count}`)}</span>
+          <Count n={view.domComponents.length} />
         </>
       }
     >
@@ -490,20 +505,24 @@ function RegionTemplate({ region, onChange }: { region: CanvasRegion; onChange(t
 function CanvasSection() {
   const { view, update, statuses, startPick, pick, runner, setEditingRegion, browser, packLabel, runtimeId } = useStore();
   const [expanded, toggle] = useExpanded(view.canvasRegions.map((r) => r.id));
+  const fold = useFold('canvasOpen', view.canvasRegions.map((r) => r.id), t('Canvas 组件', 'Canvas components'));
   const busy = runner.status !== 'idle';
 
-  // 展开的区域即为页面上可拖动/缩放的区域
+  // 展开的区域即为页面上可拖动/缩放的区域；整块折叠起来就不在编辑了
+  const editing = fold.open ? expanded : null;
   useEffect(() => {
-    setEditingRegion(expanded && !packLabel(expanded) ? runtimeId(expanded) : null);
-  }, [expanded, setEditingRegion, browser.open, packLabel, runtimeId]);
+    setEditingRegion(editing && !packLabel(editing) ? runtimeId(editing) : null);
+  }, [editing, setEditingRegion, browser.open, packLabel, runtimeId]);
 
   const hosts = [...new Set(view.canvasRegions.map((r) => r.canvasSelector))];
   return (
     <Section
+      fold={fold}
       title={
         <>
           {t('Canvas 组件', 'Canvas components')}
           {hosts.length === 1 && <span className="font-normal text-slate-400">{t(`（绑定 ${hosts[0]}）`, ` (bound to ${hosts[0]})`)}</span>}
+          <Count n={view.canvasRegions.length} />
         </>
       }
     >
@@ -647,9 +666,16 @@ function CanvasSection() {
 function PopupSection() {
   const { config, view, update, packLabel, editingPack } = useStore();
   const [expanded, toggle, setExpanded] = useExpanded(view.popup.rules.map((r) => r.id));
+  const fold = useFold('popupOpen', view.popup.rules.map((r) => r.id), t('弹窗关闭', 'Popup closing'));
   return (
     <Section
-      title={t('弹窗关闭', 'Popup closing')}
+      fold={fold}
+      title={
+        <>
+          {t('弹窗关闭', 'Popup closing')}
+          <Count n={view.popup.rules.length} />
+        </>
+      }
       actions={
         <>
           {!config.popup.autoClose && <Badge tone="amber">{t('总开关已关', 'Master switch off')}</Badge>}
@@ -776,9 +802,14 @@ function PopupSection() {
 function KeepAliveSection() {
   const { config, view, update } = useStore();
   const k = config.keepAlive;
+  const fold = useFold('keepAliveOpen', [], t('会话保持与通知', 'Keep-alive and notifications'));
   const set = (mut: (x: typeof k) => void) => update((d) => mut(d.keepAlive));
+  const enable = (v: boolean) => {
+    set((x) => void (x.enabled = v));
+    if (v) fold.setOpen(true); // 打开后要填网址等
+  };
   return (
-    <Section title={t('会话保持与通知', 'Keep-alive and notifications')} actions={<Toggle checked={k.enabled} label={t('会话保持', 'Keep-alive')} onChange={(v) => set((x) => void (x.enabled = v))} />}>
+    <Section fold={fold} title={t('会话保持与通知', 'Keep-alive and notifications')} actions={<Toggle checked={k.enabled} label={t('会话保持', 'Keep-alive')} onChange={enable} />}>
       <div className="space-y-2">
         <p className="text-[11.5px] leading-snug text-slate-500">
           {t(

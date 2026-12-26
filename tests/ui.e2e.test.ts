@@ -196,12 +196,26 @@ it('初始界面展示预置配置', async () => {
 });
 
 it('打开内置浏览器后组件状态变为已就绪', async () => {
+  expect(await ui.getByRole('button', { name: '画框采集' }).count()).toBe(0); // 默认折叠
+  await ui.getByRole('button', { name: '展开Canvas 组件' }).click();
   await ui.getByRole('button', { name: '打开', exact: true }).click();
   await ui.getByText('已就绪').first().waitFor({ timeout: 15_000 });
   // 显示比例为“适应”时，下拉里显示实际比例
   await expect.poll(() => ui.getByLabel('显示比例').locator('option[value="fit"]').textContent()).toMatch(/^适应\d+%$/);
   await ui.screenshot({ path: shot('ui-opened.png') });
 }, 30_000);
+
+it('左栏各块：变量和账号默认展开，折叠后记在本机', async () => {
+  const add = ui.getByRole('button', { name: '添加变量' });
+  await ui.getByRole('button', { name: '折叠环境与变量配置' }).click();
+  await ui.getByLabel('变量名', { exact: true }).first().waitFor({ state: 'detached' });
+  expect(await add.isVisible()).toBe(true); // 标题行的按钮还在
+  await expect.poll(() => ui.evaluate(() => localStorage.getItem('variablesOpen'))).toBe('0');
+  await ui.getByRole('button', { name: '展开环境与变量配置' }).click();
+  await ui.getByLabel('变量名', { exact: true }).first().waitFor();
+  await ui.getByRole('button', { name: '折叠账号', exact: true }).waitFor();
+  expect(await ui.getByRole('button', { name: '展开会话保持与通知' }).count()).toBe(1);
+});
 
 it('点击运行流程，步骤全部完成', async () => {
   await ui.getByRole('button', { name: '运行流程' }).click();
@@ -319,6 +333,8 @@ it('脚本弹窗：打开时隐藏内嵌页面，从模板新建并在当前页�
 }, 30_000);
 
 it('对话框策略与区域颜色条件：界面编辑后保存，取当前颜色写入条件', async () => {
+  expect(await ui.getByLabel('原生对话框处理方式').count()).toBe(0); // 默认折叠
+  await ui.getByRole('button', { name: '展开弹窗关闭' }).click();
   await ui.getByLabel('原生对话框处理方式').selectOption('fail');
   // 在第一条弹窗规则里把识别条件改成区域颜色
   await ui.getByText('广告', { exact: true }).first().click();
@@ -731,6 +747,7 @@ it('清空变量名：就地提示，不影响保存其他修改', async () => {
 });
 
 it('数字输入框：能删光再输入新的数字；离开时空着则恢复原值', async () => {
+  await ui.getByRole('button', { name: '展开会话保持与通知' }).click(); // 里面有“间隔（分钟）”
   const input = ui.locator('input[type="number"]:visible:enabled').first();
   const before = await input.inputValue();
   await input.focus();
@@ -747,6 +764,7 @@ it('数字输入框：能删光再输入新的数字；离开时空着则恢复�
   expect(await input.inputValue()).toBe('500');
   await input.fill(before);
   await input.blur();
+  await ui.getByRole('button', { name: '折叠会话保持与通知' }).click(); // 下一条验证打开开关时自动展开
 });
 
 it('循环起点、无人值守失效规则与会话保持：界面编辑后保存', { timeout: 30_000 }, async () => {

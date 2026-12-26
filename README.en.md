@@ -52,7 +52,7 @@ pnpm dev
 
 ## Usage
 
-The window has four areas: the top bar (browser and run controls), the left panel (variables and components), the center (the page under test), and the right panel (flows and logs). Drag the dividers on either side of the page to resize the left and right panels; the page keeps its displayed size. Double-click a divider to reset.
+The window has four areas: the top bar (browser and run controls), the left panel (variables and components), the center (the page under test), and the right panel (flows and logs). Drag the dividers on either side of the page to resize the left and right panels; the page keeps its displayed size. Double-click a divider to reset. Each section of the left panel folds with the arrow left of its title and stays that way next time; only "Environment and variables" and "Accounts" are expanded by default.
 
 ### 1. Open the page under test
 
@@ -100,7 +100,6 @@ All values are stored as strings; scripts convert them as needed. Compute script
 Components are the targets a flow acts on or checks. Open the browser and go to the page containing the target before picking. In the left panel, click a card's name or ✎ to expand it for editing; the card's second line shows its current binding, e.g. "Bound to: /login".
 
 **DOM components** (buttons, input fields and other web elements)
-This section is collapsed by default; click the arrow left of its title to expand it (it stays expanded next time).
 1. Click "Pick with picker". Moving the mouse over the page highlights elements; click the target to pick it. The click while picking doesn't actually trigger anything on the page.
 2. The **selector**, **iframe path** (if the element is in an iframe) and **bound URL** (the current page path) are filled in automatically, and the new entry expands.
 3. If something is off, edit it by hand or click "Re-pick". You can also click "New DOM" and fill in everything yourself.
