@@ -108,8 +108,8 @@ export function loginProblem(config: AppConfig, account: Account | null, flowIds
   if (!blank.length) return undefined;
   const what = blank.join(t('、', ', '));
   return account
-    ? t(`账号「${accountLabel(account, config.variables)}」还没有填${what}，请在左栏“账号”里填写`, `Account "${accountLabel(account, config.variables)}" has no ${what}; fill it in under "Accounts" in the left panel`)
+    ? t(`账号「${accountLabel(account, config.variables)}」还没有填${what}，请在配置页“账号”里填写`, `Account "${accountLabel(account, config.variables)}" has no ${what}; fill it in under "Accounts" on the Setup page`)
     : config.accounts.length
-      ? t('没有正在用的账号，请在左栏“账号”里打开一个', 'No account is in use; turn one on under "Accounts" in the left panel')
-      : t(`还没有账号：流程要用到${what}，请先在左栏“账号”里添加`, `No account yet: the flow uses ${what}; add one under "Accounts" in the left panel first`);
+      ? t('没有正在用的账号，请在配置页“账号”里打开一个', 'No account is in use; turn one on under "Accounts" on the Setup page')
+      : t(`还没有账号：流程要用到${what}，请先在配置页“账号”里添加`, `No account yet: the flow uses ${what}; add one under "Accounts" on the Setup page first`);
 }

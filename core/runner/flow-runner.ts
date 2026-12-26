@@ -136,6 +136,8 @@ const WATCH_INTERVAL_MS = 200;
 export const PROGRESS_HANG_MS = 2 * HANG_GRACE_MS;
 /** 失效恢复前等待的上限 */
 const MAX_RETRY_DELAY_MS = 30 * 60_000;
+/** 这几种步骤返回的说明值得列进动态（点了什么、脚本决定了什么）；其他的是过程 */
+const TELLING_STEPS = new Set<Step['type']>(['clickPlan', 'compute', 'injectScript']);
 /** 内部轮询、会报告进展的步骤类型（超时为 0 时按进展看守） */
 const POLLING_STEPS = new Set<StepType>(['click', 'input', 'select', 'upload', 'wait', 'waitData']);
 
@@ -232,7 +234,7 @@ export class FlowRunner {
       observing: () => deps.getConfig().observeMode || !!deps.forceObserve?.(),
       screenshotDir: this.deps.screenshotDir,
       signal: this.abort.signal,
-      log: (level, message) => this.log(level, message),
+      log: (level, message, brief) => this.log(level, message, { brief }),
       waitIfPaused: () => this.waitIfPaused(),
       progress: () => void this.progressTick++,
       compute: deps.compute?.bind(deps),
@@ -527,7 +529,7 @@ export class FlowRunner {
         if (gate.skip !== null) {
           if (gate.key !== null) this.remember(step.id, gate.key);
           this.setStepStatus(step.id, 'skipped');
-          this.log(gate.quiet ? 'debug' : 'info', t(`${label}：${gate.skip}`, `${label}: ${gate.skip}`));
+          this.log(gate.quiet ? 'debug' : 'info', t(`${label}：${gate.skip}`, `${label}: ${gate.skip}`), { brief: null });
           report(attempt, 'skipped', { reason: gate.skip });
           return;
         }
@@ -537,14 +539,14 @@ export class FlowRunner {
         else {
           const began = Date.now();
           const slow = setTimeout(() => {
-            if (this.state.status === 'running') this.log('info', t(`${label}还在进行，已 ${duration(SLOW_STEP_MS)}`, `${label} is still running after ${duration(SLOW_STEP_MS)}`));
+            if (this.state.status === 'running') this.log('info', t(`${label}还在进行，已 ${duration(SLOW_STEP_MS)}`, `${label} is still running after ${duration(SLOW_STEP_MS)}`), { brief: null });
           }, SLOW_STEP_MS);
           const detail = await this.watched(ctx, step, guard, monitor).finally(() => clearTimeout(slow));
           const took = Date.now() - began;
           const time = took >= 1000 ? t(`（${duration(took)}）`, ` (${duration(took)})`) : '';
           // 等待通过、计算脚本没什么可说的：只进文件；等得久、提示过“还在进行”的，面板上也交代一声
           const quiet = !detail && (step.type === 'wait' || step.type === 'sleep' || step.type === 'compute') && took < SLOW_STEP_MS;
-          this.log(quiet ? 'debug' : 'info', t(`${label}${detail ? `：${detail}` : ''}${time}`, `${label}${detail ? `: ${detail}` : ''}${time}`));
+          this.log(quiet ? 'debug' : 'info', t(`${label}${detail ? `：${detail}` : ''}${time}`, `${label}${detail ? `: ${detail}` : ''}${time}`), { brief: detail && TELLING_STEPS.has(step.type) ? t(`${step.name || describeStep(ctx.config, step)}：${detail}`, `${step.name || describeStep(ctx.config, step)}: ${detail}`) : null });
         }
         if (gate.key !== null) this.remember(step.id, gate.key);
         this.setStepStatus(step.id, 'done');
@@ -911,7 +913,7 @@ export class FlowRunner {
       const stamp = new Date().toISOString().replace(/[:.]/g, '-');
       const file = join(dir, `${FAILURE_SHOT_PREFIX}${stamp}_${what.replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 60)}.png`);
       await ctx.page.screenshot({ path: file, timeout: 5000 });
-      this.log('info', t('已保存失败截图', 'Saved a screenshot of the failure'), file);
+      this.log('info', t('已保存失败截图', 'Saved a screenshot of the failure'), { brief: null, file });
       void this.pruneShots(dir);
       return file;
     } catch (e) {
@@ -942,11 +944,11 @@ export class FlowRunner {
     this.deps.onState(this.getState());
   }
 
-  private log(level: LogLevel, message: string, file?: string): void {
+  private log(level: LogLevel, message: string, { brief = message, file }: Pick<LogEntry, 'brief' | 'file'> = {}): void {
     // 正在执行的是哪个流程、它自己的第几轮：[处理订单 · 第 12 轮]（只跑一轮的不写轮次）
     const now = this.levels.at(-1);
     const name = now && (now.flow.name || now.flow.id);
     const prefix = !now?.iteration ? '' : totalOf(now.flow) === 1 ? `[${name}] ` : t(`[${name} · 第 ${now.iteration} 轮] `, `[${name} · round ${now.iteration}] `);
-    this.deps.onLog({ time: Date.now(), level, message: prefix + message, ...(file ? { file } : {}) });
+    this.deps.onLog({ time: Date.now(), level, message: prefix + message, brief, ...(file ? { file } : {}) });
   }
 }

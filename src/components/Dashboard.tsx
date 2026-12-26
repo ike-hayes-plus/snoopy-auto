@@ -1,5 +1,5 @@
 /**
- * 看板：包在面板里声明字段，这里画出来。面板顶部一张“今天”的小卡，点开是独立窗口：筛选、汇总、累计曲线、分组对比、明细。
+ * 看板：包在面板里声明字段，这里画出来。运行页的「成绩」显示今天的概况，点开是独立窗口：筛选、汇总、累计曲线、分组对比、明细。
  */
 import { ChartLine } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -12,7 +12,8 @@ import { researchOf } from '../../shared/packs';
 import { useStore } from '../store';
 import { Curve, Tile } from './DatasetStatsView';
 import { ResearchBody, researchStatus } from './ResearchBody';
-import { Button, cx, Segmented, Select } from './ui';
+import { Card } from './run/Card';
+import { Button, cx, Segmented, Select, Toggle } from './ui';
 
 const locale = () => (lang() === 'en' ? 'en-US' : 'zh-CN');
 export const num = (v: number) => v.toLocaleString(locale(), { maximumFractionDigits: 2 });
@@ -70,28 +71,46 @@ function Today({ spec, split }: { spec: Dashboard; split: string }) {
 
 const titleOf = (spec: Dashboard) => spec.title || t('看板', 'Dashboard');
 
-export function DashboardCard({ packId, spec }: { packId: string; spec: Dashboard }) {
-  const { composition, research: state, openDashboard } = useStore();
+/** 成绩：今天的概况、看板入口、分析模式的开关；没有看板也没有分析模式时不显示 */
+export function ResultCard({ packId, spec }: { packId?: string; spec?: Dashboard }) {
+  const { composition, research: state, openDashboard, run } = useStore();
   const research = researchOf(composition.packs);
+  if (!spec && !research && !state.on) return null;
+  const now = research ? researchStatus(state, research) : state.message;
   return (
-    <div className="space-y-1.5 rounded-md border border-line bg-panel-2 p-2.5">
-      <div className="flex items-center">
-        <h3 className="text-[13px] font-semibold text-slate-200">{spec.time ? t('今天', 'Today') : spec.title}</h3>
-        <Button className="ml-auto h-6 px-2 text-[12px]" onClick={() => openDashboard(packId, titleOf(spec))}>
-          <ChartLine size={13} />
-          {t('查看看板', 'Open dashboard')}
-        </Button>
-      </div>
-      {spec.split.values.map((v) => (
-        <Today key={v} spec={spec} split={v} />
-      ))}
-      {research && (
-        <div className="flex gap-2 text-[12.5px] text-slate-300">
-          <span className="w-12 shrink-0 text-slate-400">{t('分析', 'Analysis')}</span>
-          <span className={state.on ? 'tabular-nums' : 'text-slate-500'}>{state.on ? researchStatus(state, research) : t('没有开启', 'Off')}</span>
+    <Card
+      title={t('成绩', 'Results')}
+      aside={
+        packId && spec && (
+          <Button className="h-6 px-2 text-[12px]" onClick={() => openDashboard(packId, titleOf(spec))}>
+            <ChartLine size={13} />
+            {t('查看看板', 'Open dashboard')}
+          </Button>
+        )
+      }
+    >
+      {spec && (
+        <div className="space-y-1">
+          {spec.time && <p className="text-[12px] text-slate-500">{t('今天', 'Today')}</p>}
+          {spec.split.values.map((v) => (
+            <Today key={v} spec={spec} split={v} />
+          ))}
         </div>
       )}
-    </div>
+      {(research || state.on) && (
+        <div
+          className="flex items-center gap-2 text-[12.5px]"
+          title={t(
+            '分析模式：开启后在后台的隐藏页面里收集数据，用来比较各个方案；只看不操作，可以同时运行流程。还没登录进去时，会先用当前流程进去一次（这一段不会真的执行观察步骤）。结果在看板里看',
+            'Analysis mode: when on, a hidden background page collects data for comparing plans; it only watches, and you can run flows at the same time. If you are not signed in yet, it first uses the current flow to get in (observed steps are never carried out then). See the results in the dashboard',
+          )}
+        >
+          <span className="shrink-0 text-slate-400">{t('分析', 'Analysis')}</span>
+          <span className={cx('min-w-0 flex-1 truncate', state.on ? 'text-slate-300 tabular-nums' : 'text-slate-500')} title={state.on ? now : undefined}>{state.on ? now : t('没有开启', 'Off')}</span>
+          <Toggle color="blue" label={t('分析模式', 'Analysis mode')} checked={state.on} onChange={(v) => void run(() => api().setResearch(v))} />
+        </div>
+      )}
+    </Card>
   );
 }
 
@@ -254,14 +273,31 @@ function GroupTable({ rows, name, acted, bonus }: { bonus?: string; rows: Dashbo
   );
 }
 
-export function Table({ head, rows }: { head: { label: string; right: boolean }[]; rows: string[][] }) {
+/** 有 onSort 的表头可以点；sorted 为现在按这一列排的方向 */
+export interface TableHead {
+  label: string;
+  right: boolean;
+  sorted?: 'ascending' | 'descending';
+  onSort?: () => void;
+}
+
+export function Table({ head, rows }: { head: TableHead[]; rows: string[][] }) {
   return (
     <div className="max-h-[320px] overflow-auto rounded-md border border-line">
       <table className="w-full border-collapse whitespace-nowrap">
         <thead className="sticky top-0 bg-panel-2 text-slate-400">
           <tr>
             {head.map((h, i) => (
-              <th key={i} className={cx('px-2.5 py-1.5 font-medium', h.right ? 'text-right' : 'text-left')}>{h.label}</th>
+              <th key={i} aria-sort={h.sorted} className={cx('px-2.5 py-1.5 font-medium', h.right ? 'text-right' : 'text-left')}>
+                {h.onSort ? (
+                  <button type="button" className={cx('cursor-pointer hover:text-slate-100', h.sorted && 'text-blue-400')} onClick={h.onSort}>
+                    {h.label}
+                    {h.sorted && (h.sorted === 'descending' ? ' ↓' : ' ↑')}
+                  </button>
+                ) : (
+                  h.label
+                )}
+              </th>
             ))}
           </tr>
         </thead>

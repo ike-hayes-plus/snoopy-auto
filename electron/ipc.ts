@@ -5,6 +5,7 @@ import { ipcMain, type BrowserWindow, type IpcMainEvent, type IpcMainInvokeEvent
 import { z } from 'zod';
 import { IPC } from '../shared/ipc';
 import { lang, t } from '../shared/i18n';
+import type { Layer } from './layer';
 import type { AppController } from './app-controller';
 import type { Updater } from './updater';
 import { DashboardQuerySchema, DashboardSchema } from '../shared/dashboard';
@@ -32,7 +33,7 @@ export function isFromUi(win: BrowserWindow, isAppUrl: (url: string) => boolean,
   return e.sender === win.webContents && !!frame && frame === win.webContents.mainFrame && isAppUrl(frame.url);
 }
 
-export function registerIpc(win: BrowserWindow, ctl: AppController, updater: Updater, isAppUrl: (url: string) => boolean): void {
+export function registerIpc(win: BrowserWindow, layer: Layer, ctl: AppController, updater: Updater, isAppUrl: (url: string) => boolean): void {
   const fromUi = (e: IpcMainEvent | IpcMainInvokeEvent) => isFromUi(win, isAppUrl, e);
   const handle = <A extends unknown[], R>(channel: string, fn: (...args: A) => R | Promise<R>) =>
     ipcMain.handle(channel, (e: IpcMainInvokeEvent, ...args: unknown[]) => {
@@ -97,19 +98,18 @@ export function registerIpc(win: BrowserWindow, ctl: AppController, updater: Upd
   handle(IPC.checkForUpdates, () => updater.check(true));
   handle(IPC.installUpdate, () => updater.install());
   handle(IPC.openDownloadPage, () => updater.openDownloadPage());
-  handle(IPC.captureView, () => ctl.captureView());
-  ipcMain.on(IPC.setViewHidden, (e, hidden: unknown) => {
-    if (fromUi(e)) ctl.setViewHidden(z.boolean().parse(hidden));
+  ipcMain.on(IPC.setLayerVisible, (e, visible: unknown) => {
+    if (fromUi(e)) layer.setVisible(z.boolean().parse(visible));
   });
   ipcMain.on(IPC.setViewArea, (e, area: unknown) => {
     if (fromUi(e)) ctl.setViewArea(Area.parse(area));
   });
-  ipcMain.on(IPC.setMinWidth, (e, v: unknown) => {
+  ipcMain.on(IPC.setMinSize, (e, size: unknown) => {
     if (!fromUi(e)) return;
-    const min = z.number().int().min(300).max(2000).parse(v);
-    win.setMinimumSize(min, win.getMinimumSize()[1]!);
-    const [width, height] = win.getSize();
-    if (width! < min) win.setSize(min, height!);
+    const min = z.object({ width: z.number().int().min(300).max(2000), height: z.number().int().min(300).max(2000) }).parse(size);
+    win.setMinimumSize(min.width, min.height);
+    const [width, height] = win.getSize() as [number, number];
+    if (width < min.width || height < min.height) win.setSize(Math.max(width, min.width), Math.max(height, min.height));
   });
   ipcMain.on(IPC.setViewZoom, (e, zoom: unknown) => {
     if (fromUi(e)) ctl.setViewZoom(z.union([z.literal('fit'), z.number().min(0.1).max(4)]).parse(zoom));

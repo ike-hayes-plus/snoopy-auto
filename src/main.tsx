@@ -5,6 +5,7 @@ import { DISPLAY_NAME } from '../shared/brand';
 import { setLang } from '../shared/i18n';
 import { api } from './lib/api';
 import { App } from './App';
+import { openLayer } from './components/Layer';
 import { StoreProvider } from './store';
 import './index.css';
 
@@ -15,6 +16,7 @@ document.title = DISPLAY_NAME;
 const lang = await api().getLanguage();
 setLang(lang);
 document.documentElement.lang = lang === 'en' ? 'en' : 'zh-CN';
+openLayer();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

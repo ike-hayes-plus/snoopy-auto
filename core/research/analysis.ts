@@ -44,7 +44,8 @@ export interface AnalysisDeps {
   openSide(): Promise<CollectPage>;
   compute(script: UserScript, data: Record<string, unknown>, vars: Record<string, string>): Promise<unknown>;
   runner: { status(): RunStatus; start(): Promise<void>; stop(): Promise<void> };
-  log(level: LogLevel, message: string): void;
+  /** brief 见 LogEntry */
+  log(level: LogLevel, message: string, brief?: string | null): void;
   onState(s: ResearchState): void;
 }
 
@@ -69,7 +70,7 @@ const MAX_WAIT_MS = 10 * 60_000;
 export class Analysis {
   private state: ResearchState = RESEARCH_OFF;
   private abort: AbortController | null = null;
-  private loop: Promise<void> | null = null;
+  private loop: Promise<void> = Promise.resolve();
   private queue: { at: number; text: string }[] = [];
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
   /** 解析脚本留给下一批用的 */
@@ -77,6 +78,9 @@ export class Analysis {
   private writing: Promise<void> = Promise.resolve();
   private scoring: Promise<void> | null = null;
   private heard = 0;
+  /** 最近在收哪个厂商的：主页面送来的可能是别的包的 */
+  private vendor = '';
+  private fedVendor = '';
   /** 主页面最近一次送来数据的时间 */
   private fedAt = 0;
   /** 正在用流程进页面（这个流程是分析模式自己启动的） */
@@ -146,23 +150,31 @@ export class Analysis {
     const abort = (this.abort = new AbortController());
     this.deps.log('info', t('分析模式已开启：在后台收集数据，可以同时运行流程', 'Analysis mode is on: collecting in the background; you can run flows at the same time'));
     this.set('entering', t('正在准备…', 'Preparing…'));
-    this.loop = this.run(abort.signal)
+    // 上一次刚关、还在收尾时，等它收完再开始
+    this.loop = this.loop
+      .then(() => this.run(abort.signal))
       .catch((e: Error) => this.deps.log('error', t(`分析模式出错，已关闭：${e.message}`, `Analysis mode failed and was turned off: ${e.message}`)))
       .finally(async () => {
         await this.closePage();
-        if (this.abort === abort) this.abort = null;
-        this.state = RESEARCH_OFF;
-        this.deps.onState(this.state);
+        if (this.abort === abort) this.turnedOff(); // 出错停下的
       });
   }
 
-  async stop(): Promise<void> {
-    if (!this.abort) return;
-    this.abort.abort();
+  private turnedOff(): void {
     this.abort = null;
+    this.state = RESEARCH_OFF;
+    this.deps.onState(this.state);
+  }
+
+  /** 开关和日志立刻变；返回时页面已经关掉、收到的数据已入库 */
+  async stop(): Promise<void> {
+    if (this.abort) {
+      this.abort.abort();
+      this.turnedOff();
+      this.deps.log('info', t('分析模式已关闭', 'Analysis mode is off'));
+    }
     await this.loop;
     await this.flush();
-    this.deps.log('info', t('分析模式已关闭', 'Analysis mode is off'));
   }
 
   /** 主页面的脚本写了运行数据：是包声明的 feed 就入库 */
@@ -175,6 +187,7 @@ export class Analysis {
       if (list.length) store.take(vendor, list, Date.now());
       store.setNames(vendor, names);
       this.fedAt = Date.now();
+      this.fedVendor = vendor;
     } catch (e) {
       this.deps.log('warn', t(`分析模式：主页面送来的数据没能入库：${(e as Error).message}`, `Analysis mode: data from the main page could not be stored: ${(e as Error).message}`));
     }
@@ -185,7 +198,9 @@ export class Analysis {
   }
 
   private set(phase: ResearchState['phase'], message: string): void {
-    this.state = { on: true, phase, message, ...this.deps.store().totals() };
+    if (!this.on) return; // 已经关了，还在收尾
+    const vendor = this.vendor || this.deps.plan().spec.vendor;
+    this.state = { on: true, phase, message, vendor, ...this.deps.store().totals(vendor) };
     this.deps.onState(this.state);
   }
 
@@ -223,13 +238,13 @@ export class Analysis {
           await sleep(Math.min(5000, spec.intervalMs), signal);
           continue;
         }
-        await this.collected(signal);
+        await this.collected(spec.vendor, signal);
         // 页面中途被关掉（换账号、恢复页面）就不等满
         for (const end = Date.now() + spec.intervalMs; Date.now() < end && this.side === side && !signal.aborted; ) await sleep(Math.min(POLL_MS, spec.intervalMs), signal);
         continue;
       }
       if (side) {
-        this.deps.log('info', t(`分析模式：${problem}，重新打开收集页面`, `Analysis mode: ${problem}; reopening the collection page`));
+        this.deps.log('info', t(`分析模式：${problem}，重新打开收集页面`, `Analysis mode: ${problem}; reopening the collection page`), null);
         await this.closePage();
       }
       if (this.conflict) {
@@ -245,7 +260,7 @@ export class Analysis {
         stale = !!why;
       } else if (this.feeding) {
         fails = 0;
-        await this.collected(signal);
+        await this.collected(this.fedVendor, signal);
         await sleep(Math.min(5000, spec.intervalMs), signal);
         continue;
       } else if (!busy && !this.mayEnter) {
@@ -271,7 +286,8 @@ export class Analysis {
     }
   }
 
-  private async collected(signal: AbortSignal): Promise<void> {
+  private async collected(vendor: string, signal: AbortSignal): Promise<void> {
+    this.vendor = vendor;
     this.set('collecting', t('正在收集', 'Collecting'));
     await this.score(signal).catch((e: Error) => this.deps.log('warn', t(`分析模式：评分出错：${e.message}`, `Analysis mode: scoring failed: ${e.message}`)));
   }

@@ -14,6 +14,7 @@ import type { AppConfig } from '../shared/types';
 import { demoConfig } from './fixtures/demo-config';
 import { startFixtures, type FixtureServers } from './fixtures/server';
 import { appEnv } from './helpers/app-env';
+import { layerPage } from './helpers/layer';
 
 let fx: FixtureServers;
 let app: ElectronApplication;
@@ -188,6 +189,10 @@ async function captureView(name: string) {
   if (b64) await writeFile(shot(name), Buffer.from(b64, 'base64'));
 }
 
+/** 打开顶栏的「浏览器」面板；按 Esc 或点外面关闭 */
+const goto = (page: '运行' | '配置') => ui.getByRole('tab', { name: page, exact: true }).click();
+const browserMenu = () => ui.getByRole('button', { name: '浏览器设置' }).click();
+
 it('初始界面展示预置配置', async () => {
   await ui.screenshot({ path: shot('ui-initial.png') });
   await expect(ui.getByText('账号框').count()).resolves.toBeGreaterThan(0);
@@ -196,16 +201,20 @@ it('初始界面展示预置配置', async () => {
 });
 
 it('打开内置浏览器后组件状态变为已就绪', async () => {
+  const layer = await layerPage(app);
   expect(await ui.getByRole('button', { name: '画框采集' }).count()).toBe(0); // 默认折叠
   await ui.getByRole('button', { name: '展开Canvas 组件' }).click();
   await ui.getByRole('button', { name: '打开', exact: true }).click();
   await ui.getByText('已就绪').first().waitFor({ timeout: 15_000 });
   // 显示比例为“适应”时，下拉里显示实际比例
-  await expect.poll(() => ui.getByLabel('显示比例').locator('option[value="fit"]').textContent()).toMatch(/^适应\d+%$/);
+  await browserMenu();
+  await expect.poll(() => layer.getByLabel('显示比例').locator('option[value="fit"]').textContent()).toMatch(/^适应\d+%$/);
+  await layer.screenshot({ path: shot('ui-browser-menu.png') });
+  await layer.keyboard.press('Escape');
   await ui.screenshot({ path: shot('ui-opened.png') });
 }, 30_000);
 
-it('左栏各块：变量和账号默认展开，折叠后记在本机', async () => {
+it('配置页左列各块：变量和账号默认展开，折叠后记在本机', async () => {
   const add = ui.getByRole('button', { name: '添加变量' });
   await ui.getByRole('button', { name: '折叠环境与变量配置' }).click();
   await ui.getByLabel('变量名', { exact: true }).first().waitFor({ state: 'detached' });
@@ -217,8 +226,8 @@ it('左栏各块：变量和账号默认展开，折叠后记在本机', async (
   expect(await ui.getByRole('button', { name: '展开会话保持与通知' }).count()).toBe(1);
 });
 
-it('点击运行流程，步骤全部完成', async () => {
-  await ui.getByRole('button', { name: '运行流程' }).click();
+it('点击开始，步骤全部完成', async () => {
+  await ui.getByRole('button', { name: '开始', exact: true }).click();
   await ui.getByText('流程「登录领奖」执行完成').waitFor({ timeout: 30_000 });
   await expect(ui.getByText('已完成').count()).resolves.toBe(8);
   await ui.screenshot({ path: shot('ui-run.png') });
@@ -276,6 +285,39 @@ it('H5 内嵌视图中用真实鼠标取色（采集期间鼠标不被模拟成�
   expect(cfg.domComponents.some((c) => c.selector === '#submit' && c.id !== 'submit')).toBe(true);
 }, 30_000);
 
+it('运行中切换运行页、配置页：画面不动，流程照跑；展开的步骤、日志切回来还在，单步只在配置页', async () => {
+  const view = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.contentView.children[0]!.getBounds());
+  const before = await view();
+  const slot = await ui.locator('#view-slot').boundingBox();
+  await ui.locator('aside:visible').last().getByRole('button', { name: '编辑' }).first().click();
+  const name = ui.getByText('名称（可选，留空自动描述）');
+  await name.waitFor();
+  const done = async () => (await ui.getByRole('log').getByText('流程「登录领奖」执行完成').count());
+  const times = await done();
+  await ui.getByRole('button', { name: '开始', exact: true }).click();
+  await ui.getByText('运行中', { exact: true }).waitFor();
+  await goto('运行');
+  await name.waitFor({ state: 'hidden' });
+  expect(await ui.getByRole('button', { name: '单步' }).count()).toBe(0);
+  expect(await ui.locator('#view-slot').boundingBox()).toEqual(slot);
+  await goto('配置');
+  await name.waitFor();
+  await goto('运行');
+  await expect.poll(done, { timeout: 30_000 }).toBe(times + 1);
+  expect(await view()).toEqual(before);
+  // 动态只列关键的：没有前缀，也没有一步步的进度；最新的在最上面
+  const feed = await ui.getByRole('log').innerText();
+  expect(feed).toMatch(/^\S+\s+流程「登录领奖」执行完成/);
+  expect(feed).not.toMatch(/步骤 \d|已关闭弹窗/);
+  await captureWindow('ui-window-page-run.png');
+  await ui.getByRole('button', { name: '完整日志和数据' }).click();
+  await ui.getByRole('button', { name: '收起日志与数据' }).click();
+  expect(await ui.getByRole('log').count()).toBe(0);
+  await ui.getByRole('button', { name: '展开日志与数据' }).click();
+  await ui.getByRole('log').waitFor();
+  await ui.locator('aside:visible').last().getByRole('button', { name: '编辑' }).first().click();
+}, 60_000);
+
 it('录制：操作追加为当前流程的步骤，复用已有组件；停止后不再记', async () => {
   const before = (await savedConfig()).flows.find((f) => f.name === '登录领奖')!.steps.length;
   await ui.getByRole('button', { name: '录制', exact: true }).click();
@@ -314,19 +356,15 @@ it('上传文件步骤：点「选择文件…」填入完整路径；下拉选�
   await ui.getByLabel('当前方案', { exact: true }).waitFor();
 }, 30_000);
 
-it('脚本弹窗：打开时隐藏内嵌页面，从模板新建并在当前页执行', async () => {
-  const viewVisible = () =>
-    app.evaluate(({ BrowserWindow }) => (BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().startsWith('about:'))!.contentView.children[0] as Electron.WebContentsView).getVisible());
+it('脚本弹窗：从模板新建并在当前页执行', async () => {
+  const layer = await layerPage(app);
   await ui.getByRole('button', { name: /^脚本/ }).click();
-  await ui.getByRole('heading', { name: '脚本' }).waitFor();
-  await expect.poll(viewVisible).toBe(false);
-
-  await ui.locator('select').filter({ hasText: '从模板新建…' }).selectOption({ label: '读取页面状态' });
-  await ui.getByRole('button', { name: '在当前页执行' }).click();
+  await layer.getByRole('heading', { name: '脚本' }).waitFor();
+  await layer.locator('select').filter({ hasText: '从模板新建…' }).selectOption({ label: '读取页面状态' });
+  await layer.getByRole('button', { name: '在当前页执行' }).click();
   await ui.getByText(/脚本「读取页面状态」执行完成，返回：\{"url":"http/).waitFor({ timeout: 5000 });
 
-  await ui.getByRole('button', { name: '完成' }).click();
-  await expect.poll(viewVisible).toBe(true);
+  await layer.getByRole('button', { name: '完成' }).click();
   await new Promise((r) => setTimeout(r, 600)); // 等自动保存
   const cfg = await savedConfig();
   expect(cfg.scripts.map((s) => s.name)).toContain('读取页面状态');
@@ -352,13 +390,14 @@ it('对话框策略与区域颜色条件：界面编辑后保存，取当前颜�
 }, 30_000);
 
 it('运行数据页签：脚本写入后显示值与剩余有效期，可清空', async () => {
+  const layer = await layerPage(app);
   await ui.getByRole('button', { name: /^脚本/ }).click();
-  await ui.getByRole('button', { name: '新建脚本' }).click();
-  await ui.getByRole('button', { name: '立即执行一次', exact: true }).click();
-  await ui.getByLabel('脚本代码').fill("await auto.set('round', { id: 42, status: 'open' }, { ttl: 90000 });");
-  await ui.getByRole('button', { name: '在当前页执行' }).click();
+  await layer.getByRole('button', { name: '新建脚本' }).click();
+  await layer.getByRole('button', { name: '立即执行一次', exact: true }).click();
+  await layer.getByLabel('脚本代码').fill("await auto.set('round', { id: 42, status: 'open' }, { ttl: 90000 });");
+  await layer.getByRole('button', { name: '在当前页执行' }).click();
   await ui.getByText(/脚本「脚本 \d+」执行完成/).waitFor({ timeout: 5000 });
-  await ui.getByRole('button', { name: '完成' }).click();
+  await layer.getByRole('button', { name: '完成' }).click();
 
   await ui.getByRole('tab', { name: /运行数据（1）/ }).click();
   await ui.getByText('{"id":42,"status":"open"}').waitFor();
@@ -369,35 +408,36 @@ it('运行数据页签：脚本写入后显示值与剩余有效期，可清空'
 }, 30_000);
 
 it('数据集页签与表格；观察模式开关与步骤执行控制选项保存', async () => {
+  const layer = await layerPage(app);
   await ui.getByRole('button', { name: /^脚本/ }).click();
-  await ui.getByRole('button', { name: '新建脚本' }).click();
-  await ui.getByRole('button', { name: '立即执行一次', exact: true }).click();
-  await ui.getByLabel('脚本代码').fill(
+  await layer.getByRole('button', { name: '新建脚本' }).click();
+  await layer.getByRole('button', { name: '立即执行一次', exact: true }).click();
+  await layer.getByLabel('脚本代码').fill(
     "const d = auto.dataset('bets'); await d.add({ id: 'r1', side: 'B', amount: 20, net: 19 }); await d.add({ id: 'r2', side: 'P', amount: 30, net: -30 }); await d.add({ id: 'r3', side: 'B', amount: 10, net: 9.5 });",
   );
-  await ui.getByRole('button', { name: '在当前页执行' }).click();
+  await layer.getByRole('button', { name: '在当前页执行' }).click();
   await ui.getByText(/脚本「脚本 \d+」执行完成/).last().waitFor({ timeout: 5000 });
-  await ui.getByRole('button', { name: '完成' }).click();
+  await layer.getByRole('button', { name: '完成' }).click();
 
   await ui.getByRole('tab', { name: /数据集（1）/ }).click();
   await ui.getByRole('button', { name: /bets\s*3 条/ }).click();
-  await ui.getByRole('heading', { name: '数据集「bets」' }).waitFor();
-  await ui.getByRole('cell', { name: 'r1', exact: true }).waitFor();
-  await ui.getByRole('cell', { name: '20', exact: true }).waitFor();
+  await layer.getByRole('heading', { name: '数据集「bets」' }).waitFor();
+  await layer.getByRole('cell', { name: 'r1', exact: true }).waitFor();
+  await layer.getByRole('cell', { name: '20', exact: true }).waitFor();
 
   // 统计：按 side 分组、net 合计与累计曲线；筛选后只统计匹配的记录
-  await ui.getByRole('button', { name: '统计', exact: true }).click();
-  await ui.getByLabel('数值字段').selectOption('net');
-  await ui.getByLabel('分组字段').selectOption('side');
-  await ui.getByText('net 合计').locator('..').getByText('-1.5', { exact: true }).waitFor();
-  await ui.getByText('最大回撤').locator('..').getByText('30', { exact: true }).waitFor();
-  await ui.getByRole('img', { name: '累计曲线' }).waitFor();
-  await expect.poll(() => ui.getByRole('row').filter({ hasText: /^B/ }).innerText()).toMatch(/^B\s+2\s+66\.7%\s+28\.5/);
-  await ui.getByLabel('筛选字段').selectOption('side');
-  await ui.getByLabel('筛选值').selectOption('P');
-  await ui.getByText('net 合计').locator('..').getByText('-30', { exact: true }).waitFor();
-  await ui.getByText('1 / 3', { exact: true }).waitFor();
-  await ui.keyboard.press('Escape');
+  await layer.getByRole('button', { name: '统计', exact: true }).click();
+  await layer.getByLabel('数值字段').selectOption('net');
+  await layer.getByLabel('分组字段').selectOption('side');
+  await layer.getByText('net 合计').locator('..').getByText('-1.5', { exact: true }).waitFor();
+  await layer.getByText('最大回撤').locator('..').getByText('30', { exact: true }).waitFor();
+  await layer.getByRole('img', { name: '累计曲线' }).waitFor();
+  await expect.poll(() => layer.getByRole('row').filter({ hasText: /^B/ }).innerText()).toMatch(/^B\s+2\s+66\.7%\s+28\.5/);
+  await layer.getByLabel('筛选字段').selectOption('side');
+  await layer.getByLabel('筛选值').selectOption('P');
+  await layer.getByText('net 合计').locator('..').getByText('-30', { exact: true }).waitFor();
+  await layer.getByText('1 / 3', { exact: true }).waitFor();
+  await layer.keyboard.press('Escape');
   await ui.getByRole('tab', { name: '执行日志' }).click();
 
   // 脚本打开观察模式：开关跟着变、存进方案；之后改别的设置不会把它盖回去
@@ -442,8 +482,9 @@ it('数据集页签与表格；观察模式开关与步骤执行控制选项保�
 }, 30_000);
 
 it('库与计算脚本：在隔离进程中试运行；死循环超时后结束进程，下次自动重建', async () => {
+  const layer = await layerPage(app);
   await ui.getByRole('button', { name: /^脚本/ }).click();
-  const dlg = ui.locator('div.fixed.inset-0');
+  const dlg = layer.getByRole('dialog', { name: '脚本' });
   await dlg.getByRole('button', { name: '新建脚本' }).click();
   await dlg.getByRole('button', { name: '库', exact: true }).click();
   await dlg.getByLabel('名称', { exact: true }).fill('工具');
@@ -477,8 +518,8 @@ it('库与计算脚本：在隔离进程中试运行；死循环超时后结束�
 
   // 引用包：包里的脚本列在后面，带包名标记、只读，可以试运行（库按名称在合成后的配置里找）
   await ui.getByRole('button', { name: '管理' }).click();
-  await ui.getByLabel('引用包').selectOption({ label: '工具包' });
-  await ui.getByTitle('关闭（Esc）').click();
+  await layer.getByLabel('引用包').selectOption({ label: '工具包' });
+  await layer.getByTitle('关闭（Esc）').click();
   await ui.getByRole('button', { name: /^脚本/ }).click();
   const list = dlg.locator('button div.truncate');
   for (const name of ['判定', '结果记录']) await expect.poll(() => list.getByText(name, { exact: true }).count()).toBe(1);
@@ -490,14 +531,15 @@ it('库与计算脚本：在隔离进程中试运行；死循环超时后结束�
   await ui.getByText('计算脚本「结果记录」：不执行，还没有结果').waitFor({ timeout: 10_000 });
   await dlg.getByRole('button', { name: '完成' }).click();
   await ui.getByRole('button', { name: '管理' }).click();
-  await ui.getByTitle('移除引用').click();
-  await ui.getByTitle('关闭（Esc）').click();
+  await layer.getByTitle('移除引用').click();
+  await layer.getByTitle('关闭（Esc）').click();
   await expect.poll(async () => (await savedConfig()).packs).toEqual([]);
 }, 60_000);
 
 it('计算脚本随运行数据自动运行：没有流程在运行也记录，按观察模式执行', async () => {
+  const layer = await layerPage(app);
   await ui.getByRole('button', { name: /^脚本/ }).click();
-  const dlg = ui.locator('div.fixed.inset-0');
+  const dlg = layer.getByRole('dialog', { name: '脚本' });
   await dlg.getByRole('button', { name: '新建脚本' }).click();
   await dlg.getByRole('button', { name: '计算', exact: true }).click();
   await dlg.getByLabel('运行数据变化时自动运行').fill('order.id');
@@ -511,11 +553,13 @@ it('计算脚本随运行数据自动运行：没有流程在运行也记录，�
   await dlg.getByRole('button', { name: '完成' }).click();
 }, 30_000);
 
-it('网络：存多个代理，顶栏切换代理或直连，选择保存在方案里', async () => {
+it('网络：存多个代理，浏览器面板里切换代理或直连，选择保存在方案里', async () => {
+  const layer = await layerPage(app);
   // 先关掉浏览器：测试用的代理地址连不上，空闲时切换会按新设置重开
   await ui.evaluate(() => (window as any).api.closeBrowser());
-  await ui.getByRole('button', { name: '网络', exact: true }).click();
-  const dlg = ui.getByRole('dialog', { name: '网络' });
+  await browserMenu();
+  await layer.getByRole('button', { name: '网络设置' }).click();
+  const dlg = layer.getByRole('dialog', { name: '网络' });
   await dlg.getByRole('button', { name: '新建', exact: true }).click();
   await dlg.getByLabel(/^名称/).fill('印度移动');
   await dlg.getByLabel(/^代理地址/).fill('http://127.0.0.1:9');
@@ -535,9 +579,10 @@ it('网络：存多个代理，顶栏切换代理或直连，选择保存在方�
   expect(await dlg.getByLabel(/^名称/).isDisabled()).toBe(true);
   expect(await dlg.getByRole('button', { name: '复制' }).isDisabled()).toBe(true);
   await dlg.getByRole('radio', { name: /^印度移动 2/ }).click();
-  await ui.keyboard.press('Escape');
+  await layer.keyboard.press('Escape');
 
-  const pick = ui.getByLabel('代理或直连');
+  await browserMenu();
+  const pick = layer.getByLabel('代理或直连');
   expect(await pick.locator('option').allTextContents()).toEqual(['直连', '印度移动', '印度移动 2']);
   await expect.poll(async () => (await savedConfig()).browser.network.activeProxyId).not.toBe('');
   const net = (await savedConfig()).browser.network;
@@ -555,15 +600,17 @@ it('网络：存多个代理，顶栏切换代理或直连，选择保存在方�
   await pick.selectOption({ label: '直连' });
   await expect.poll(async () => (await savedConfig()).browser.network.activeProxyId).toBe('');
   expect((await savedConfig()).browser.network.proxies).toHaveLength(2);
+  await layer.keyboard.press('Escape');
 
   await ui.getByRole('button', { name: '打开', exact: true }).click();
   await ui.getByText('浏览器已启动').last().waitFor();
 }, 30_000);
 
 it('方案：新建空白方案并切换，切回后配置还在；重命名、导出（不含密码）与导入', async () => {
+  const layer = await layerPage(app);
   await ui.getByRole('button', { name: '管理' }).click();
-  await ui.getByLabel('新方案名称').fill('项目 B');
-  await ui.getByRole('button', { name: '新建空白方案' }).click();
+  await layer.getByLabel('新方案名称').fill('项目 B');
+  await layer.getByRole('button', { name: '新建空白方案' }).click();
   await ui.getByText('已切换到方案「项目 B」').waitFor();
   expect(await ui.getByLabel('当前方案', { exact: true }).inputValue()).not.toBe('');
   // 空白方案：没有变量与 DOM 组件；浏览器已按新方案重新打开
@@ -579,7 +626,7 @@ it('方案：新建空白方案并切换，切回后配置还在；重命名、�
 
   // 重命名、导出、导入（替换系统文件对话框）
   await ui.getByRole('button', { name: '管理' }).click();
-  const nameInputs = ui.getByLabel('方案名称', { exact: true });
+  const nameInputs = layer.getByLabel('方案名称', { exact: true });
   await nameInputs.first().fill('登录领奖');
   await nameInputs.first().press('Enter');
   await expect.poll(async () => ui.getByLabel('当前方案', { exact: true }).locator('option').allTextContents()).toContain('登录领奖');
@@ -592,7 +639,7 @@ it('方案：新建空白方案并切换，切回后配置还在；重命名、�
     dialog.showSaveDialog = (async () => ({ canceled: false, filePath: p })) as typeof dialog.showSaveDialog;
     dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [p] })) as typeof dialog.showOpenDialog;
   }, file);
-  await ui.getByTitle('导出').first().click();
+  await layer.getByTitle('导出').first().click();
   await ui.getByText(`已导出方案「登录领奖」到 ${file}`).waitFor();
   const exported = await readFile(file, 'utf8');
   expect(exported).toContain('"format": "scheme"');
@@ -601,7 +648,7 @@ it('方案：新建空白方案并切换，切回后配置还在；重命名、�
   expect(exported).not.toContain('pw-literal');
   expect(exported).not.toContain('pw-second');
   expect(exported).toContain('"username": "user-sid-1"');
-  await ui.getByRole('button', { name: '导入', exact: true }).click();
+  await layer.getByRole('button', { name: '导入', exact: true }).click();
   await ui.getByText('已导入方案「登录领奖 (2)」').waitFor();
   // 默认方案、预置的「子流程」方案、新建的空白方案、导入的副本
   expect(await nameInputs.count()).toBe(4);
@@ -615,7 +662,7 @@ it('方案：新建空白方案并切换，切回后配置还在；重命名、�
   changed.config.variables.find((v) => v.name === '测试账号')!.value = 'user_from_file';
   await writeFile(file, JSON.stringify(changed));
   await app.evaluate(() => void Object.assign(globalThis, { pick: 0, asked: [] }));
-  await ui.getByRole('button', { name: '导入', exact: true }).click();
+  await layer.getByRole('button', { name: '导入', exact: true }).click();
   await ui.getByText('已用文件覆盖方案「登录领奖」').waitFor();
   const detail = await app.evaluate(() => (globalThis as { asked?: { message: string; detail?: string }[] }).asked!.find((a) => a.message.includes('覆盖它还是新增'))!.detail!);
   expect(detail).toContain('变量「测试账号」：test_user_01 → user_from_file');
@@ -629,13 +676,14 @@ it('方案：新建空白方案并切换，切回后配置还在；重命名、�
   // 换回来，后面的用例还要用
   changed.config.variables.find((v) => v.name === '测试账号')!.value = 'test_user_01';
   await writeFile(file, JSON.stringify(changed));
-  await ui.getByRole('button', { name: '导入', exact: true }).click();
+  await layer.getByRole('button', { name: '导入', exact: true }).click();
   await ui.locator('input[value="test_user_01"]').waitFor();
   await ui.getByText('浏览器已启动').last().waitFor();
-  await ui.keyboard.press('Escape');
+  await layer.keyboard.press('Escape');
 }, 60_000);
 
 it('包：从 git 仓库安装（确认代码后装上，显示版本与来源），“更新”拉取新版本', async () => {
+  const layer = await layerPage(app);
   const src = await mkdtemp(join(tmpdir(), 'test-pack-repo-'));
   const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd: src, stdio: 'pipe' });
   const publish = async (version: string) => {
@@ -652,23 +700,23 @@ it('包：从 git 仓库安装（确认代码后装上，显示版本与来源�
   });
 
   await ui.getByRole('button', { name: '管理' }).click();
-  await ui.getByLabel('包的 git 仓库地址').fill(src);
-  await ui.getByRole('button', { name: '安装', exact: true }).click();
+  await layer.getByLabel('包的 git 仓库地址').fill(src);
+  await layer.getByRole('button', { name: '安装', exact: true }).click();
   // git 记下的地址写法随平台不同（Windows 上斜杠方向、短路径名），按仓库文件夹名找
   const repo = basename(src);
   await ui.getByText(new RegExp(`已从 .*${repo} 安装包「商城」1\\.0\\.0`)).waitFor();
   expect(await app.evaluate(() => (globalThis as { asked?: string[] }).asked)).toEqual(['仓库里的包里有会执行的代码']);
-  expect(await ui.getByLabel('包的 git 仓库地址').inputValue()).toBe('');
-  await ui.locator(`[title$="${repo}"]`).first().waitFor();
+  expect(await layer.getByLabel('包的 git 仓库地址').inputValue()).toBe('');
+  await layer.locator(`[title$="${repo}"]`).first().waitFor();
 
   await publish('1.1.0');
-  await ui.getByRole('button', { name: '检查更新', exact: true }).click();
-  await ui.getByText('有更新，1 项改动：').waitFor();
-  await ui.screenshot({ path: join(tmpdir(), 'pack-update.png') });
-  await ui.getByRole('button', { name: '更新', exact: true }).click();
+  await layer.getByRole('button', { name: '检查更新', exact: true }).click();
+  await layer.getByText('有更新，1 项改动：').waitFor();
+  await layer.screenshot({ path: join(tmpdir(), 'pack-update.png') });
+  await layer.getByRole('button', { name: '更新', exact: true }).click();
   await ui.getByText('包「商城」已从 1.0.0 更新到 1.1.0').waitFor();
-  await ui.getByText('1.1.0', { exact: true }).first().waitFor();
-  await ui.getByText('有更新，1 项改动：').waitFor({ state: 'detached' });
+  await layer.getByText('1.1.0', { exact: true }).first().waitFor();
+  await layer.getByText('有更新，1 项改动：').waitFor({ state: 'detached' });
 
   // 导入方案：文件里带的同一个包内容不同，也不覆盖从 git 安装的
   const file = join(src, '别处.json');
@@ -677,15 +725,16 @@ it('包：从 git 仓库安装（确认代码后装上，显示版本与来源�
     (globalThis as { asked?: string[] }).asked = [];
     dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [p] })) as typeof dialog.showOpenDialog;
   }, file);
-  await ui.getByRole('button', { name: '导入', exact: true }).click();
+  await layer.getByRole('button', { name: '导入', exact: true }).click();
   await ui.getByText('已导入方案「别处」，带 1 个包（git-shop 用的是本机的）').waitFor();
   await ui.getByText(/包 git-shop 是从 git 安装的，.*保留了本机的/).waitFor();
   expect(await app.evaluate(() => (globalThis as { asked?: string[] }).asked)).toEqual([]);
-  expect(await ui.locator(`[title$="${repo}"]`).count()).toBe(1);
-  await ui.keyboard.press('Escape');
+  expect(await layer.locator(`[title$="${repo}"]`).count()).toBe(1);
+  await layer.keyboard.press('Escape');
 }, 30_000);
 
 it('包：从 zip 导入（导入新的 zip 即覆盖，列出版本变化），导出为 zip；从 git 装的不覆盖', async () => {
+  const layer = await layerPage(app);
   const dir = await mkdtemp(join(tmpdir(), 'test-pack-zip-'));
   const make = async (name: string, packs: { id: string; name: string; version: string }[]) => {
     const file = join(dir, name);
@@ -705,30 +754,30 @@ it('包：从 zip 导入（导入新的 zip 即覆盖，列出版本变化），
 
   await ui.getByRole('button', { name: '管理' }).click();
   await choose(await make('v1.zip', [{ id: 'zip-tools', name: '工具', version: '1.0.0' }]));
-  await ui.getByRole('button', { name: '从 zip 导入', exact: true }).click();
+  await layer.getByRole('button', { name: '从 zip 导入', exact: true }).click();
   await ui.getByText('已从 v1.zip 导入包「工具」1.0.0').waitFor();
-  expect(await asked()).toEqual(['仓库里的包里有会执行的代码']);
+  expect(await asked()).toEqual(['压缩包里的包里有会执行的代码']);
 
   // 新版本：确认代码后列出版本变化，覆盖
   await choose(await make('v2.zip', [{ id: 'zip-tools', name: '工具', version: '2.0.0' }]));
-  await ui.getByRole('button', { name: '从 zip 导入', exact: true }).click();
+  await layer.getByRole('button', { name: '从 zip 导入', exact: true }).click();
   await ui.getByText('已从 v2.zip 导入包「工具」1.0.0 → 2.0.0').waitFor();
-  expect(await asked()).toEqual(['仓库里的包里有会执行的代码', '本机已有这些包，换成压缩包里的？']);
-  await ui.getByText('2.0.0', { exact: true }).waitFor();
+  expect(await asked()).toEqual(['压缩包里的包里有会执行的代码', '本机已有这些包，换成压缩包里的？']);
+  await layer.getByText('2.0.0', { exact: true }).waitFor();
 
   // 导出
   const out = join(dir, 'out.zip');
   await choose(out);
-  await ui.getByTitle(/^导出为 zip/).first().click();
+  await layer.getByTitle(/^导出为 zip/).first().click();
   await ui.getByText(new RegExp(`已导出包「.+」.* 到 ${out.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`)).waitFor();
   expect(Object.keys(unzipSync(await readFile(out))).some((f) => f.endsWith('/pack.json'))).toBe(true);
 
   // 从 git 安装的包不被 zip 覆盖
   await choose(await make('shop.zip', [{ id: 'git-shop', name: '商城', version: '9.0.0' }]));
-  await ui.getByRole('button', { name: '从 zip 导入', exact: true }).click();
+  await layer.getByRole('button', { name: '从 zip 导入', exact: true }).click();
   await ui.getByText(/本机的包 git-shop 是从 git 安装的/).first().waitFor();
   expect(await asked()).toEqual([]);
-  await ui.keyboard.press('Escape');
+  await layer.keyboard.press('Escape');
 }, 30_000);
 
 // 放在最后：会关闭应用
@@ -829,11 +878,11 @@ it('账号：只在账号区填，每次用一个；第一个账号沿用原来�
   expect(await using('账号1').getAttribute('aria-checked')).toBe('false');
   expect(await who()).toBeNull();
   await who('a2');
-  await switched('账号1', () => ui.getByRole('switch', { name: '使用账号「账号1」' }).click());
+  await switched('账号1', () => ui.getByLabel('当前账号', { exact: true }).selectOption({ label: '账号1' })); // 顶栏也能换
   expect(await who()).toBe('default');
   await switched('账号2', () => ui.getByRole('switch', { name: '使用账号「账号2」' }).click());
   expect(await who()).toBe('a2');
-  await switched('账号1', () => ui.getByRole('switch', { name: '使用账号「账号1」' }).click());
+  await switched('账号1', () => ui.getByLabel('当前账号', { exact: true }).selectOption({ label: '账号1' })); // 顶栏也能换
   await expect
     .poll(async () => {
       const c = await savedConfig();
@@ -851,15 +900,14 @@ it('账号：只在账号区填，每次用一个；第一个账号沿用原来�
   ui.removeAllListeners('dialog');
 }, 60_000);
 
-it('拖分隔条调整左右两栏宽度：页面大小不变、跟着挪；双击恢复', async () => {
+it('拖分隔条调整左右两列宽度：画面不动；双击恢复', async () => {
   const width = (l: ReturnType<typeof ui.locator>) => l.evaluate((e) => Math.round(e.getBoundingClientRect().width));
-  const sizes = async () => ({ left: await width(ui.locator('aside').first()), center: await width(ui.locator('main')), right: await width(ui.locator('aside').last()) });
+  const sizes = async () => ({ left: await width(ui.locator('aside:visible').first()), center: await width(ui.locator('main')), right: await width(ui.locator('aside:visible').last()) });
   const view = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.contentView.children.length)!.contentView.children[0]!.getBounds());
-  const slot = () => ui.locator('#view-slot').evaluate((e) => e.getBoundingClientRect().x + e.getBoundingClientRect().width / 2);
   const before = await sizes();
   const page = await view();
-  const bar = (await ui.getByRole('separator', { name: '调整左栏宽度' }).boundingBox())!;
-  await ui.mouse.move(bar.x + 6, bar.y + 200);
+  const bar = (await ui.getByRole('separator', { name: '调整两列宽度' }).boundingBox())!;
+  await ui.mouse.move(bar.x + 3, bar.y + 200);
   await ui.mouse.down();
   await ui.mouse.move(bar.x - 14, bar.y + 200, { steps: 4 });
   await ui.mouse.move(bar.x - 34, bar.y + 200, { steps: 4 });
@@ -868,32 +916,31 @@ it('拖分隔条调整左右两栏宽度：页面大小不变、跟着挪；双�
   const after = await sizes();
   expect(after.center).toBe(before.center);
   expect(Math.abs(after.left + after.right - before.left - before.right)).toBeLessThanOrEqual(1); // 各自取整
-  // 原生视图跟着挪，大小不变
-  await expect.poll(async () => { const v = await view(); return Math.abs(v.x + v.width / 2 - (await slot())); }).toBeLessThanOrEqual(1);
-  expect([(await view()).width, (await view()).height]).toEqual([page.width, page.height]);
-  await ui.getByRole('separator', { name: '调整右栏宽度' }).dblclick();
+  expect(await view()).toEqual(page);
+  await ui.getByRole('separator', { name: '调整两列宽度' }).dblclick();
   await expect.poll(sizes).toEqual(before);
 });
 
-it('选外部 Chrome：中间区域收起、两栏占满；换回内置浏览器恢复', async () => {
+it('选外部 Chrome：画面区域收起、两列占满；换回内置浏览器恢复', async () => {
+  const layer = await layerPage(app);
   await ui.getByRole('button', { name: '关闭', exact: true }).click(); // 开着时切换会真的打开 Chrome
   await ui.getByRole('button', { name: '打开', exact: true }).waitFor();
   const width = (l: ReturnType<typeof ui.locator>) => l.evaluate((e) => Math.round(e.getBoundingClientRect().width));
   const main = ui.locator('main');
   const before = await width(main);
-  await ui.getByRole('button', { name: '外部 Chrome' }).click();
-  await expect.poll(() => width(main)).toBe(12);
-  expect(await ui.locator('#view-slot').isVisible()).toBe(false);
+  await browserMenu();
+  await layer.getByRole('button', { name: '外部 Chrome' }).click();
+  await layer.keyboard.press('Escape');
+  await main.waitFor({ state: 'hidden' });
   expect(await ui.getByRole('separator').count()).toBe(1);
-  const left = await width(ui.locator('aside').first());
-  expect(left + 12 + (await width(ui.locator('aside').last()))).toBeGreaterThanOrEqual((await ui.evaluate(() => innerWidth)) - 1);
-  // 只剩的一条分隔条在两栏之间挪
+  const left = await width(ui.locator('aside:visible').first());
+  expect(left + 6 + (await width(ui.locator('aside:visible').last()))).toBeGreaterThanOrEqual((await ui.evaluate(() => innerWidth)) - 1);
   const bar = (await ui.getByRole('separator').boundingBox())!;
-  await ui.mouse.move(bar.x + 6, bar.y + 200);
+  await ui.mouse.move(bar.x + 3, bar.y + 200);
   await ui.mouse.down();
-  await ui.mouse.move(bar.x - 54, bar.y + 200, { steps: 4 });
+  await ui.mouse.move(bar.x - 57, bar.y + 200, { steps: 4 });
   await ui.mouse.up();
-  await expect.poll(async () => Math.abs((await width(ui.locator('aside').first())) - (left - 60))).toBeLessThanOrEqual(1);
+  await expect.poll(async () => Math.abs((await width(ui.locator('aside:visible').first())) - (left - 60))).toBeLessThanOrEqual(1);
   await ui.screenshot({ path: shot('ui-chrome.png') });
   // 真的打开：浏览器在左、应用在右，应用正好占满右边剩下的；换回内置浏览器时窗口回到原位
   if (process.platform !== 'linux' || process.env.DISPLAY) {
@@ -908,12 +955,16 @@ it('选外部 Chrome：中间区域收起、两栏占满；换回内置浏览器
     const { b } = await place();
     expect(b.x).toBeGreaterThan(area.x + 100);
     expect([b.x + b.width, b.y, b.height]).toEqual([area.x + area.width, area.y, area.height]);
-    await ui.getByRole('button', { name: '内置浏览器' }).click();
+    await browserMenu();
+    await layer.getByRole('button', { name: '内置浏览器' }).click();
+    await layer.keyboard.press('Escape');
     await expect.poll(async () => (await place()).b, { timeout: 20_000 }).toEqual(old);
     await ui.getByRole('button', { name: '关闭', exact: true }).click();
     await ui.getByRole('button', { name: '打开', exact: true }).waitFor();
   }
-  await ui.getByRole('button', { name: '内置浏览器' }).click();
+  await browserMenu();
+  await layer.getByRole('button', { name: '内置浏览器' }).click();
+  await layer.keyboard.press('Escape');
   await expect.poll(() => width(main)).toBe(before);
   await ui.getByRole('button', { name: '打开', exact: true }).click();
   await ui.getByRole('button', { name: '关闭', exact: true }).waitFor();
@@ -974,6 +1025,22 @@ it('执行日志停在最新：密集写入、超过保留条数、切标签后�
   await ui.getByRole('tab', { name: /^运行数据/ }).click();
   await ui.getByRole('tab', { name: '执行日志' }).click();
   await expect.poll(gap).toBeLessThan(2);
+
+  // 运行页的动态：最新的在最上面，往下翻着看旧的时来了新的也不动，点「回到最新」回到最上面
+  await goto('运行');
+  const top = () => box.evaluate((el) => Math.round(el.scrollTop));
+  await box.hover();
+  await ui.mouse.wheel(0, 600);
+  await latest.waitFor();
+  const seen = await top();
+  await send(5, 2);
+  expect(await top()).toBeGreaterThan(seen);
+  await latest.click();
+  await expect.poll(top).toBe(0);
+  await latest.waitFor({ state: 'detached' });
+  await send(5, 2);
+  expect(await top()).toBe(0);
+  await goto('配置');
 });
 
 it('主窗口不会被拖入的文件或链接替换，界面调用仍可用', async () => {
@@ -999,10 +1066,10 @@ it('调用子流程的「编辑」：本方案的流程直接切过去，包里�
   const scheme = ui.getByLabel('当前方案', { exact: true });
   const before = await scheme.inputValue();
   await scheme.selectOption({ label: '子流程' });
-  // 有面板的方案默认显示面板，排在流程前面
-  await ui.getByRole('tab', { name: '面板', exact: true, selected: true }).waitFor();
-  expect(await ui.getByRole('tablist').filter({ has: ui.getByRole('tab', { name: '面板', exact: true }) }).getByRole('tab').allInnerTexts()).toEqual(['面板', '流程']);
-  await ui.getByRole('tab', { name: '流程', exact: true }).click();
+  await expect.poll(() => scheme.locator('option:checked').textContent()).toBe('子流程'); // 切换完再点，不然点的是旧方案的页面
+  // 有面板的方案默认打开运行页
+  await ui.getByRole('tab', { name: '运行', exact: true, selected: true }).waitFor();
+  await goto('配置');
   // 页签只有直接运行的流程；被调用的「辅助流程」和包里的在「子流程」下拉里
   const main = ui.getByRole('tab', { name: '主流程' });
   const sub = ui.getByLabel('查看子流程', { exact: true });
@@ -1022,7 +1089,7 @@ it('调用子流程的「编辑」：本方案的流程直接切过去，包里�
   await main.click();
   await (await editOf('调包')()).click();
   await ui.getByText('正在编辑包').waitFor();
-  await expect.poll(() => ui.locator('aside').getByText(/^包里的流程/).first().isVisible()).toBe(true);
+  await expect.poll(() => ui.locator('aside:visible').getByText(/^包里的流程/).first().isVisible()).toBe(true);
 
   await ui.getByRole('button', { name: '返回方案', exact: true }).click();
   await scheme.selectOption(before);
@@ -1030,31 +1097,61 @@ it('调用子流程的「编辑」：本方案的流程直接切过去，包里�
   await ui.getByText('环境与变量配置').waitFor();
 });
 
-it('窗口最窄、顶栏内容变多时换行，整个窗口不出现横向滚动条', async () => {
-  const resize = (w: number, h: number) => app.evaluate(({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows().find((x) => !x.webContents.getURL().startsWith('about:'))!.setContentSize(w!, h!), [w, h]);
+it('顶栏始终一行：窗口再窄也不换行、不超出，按钮都点得到；去掉文字的按钮仍有名称', async () => {
+  const resize = (w: number, h: number) =>
+    app.evaluate(({ BrowserWindow }, [w, h]) => {
+      const win = BrowserWindow.getAllWindows().find((x) => !x.webContents.getURL().startsWith('about:'))!;
+      win.setMinimumSize(300, 300); // 内置浏览器的最小宽度比外部 Chrome 的大，这里直接量最窄的
+      win.setContentSize(w!, h!);
+    }, [w, h]);
   const [w, h] = await ui.evaluate(() => [innerWidth, innerHeight]);
-  await resize(1100, h!);
-  await expect.poll(() => ui.evaluate(() => innerWidth)).toBeLessThan(1200);
-  // 出口 IP、分析模式等会让这一行变长
-  await ui.evaluate(() => document.querySelector('[aria-label=网络]')!.insertAdjacentHTML('beforeend', '<span id="wide" style="display:inline-block;width:300px"></span>'));
-  expect(await ui.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
-  await ui.evaluate(() => document.getElementById('wide')!.remove());
+  const labels: Record<number, number> = {};
+  await ui.getByRole('button', { name: '添加账号' }).click(); // 有账号时顶栏多一个选择
+  await ui.getByLabel('当前账号', { exact: true }).waitFor();
+  for (const width of [780, 980, 1100, 1241, 1321, 1440]) {
+    await resize(width, h!);
+    await expect.poll(() => ui.evaluate(() => innerWidth)).toBe(width);
+    const bar = await ui.locator('header').evaluate((el) => ({
+      height: el.getBoundingClientRect().height,
+      over: el.scrollWidth - el.clientWidth,
+      page: document.documentElement.scrollWidth - innerWidth,
+      status: el.lastElementChild!.getBoundingClientRect().width,
+    }));
+    expect(bar, `${width}`).toMatchObject({ height: 48, over: 0, page: 0 });
+    expect(bar.status, `${width}`).toBeGreaterThan(50);
+    for (const name of ['管理', '浏览器设置', ...(width > 960 ? ['暂停'] : []), '开始', '单步', '停止', '更多']) expect(await ui.locator('header').getByRole('button', { name, exact: true }).isVisible(), `${width} ${name}`).toBe(true);
+    labels[width] = await ui.locator('header').getByText('开始', { exact: true }).evaluate((e) => (e as HTMLElement).offsetWidth);
+    await ui.screenshot({ path: shot(`ui-bar-${width}.png`) });
+  }
+  expect([labels[980] === 0, labels[1241]! > 0]).toEqual([true, true]);
   await resize(w!, h!);
-}, 30_000);
+  ui.once('dialog', (d) => void d.accept().catch(() => undefined));
+  await ui.getByRole('button', { name: '删除账号' }).click();
+  await ui.getByLabel('当前账号', { exact: true }).waitFor({ state: 'detached' });
+}, 60_000);
 
-it('从库里选的变量：下面的说明随所选的库和参数变化，可以展开看全部选项', async () => {
+it('从库里选的变量：下面的说明默认收起，展开后随所选的库和参数变化，可以看全部选项', async () => {
+  const layer = await layerPage(app);
   const scheme = ui.getByLabel('当前方案', { exact: true });
   const before = await scheme.inputValue();
   await scheme.selectOption({ label: '子流程' });
-  await ui.getByRole('tab', { name: '面板', exact: true }).click();
+  await expect.poll(() => scheme.locator('option:checked').textContent()).toBe('子流程'); // 切换完再点，不然点的是旧方案的页面
   const notes = ui.getByLabel('模式的说明', { exact: true });
-  const both = (text: string) => expect.poll(() => notes.allInnerTexts()).toEqual([text, text]); // 变量列表和操作面板
-  expect(await ui.getByLabel('包变量 模式', { exact: true }).count()).toBe(0); // 有面板的包，左栏默认收起
+  const both = (text: string) => expect.poll(() => notes.allInnerTexts()).toEqual([text, text]); // 配置页的变量列表和运行页的操作面板
+  await goto('配置');
+  expect(await ui.getByLabel('包变量 模式', { exact: true }).count()).toBe(0); // 有面板的包，变量列表里默认收起
   await ui.getByRole('button', { name: /模式包.*声明的 5 个变量/ }).click();
-  await both('快速：最多等 5 秒。');
+  expect(await notes.count()).toBe(0); // 说明默认收起
+  const about = () => ui.getByRole('button', { name: '「快速」的说明' }).filter({ visible: true }).click();
+  await about();
+  await goto('运行');
+  await about();
+  await both('最多等 5 秒。');
+  await goto('配置');
   await ui.getByLabel('包变量 快速·超时', { exact: true }).fill('8');
-  await both('快速：最多等 8 秒。');
-  // 多选：勾选几个、自己填一个、取消一个，值用逗号连起来存进方案；面板和左栏是同一个值
+  await both('最多等 8 秒。');
+  // 多选：勾选几个、自己填一个、取消一个，值用逗号连起来存进方案；面板和变量列表是同一个值
+  await goto('运行');
   const multi = ui.getByLabel('不要的', { exact: true });
   await multi.click();
   await ui.getByLabel('甲', { exact: true }).check();
@@ -1067,19 +1164,21 @@ it('从库里选的变量：下面的说明随所选的库和参数变化，可�
   await multi.click();
   // 用得上才显示；高级的默认收起
   expect(await ui.getByLabel('深度', { exact: true }).count()).toBe(0);
+  await goto('配置');
   await ui.getByLabel('包变量 模式', { exact: true }).selectOption('模式·完整');
+  await goto('运行');
   await ui.getByLabel('深度', { exact: true }).waitFor();
   expect(await ui.getByLabel('少用', { exact: true }).count()).toBe(0);
   await ui.getByRole('button', { name: '高级', exact: true }).click();
   await ui.getByLabel('少用', { exact: true }).waitFor();
-  await both('完整：每一步都核对。');
-  await ui.getByRole('button', { name: '看全部 2 个选项的说明' }).first().click();
+  await both('每一步都核对。');
+  await ui.getByRole('button', { name: '看全部 2 个选项的说明' }).click();
   await ui.getByRole('listitem').filter({ hasText: '快速：最多等 8 秒。' }).waitFor();
 
   // 术语解释：包声明的术语、变量说明、可选库的说明、应用用语都在里面，可以搜索
   await ui.getByRole('button', { name: '更多', exact: true }).click();
-  await ui.getByRole('menuitem', { name: '术语解释' }).click();
-  const glossary = ui.getByRole('dialog', { name: '术语解释' });
+  await layer.getByRole('menuitem', { name: '术语解释' }).click();
+  const glossary = layer.getByRole('dialog', { name: '术语解释' });
   const terms = () => glossary.locator('dt').allInnerTexts();
   expect(await terms()).toEqual(expect.arrayContaining(['重试', '快速', '完整', '模式', '观察模式']));
   expect(await glossary.locator('section').first().evaluate((e) => e.parentElement!.scrollWidth - e.parentElement!.clientWidth)).toBe(0); // 长说明要换行
@@ -1089,25 +1188,28 @@ it('从库里选的变量：下面的说明随所选的库和参数变化，可�
   await expect.poll(terms).toEqual(['快速']);
   await glossary.getByLabel('搜索术语').fill('没有这个词');
   await glossary.getByText('没有找到「没有这个词」').waitFor();
-  await ui.keyboard.press('Escape');
+  await layer.keyboard.press('Escape');
   await glossary.waitFor({ state: 'hidden' });
 
-  await ui.getByRole('tab', { name: '流程', exact: true }).click();
+  await goto('配置');
   await scheme.selectOption(before);
   await expect.poll(() => scheme.inputValue()).toBe(before); // 浏览器开着时要等它重开完才算切换好
 });
 
-it('看板：面板上显示今天的概况，点开是独立窗口，可按时间和字段筛选、切换分组；不挡页面，可拖动，切标签不关、换方案关掉', async () => {
+it('看板：成绩里显示今天的概况，点开是独立窗口，可按时间和字段筛选、切换分组；不挡页面，可拖动，切页面不关、换方案关掉', async () => {
   const scheme = ui.getByLabel('当前方案', { exact: true });
   const before = await scheme.inputValue();
   await scheme.selectOption({ label: '子流程' });
-  await ui.getByRole('tab', { name: '面板', exact: true }).click();
-  // 面板很长时，按钮也固定在底部，不用滚动
-  await expect.poll(() => ui.getByRole('button', { name: '改回五秒' }).evaluate((b) => {
-    const p = b.closest('.overflow-y-auto')!;
-    const [r, q] = [b.getBoundingClientRect(), p.getBoundingClientRect()];
-    return p.scrollTop === 0 && p.scrollHeight > p.clientHeight && r.top >= q.top && r.bottom <= q.bottom;
-  })).toBe(true);
+  await expect.poll(() => scheme.locator('option:checked').textContent()).toBe('子流程'); // 切换完再点，不然点的是旧方案的页面
+  await goto('运行');
+  // 参数很长时，按钮也固定在下面，不用滚动
+  await expect.poll(async () => {
+    const [button, column] = await Promise.all([ui.getByRole('button', { name: '改回五秒' }).boundingBox(), ui.locator('aside:visible').last().boundingBox()]);
+    return !!button && !!column && button.y + button.height <= column.y + column.height;
+  }).toBe(true);
+  // 四部分：没写放哪的按内容定，默认收起的排在最后
+  expect(await ui.locator('aside:visible').last().getByRole('region').evaluateAll((l) => l.map((e) => e.getAttribute('aria-label')))).toEqual(['设置', '高级', '动态']);
+  expect(await ui.locator('aside:visible').first().getByRole('region').first().getAttribute('aria-label')).toBe('成绩');
   await ui.getByText('下单2单 · 胜率 50.0% · +20').waitFor();
   const open = async () => (await Promise.all([app.waitForEvent('window'), ui.getByRole('button', { name: '查看看板' }).click()]))[0];
   let win = await open();
@@ -1152,54 +1254,81 @@ it('看板：面板上显示今天的概况，点开是独立窗口，可按时�
 
   win = await open();
   await win.getByRole('listitem').getByText('没有信号').waitFor();
-  await ui.getByRole('tab', { name: '流程', exact: true }).click();
+  await goto('配置');
   expect(win.isClosed()).toBe(false);
   await scheme.selectOption(before);
   await expect.poll(() => win.isClosed()).toBe(true);
   await expect.poll(() => scheme.inputValue()).toBe(before);
 });
 
-it('「更多」菜单与网络设置打开时内嵌页面换成原位置的画面，关掉后恢复；连点不乱；期间重开浏览器也不挡住', async () => {
-  const visible = () =>
-    app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().startsWith('about:'))!.contentView.children.at(-1)!.getVisible());
+it('菜单和弹窗画在内嵌页面上面：页面照常显示、画面在动，开关马上看到效果；按 Esc、点外面关闭；窗口变大小、界面重新载入后也一样', async () => {
+  let layer = await layerPage(app);
+  const views = () =>
+    app.evaluate(({ BrowserWindow }) => {
+      const win = BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().startsWith('about:'))!;
+      const [width, height] = win.getContentSize();
+      return { size: { width, height }, list: win.contentView.children.map((v) => ({ layer: (v as Electron.WebContentsView).webContents.getURL() === 'about:blank', visible: v.getVisible(), bounds: v.getBounds() })) };
+    });
+  /** 从下到上：内嵌页面、浮层 */
+  const shown = async () => (await views()).list.map((v) => [v.layer ? '浮层' : '页面', v.visible]);
+  const open = [['页面', true], ['浮层', true]];
+  const closed = [['页面', true], ['浮层', false]];
   // 上一条测试最后切了方案，浏览器可能还在打开，撞上时会报错
   await expect.poll(() => ui.evaluate(() => window.api.openBrowser().then(() => true, () => false)), { timeout: 10_000 }).toBe(true);
-  expect(await visible()).toBe(true);
+  expect(await shown()).toEqual(closed);
+
   const more = ui.getByRole('button', { name: '更多', exact: true });
-  const snapshot = ui.getByAltText('页面画面（暂停显示）');
-  // 画面 300 毫秒内截不出来就直接让开（不垫画面），慢机器上会碰到：重开菜单再试
-  await expect.poll(async () => {
-    await more.click();
-    await expect.poll(visible).toBe(false);
-    if (await snapshot.count()) return true;
-    await ui.keyboard.press('Escape');
-    await expect.poll(visible).toBe(true);
-    return false;
-  }).toBe(true);
-  await ui.getByText('反检测', { exact: true }).waitFor();
-  const bounds = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().startsWith('about:'))!.contentView.children.at(-1)!.getBounds());
-  await expect.poll(() => snapshot.boundingBox()).toEqual(bounds);
-  await ui.screenshot({ path: join(tmpdir(), 'ui-more-menu.png') });
-  await ui.keyboard.press('Escape');
-  await expect.poll(visible).toBe(true);
-  expect(await snapshot.count()).toBe(0);
-
-  // 连点：最后是关着的，页面要在；再点一次是开着的，页面要让开
-  for (let i = 0; i < 10; i++) await more.click({ delay: 0 });
-  await ui.waitForTimeout(600);
-  expect(await visible()).toBe(true);
-  expect(await snapshot.count()).toBe(0);
+  const menu = () => layer.getByRole('menu', { name: '更多' });
   await more.click();
-  await expect.poll(visible).toBe(false);
-  await ui.keyboard.press('Escape');
-  await expect.poll(visible).toBe(true);
+  await menu().waitFor();
+  await expect.poll(shown).toEqual(open);
+  const button = (await more.boundingBox())!;
+  const box = (await menu().boundingBox())!;
+  expect(Math.abs(box.x + box.width - (button.x + button.width))).toBeLessThanOrEqual(1); // 右边对齐按钮
+  await layer.screenshot({ path: shot('ui-more-menu.png') });
 
-  await ui.getByRole('button', { name: '网络', exact: true }).click();
-  await expect.poll(visible).toBe(false);
+  // 菜单开着时页面没有停：开关一拨，标记框就没了
+  const page = await viewPage();
+  const frames = () => page.evaluate(() => new Promise<number>((r) => { let n = 0; const next = () => (++n, requestAnimationFrame(next)); next(); setTimeout(() => r(n), 500); }));
+  expect(await frames()).toBeGreaterThan(5);
+  const markers = layer.getByRole('switch', { name: '标记框显示' });
+  await markers.click();
+  await expect.poll(() => page.locator('page-overlay').count()).toBe(0);
+  await markers.click();
+  await expect.poll(() => page.locator('page-overlay').count()).toBe(1);
+
+  await layer.mouse.click(5, 400);
+  await expect.poll(shown).toEqual(closed);
+  await browserMenu();
+  await layer.getByRole('button', { name: '网络设置' }).click();
+  await layer.getByRole('dialog', { name: '网络' }).waitFor();
+  // 弹窗开着时重开浏览器：新的页面仍在弹窗下面
+  await ui.evaluate(() => window.api.closeBrowser());
   await ui.evaluate(() => window.api.openBrowser());
-  expect(await visible()).toBe(false);
-  await ui.keyboard.press('Escape');
-  await expect.poll(visible).toBe(true);
+  expect(await shown()).toEqual(open);
+  await layer.keyboard.press('Escape');
+  await expect.poll(shown).toEqual(closed);
+
+  // 连着开关：最后是关着的，浮层不能留在上面挡住点击
+  for (let i = 0; i < 5; i++) {
+    await more.click();
+    await layer.keyboard.press('Escape');
+  }
+  await expect.poll(shown).toEqual(closed);
+
+  const size = (await views()).size as { width: number; height: number };
+  await app.evaluate(({ BrowserWindow }, s) => BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().startsWith('about:'))!.setContentSize(s.width - 80, s.height - 60), size);
+  await expect.poll(async () => { const v = await views(); const b = v.list.at(-1)!.bounds; return b.width === v.size.width && b.height === v.size.height && b.width !== size.width; }).toBe(true);
+  await app.evaluate(({ BrowserWindow }, s) => BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().startsWith('about:'))!.setContentSize(s.width, s.height), size);
+
+  await ui.reload();
+  await more.waitFor();
+  layer = await layerPage(app);
+  await more.click();
+  await menu().waitFor();
+  await expect.poll(shown).toEqual(open);
+  await layer.keyboard.press('Escape');
+  await expect.poll(shown).toEqual(closed);
   await ui.evaluate(() => window.api.closeBrowser());
 }, 60_000);
 

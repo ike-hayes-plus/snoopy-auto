@@ -19,7 +19,7 @@ A scheme is a JSON file. You can have tools like Claude, ChatGPT or Cursor write
 
    It checks the format, whether referenced components / flows / scripts exist, whether sub-flows call each other in a loop, and whether components have selectors. If there are errors, paste the output back to the AI verbatim and have it fix them. If the scheme references packs already on this machine, add `--packs <data dir>/packs`. Exit codes: 0 no errors, 1 errors found, 2 the file can't be read or doesn't match the format.
 4. In the app, use "Manage → Import". If the scheme contains scripts or page expressions, they are listed for you to confirm; take a look before importing.
-5. Open the browser and go to each page, and check that each component's markers land on the right element. For any that don't, expand it in the left panel and click "Re-pick". Selectors are guessed by the AI from the HTML, and the rendered page may differ. Do a first run with "Observe mode" on.
+5. Open the browser and go to each page, and check that each component's markers land on the right element. For any that don't, expand it on the Setup page and click "Re-pick". Selectors are guessed by the AI from the HTML, and the rendered page may differ. Do a first run with "Observe mode" on.
 6. You can also skip importing and run it straight from the command line: `pnpm run-scheme scheme.json --headed`. If it fails, paste the reason for the failed step from `report/report.json` back to the AI.
 
 ## File structure

@@ -172,12 +172,16 @@ export function desktopIdentity(userAgent: string, chromeVersion: string, os: De
   };
 }
 
+/** 实际模拟的设置：viewport 为页面真正的大小，device 为所选机型的 */
+export type EmulatedSettings = BrowserSettings & { device?: BrowserSettings['viewport'] };
+
 /**
  * H5 模式下按所选机型（视口尺寸）给出身份与像素比；自定义尺寸、自适应、桌面尺寸按默认 iPhone。
+ * device 为机型的尺寸：视口比机型的屏幕矮时（页面高度跟着窗口走）按它认机型。
  * chromeVersion 为实际浏览器内核版本（如 156.0.8078.129），用于 Android Chrome 的 UA 与 Client Hints。
  */
-export function mobileProfile(settings: Pick<BrowserSettings, 'viewport' | 'responsive'>, chromeVersion: string): MobileProfile {
-  const { width, height } = settings.viewport;
+export function mobileProfile(settings: Pick<EmulatedSettings, 'viewport' | 'responsive' | 'device'>, chromeVersion: string): MobileProfile {
+  const { width, height } = settings.device ?? settings.viewport;
   const preset = settings.responsive ? undefined : DEVICE_PRESETS.find((p) => p.w === width && p.h === height)?.mobile;
   const { kind, deviceScaleFactor } = preset ?? IPHONE;
   // 没对上机型（自定义、自适应、桌面尺寸）时按默认 iPhone 15 Pro 的屏幕

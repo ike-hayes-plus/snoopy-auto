@@ -30,6 +30,8 @@ export const DashboardSchema = z.object({
   /** 必须分开看的字段（如模拟与实盘）；第一个值为默认。字段为空的记录算“没有决定” */
   split: z.object({ field: z.string(), values: z.array(z.string()).min(1) }),
   filters: z.array(z.object({ field: z.string(), label: z.string() })).default([]),
+  /** 同一个东西前后叫法可能不同的字段（如名称随界面语言变）：by 这些字段都相同的算同一个，统一用最近一次的叫法 */
+  latestNames: z.array(z.object({ field: z.string(), by: z.array(z.string()).min(1) })).default([]),
   /**
    * 分组对比；list 为数组字段时，统计其中的每一项（输赢与投入取每一项里的同名字段）。field 可以是点分路径，names 把值换成显示的叫法。
    * where：只统计这些字段都等于所给值的记录。
@@ -145,7 +147,25 @@ function ratioBin(r: Row, { of, per, sides, bins }: Ratio): string {
   return binNames(bins)[bins.filter((x) => ratio >= x).length]!;
 }
 
-export function dashboardStats(rows: Row[], spec: Dashboard, q: DashboardQuery): DashboardStats {
+/** 按 latestNames 统一叫法；编号不全或没有名称的保持原样 */
+function withLatestNames(rows: Row[], { latestNames, time }: Dashboard): Row[] {
+  return latestNames.reduce((list, { field, by }) => {
+    const idOf = (r: Row) => (by.every((k) => valueKey(r[k])) ? JSON.stringify(by.map((k) => valueKey(r[k]))) : '');
+    const latest = new Map<string, { at: number; name: unknown }>();
+    list.forEach((r, i) => {
+      const at = time ? Number(r[time]) || 0 : i;
+      const id = idOf(r);
+      if (id && valueKey(r[field]) && at >= (latest.get(id)?.at ?? -Infinity)) latest.set(id, { at, name: r[field] });
+    });
+    return list.map((r) => {
+      const name = latest.get(idOf(r))?.name;
+      return name === undefined || name === r[field] ? r : { ...r, [field]: name };
+    });
+  }, rows);
+}
+
+export function dashboardStats(records: Row[], spec: Dashboard, q: DashboardQuery): DashboardStats {
+  const rows = withLatestNames(records, spec);
   const num = (r: Row, field: string) => (isNum(r[field]) ? (r[field] as number) : 0);
   const sum = (list: Row[], field: string) => list.reduce((a, r) => a + num(r, field), 0);
   const settledOf = (list: Row[]) => list.filter((r) => num(r, spec.amount) > 0 && isNum(r[spec.value]));

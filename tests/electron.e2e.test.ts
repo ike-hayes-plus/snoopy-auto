@@ -17,6 +17,7 @@ import { demoConfig } from './fixtures/demo-config';
 import { PAGE, SW } from './fixtures/fingerprint-page';
 import { startFixtures, type FixtureServers } from './fixtures/server';
 import { appEnv } from './helpers/app-env';
+import { layerPage } from './helpers/layer';
 
 let fx: FixtureServers;
 let app: ElectronApplication;
@@ -46,6 +47,7 @@ afterAll(async () => {
 it('内置浏览器（H5 模拟 + 缩放显示）跑通 iframe canvas 流程', async () => {
   const config = demoConfig(fx.host);
   config.browser.url = '{{host}}/index.html';
+  config.browser.fitHeight = false;
   await ui.evaluate(async (c) => {
     const s = (window as any).api;
     await s.saveConfig(c);
@@ -84,7 +86,7 @@ it('内置浏览器（H5 模拟 + 缩放显示）跑通 iframe canvas 流程', a
 
 it.each(['h5', 'web'] as const)('内置浏览器开反检测（拟人输入 + 缩放显示，%s 模式）跑通主流程', async (pageMode) => {
   const base = demoConfig(fx.host);
-  const config = { ...base, browser: { ...base.browser, url: '{{host}}/index.html', pageMode, antiDetect: true } };
+  const config = { ...base, browser: { ...base.browser, url: '{{host}}/index.html', pageMode, fitHeight: false, antiDetect: true } };
   await ui.evaluate(async (c) => {
     const s = (window as any).api;
     await s.closeBrowser();
@@ -121,8 +123,9 @@ it('内置浏览器 Web 模式（鼠标点击 + 缩放显示）', async () => {
   const logs: LogEntry[] = await ui.evaluate(() => (window as any).logs);
   expect(state.error, logs.map((l) => l.message).join('\n')).toBeUndefined();
   expect(state.stepStatuses).toMatchObject({ s7: 'done', s8: 'done' });
-  const bounds = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().startsWith('about:'))!.contentView.children[0]!.getBounds());
-  expect(bounds.width).toBe(640);
+  // 配置是直接存的，界面还按原来的机型留位置，运行中上报的区域会盖掉前面设的：再设一次
+  await ui.evaluate(() => (window as any).api.setViewArea({ x: 400, y: 80, width: 640, height: 600 }));
+  await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().startsWith('about:'))!.contentView.children[0]!.getBounds().width)).toBe(640);
   await saveWindowShot('electron-web.png');
 }, 60_000);
 
@@ -303,13 +306,46 @@ it('内置浏览器：跨域 iframe 里的尺寸正确，流程点击落在目�
   expect(Math.max(Math.abs(x - 110), Math.abs(y - 460))).toBeLessThanOrEqual(6);
 }, 60_000);
 
+it('页面高度跟着窗口走：按 100% 显示、机型不变；流程运行中不变，跑完再跟上', async () => {
+  const base = demoConfig(fx.host);
+  const wait = FlowSchema.parse({ id: 'wait', name: '等', steps: [{ id: 'w', type: 'wait', timeoutMs: 8000, condition: { kind: 'script', expression: '(window.since ??= Date.now()) + 4000 < Date.now()' } }] });
+  await ui.evaluate(async (c) => {
+    const s = (window as any).api;
+    await s.saveConfig(c);
+    await s.openBrowser();
+  }, { ...base, flows: [wait], browser: { ...base.browser, antiDetect: true, viewport: { width: 360, height: 800 }, url: `${fx.host}/index.html` } });
+  const area = (height: number) => ui.evaluate((h) => (window as any).api.setViewArea({ x: 400, y: 52, width: 640, height: h }), height);
+  const now = () =>
+    app.evaluate(async ({ BrowserWindow }) => {
+      const view = BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().startsWith('about:'))!.contentView.children[0] as Electron.WebContentsView;
+      const { width, height } = view.getBounds();
+      return { bounds: [width, height], page: await view.webContents.executeJavaScript('[innerWidth, innerHeight]'), screen: await view.webContents.executeJavaScript('[screen.width, screen.height]'), android: /Android/.test(await view.webContents.executeJavaScript('navigator.userAgent')) };
+    });
+  const at = (height: number, shown = height) => ({ bounds: [Math.round((360 * shown) / height), shown], page: [360, height], screen: [360, 800], android: true });
+  await area(700);
+  await expect.poll(now).toEqual(at(700));
+  await area(900);
+  await expect.poll(now).toEqual(at(800));
+  await area(700);
+  await expect.poll(now).toEqual(at(700));
+  await ui.evaluate(() => (window as any).api.runFlow('wait'));
+  await area(760);
+  await new Promise((r) => setTimeout(r, 300));
+  expect(await now()).toEqual(at(700));
+  await area(560); // 放不下才缩小，页面自己的大小不变
+  await expect.poll(now).toEqual(at(700, 560));
+  await area(760);
+  expect((await waitIdle()).error).toBeUndefined();
+  await expect.poll(now).toEqual(at(760));
+}, 60_000);
+
 it('内置浏览器缩小显示时，画面和预留的位置一样大，不会在右边、底部多出一条', async () => {
   const base = demoConfig(fx.host);
   await ui.evaluate(async (c) => {
     const s = (window as any).api;
     await s.saveConfig(c);
     await s.openBrowser();
-  }, { ...base, browser: { ...base.browser, responsive: false, viewport: { width: 390, height: 1400 }, url: `${fx.host}/index.html` } });
+  }, { ...base, browser: { ...base.browser, responsive: false, fitHeight: false, viewport: { width: 390, height: 1400 }, url: `${fx.host}/index.html` } });
   const sizes = () =>
     app.evaluate(async ({ BrowserWindow }) => {
       const view = BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().startsWith('about:'))!.contentView.children[0] as Electron.WebContentsView;
@@ -320,7 +356,10 @@ it('内置浏览器缩小显示时，画面和预留的位置一样大，不会�
   await expect.poll(async () => (await sizes()).bounds[1]).toBeLessThan(1400);
   const s = await sizes();
   expect(s.page).toEqual([390, 1400]);
-  expect(s.shot).toEqual(s.bounds);
+  // 高分屏上截图按屏幕倍数放大
+  const scale = s.shot[0]! / s.bounds[0]!;
+  expect([1, await app.evaluate(({ screen }) => screen.getPrimaryDisplay().scaleFactor)]).toContain(scale);
+  expect(s.shot).toEqual(s.bounds.map((x) => x * scale));
 }, 60_000);
 
 it('「返回上一页」：第一页不能返回；站内跳转与弹窗转到当前页后都能返回', async () => {
@@ -457,16 +496,18 @@ it('英文界面：新数据目录下主界面、「更多」菜单、管理对�
   });
   try {
     const w = await en.firstWindow();
-    const chinese = async () => [...new Set((await w.locator('body').innerText()).match(/[\u4e00-\u9fff]+/g) ?? [])];
+    const layer = await layerPage(en);
+    const chinese = async (page = w) => [...new Set((await page.locator('body').innerText()).match(/[\u4e00-\u9fff]+/g) ?? [])];
     await w.getByRole('button', { name: 'More' }).waitFor();
     expect(await chinese()).toEqual([]);
     await w.getByRole('button', { name: 'More' }).click();
     // 切换语言的菜单项故意两种语言都写
-    expect((await chinese()).filter((s) => s !== '语言')).toEqual([]);
-    await w.keyboard.press('Escape');
+    await layer.getByRole('menu').waitFor();
+    expect((await chinese(layer)).filter((s) => s !== '语言')).toEqual([]);
+    await layer.keyboard.press('Escape');
     await w.getByRole('button', { name: 'Manage' }).click();
-    await w.getByText('All packs', { exact: true }).waitFor();
-    expect(await chinese()).toEqual([]);
+    await layer.getByText('All packs', { exact: true }).waitFor();
+    expect(await chinese(layer)).toEqual([]);
   } finally {
     await en.close();
   }

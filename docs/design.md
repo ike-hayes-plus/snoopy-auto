@@ -21,13 +21,13 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
 
 - **主界面来源校验**：调用必须来自主窗口的顶层页面，而且页面地址是应用自己的界面。
 - **禁止主窗口跳转**：Electron 默认会打开拖进窗口的文件或链接，预加载脚本会对新页面同样生效，所以必须禁止主窗口跳到别处。
-- **日志**：主进程合并后每 100ms 批量推送界面（`debug` 级别不推送，只写文件；命令行也不打印），同时同步写入 `logs/YYYY-MM-DD.log`。只保留 14 天；单日超过 100MB 后当天不再写入文件；写入失败只提示一次，不影响运行。执行器只依赖 Playwright `Page`，两种浏览器共用同一套执行逻辑。 界面打开后主进程没接住的异常也写进日志（调用位置只写文件）并继续运行，不弹 Electron 默认的错误框：没人点会卡住整个主进程。
+- **日志**：主进程合并后每 100ms 批量推送界面（一批最多 1000 条，界面也只留这么多，单独存在 `src/lib/log-store.ts`，不进界面总状态，免得每来一批整个界面都重画；`debug` 级别不推送，只写文件；命令行也不打印），同时同步写入 `logs/YYYY-MM-DD.log`。只保留 14 天；单日写到 20MB 就换名为 `YYYY-MM-DD.1.log` 再接着写（旧的 `.1` 被替换），全部超过 200MB 时从最旧的删起，所以最新的日志总在；写入失败只提示一次，不影响运行。执行器只依赖 Playwright `Page`，两种浏览器共用同一套执行逻辑。 界面打开后主进程没接住的异常也写进日志（调用位置只写文件）并继续运行，不弹 Electron 默认的错误框：没人点会卡住整个主进程。
 - **外部 Chrome 的窗口**（`core/browser/page-watch.ts`）：网站要开新窗口时在原页面打开，与内置浏览器一致（`WorkerMask.takePopup` 在新窗口发出请求前关掉它，免得一次性地址被用掉；先开空白窗口再换地址的也一样）；自己往空白窗口里写内容、提交表单打开的照常打开，它的去向（只记主机与路径）和网页卡住写进日志。网页卡住又注册了 `beforeunload` 时，挂着调试连接的 Chrome 会一直等它答复，点 ✕ 关不掉；「关闭浏览器」由浏览器进程关，不受影响。
 
 ## 2. 浏览器
 
-- **内置浏览器**：窗口中央的 Electron `WebContentsView`。Playwright 经本进程远程调试端口连接（随机端口、仅 127.0.0.1），按 CDP targetId 找到该页面。无需额外下载浏览器。
-  - H5 模式经 CDP 模拟移动设备（触摸、iPhone UA、DPR 3），并按中央区域等比缩放显示。
+- **内置浏览器**：窗口左边的 Electron `WebContentsView`。Playwright 经本进程远程调试端口连接（随机端口、仅 127.0.0.1），按 CDP targetId 找到该页面。无需额外下载浏览器。
+  - H5 模式经 CDP 模拟移动设备（触摸、iPhone UA、DPR 3）。竖屏机型默认页面高度跟着画面区域走、按 100% 显示（`browser.fitHeight`，`shared/page-fit.ts`），认机型、报屏幕仍用机型的尺寸；流程运行中沿用已有的高度，免得重新排版后点错位置。关掉时按机型的完整高度等比缩小。
   - CDP 输入坐标按缩放后的视图像素解释，点击时乘以显示缩放比。
   - 关闭后台节流：窗口被遮挡或最小化时，页面定时器照常运行。
   - 存储分区按方案隔离（`persist:scheme-<方案id>`）。
@@ -60,7 +60,7 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
 - 两种浏览器都加 `--disable-site-isolation-trials`，让跨站 iframe 与页面同进程：否则 Chrome 会对另一个进程里的 iframe 多除一次像素比，里面的尺寸变成三分之一，触摸也点偏；Web 模式下里面的 `screen` 会露出电脑真实的屏幕，与外层页面对不上。
 - 外部 Chrome 的窗口正好包住页面（`ChromeSession.newWindow`）：先在不模拟尺寸的空白页量出窗口里能放多大，放不下时（手机竖屏比笔记本屏幕高）整体缩小显示，由 `WorkerMask` 给每个页面的尺寸模拟加上 `scale`，网页看到的尺寸不变，点击坐标乘以 `pointerScale`。普通窗口最窄 500，H5 模式改用弹出式窗口，地址栏只读、没有标签栏。
 - 打开外部 Chrome 时和应用并排（`Placement`、`besideChrome`）：浏览器在工作区左上角、撑满高度后再量缩放，应用占右边剩下的；给应用留出最小宽度后页面要缩到 0.6 以下的不并排。每次打开摆一次，换回内置浏览器时没挪过的放回原位。
-- 分析模式的收集页（`openSide`）在外部 Chrome 里是隐藏页面（`Target.createTarget` 的 `hidden`）：没有窗口和标签，身份、登录、代理与主页面相同，画面照常刷新。Chrome 把它的类型报成 `other`，`WorkerMask` 改成 `page` 后 Playwright 才接管。
+- 分析模式的收集页（`openSide`）在外部 Chrome 里，Mac 上是隐藏页面（`Target.createTarget` 的 `hidden`）；Windows 上隐藏页面一帧都不画，改用最小化的窗口。隐藏页面：没有窗口和标签，身份、登录、代理与主页面相同，画面照常刷新。Chrome 把它的类型报成 `other`，`WorkerMask` 改成 `page` 后 Playwright 才接管。
 - DOM 组件、Canvas 区域、脚本条件都可配置 `framePath`（从外到内每层 iframe 的选择器），支持多层、跨域 iframe。
 - 不使用 Playwright `boundingBox`：它对 iframe 内元素漏算了 iframe 的边框与内边距。改为逐层累加 iframe 内容区原点。
 - 遮挡检测从顶层文档逐层向内做命中测试，外层弹窗盖住 iframe 也能识别。
@@ -145,7 +145,7 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
 - 运行前 `loginProblem()` 检查：这次会执行到的步骤引用了 `perAccount` 变量而当前账号没填，就拦下。
 - `config.accounts`：每个账号是一组按变量 id 的取值覆盖（非空才覆盖）；`enabled` 只表示参与自动换号。主进程用 `effectiveConfig()` 生成覆盖后的配置，交给执行器、标记层、会话保持和打开网址使用；配置与账号不变时返回同一对象，执行器不会误判为“配置已更新”。
 - 当前账号：浏览器开着时为会话所属账号；打开时还没有账号则为 `schemeLogin` 的账号（用的是同一份登录状态），没有就为空。浏览器关着时为界面选择的账号（`activeAccountId`）。
-- 会话隔离：内置浏览器的分区为 `persist:scheme-<方案id>-<账号id>`，未配置账号、或账号带 `schemeLogin` 时为 `persist:scheme-<方案id>`。会话 Cookie 与主页面的 sessionStorage 不随分区落盘，由 `LoginState` 跟着记、加密存到 `logins/`，打开时放回（每个来源只放一次，网站退出登录后刷新不会又被放回）；删除方案、清除网站数据时一并删除。外部 Chrome 每次都是新上下文。
+- 会话隔离：内置浏览器的分区为 `persist:scheme-<方案id>-<账号id>`，未配置账号、或账号带 `schemeLogin` 时为 `persist:scheme-<方案id>`。外部 Chrome 每次都是新上下文。两种浏览器共用一份登录：`LoginState`（`core/browser/login-state.ts`）按分区名跟着记 Cookie、主页面的 localStorage 与 sessionStorage，加密存到 `logins/`，打开时放回（每个来源只放一次，网站退出登录后刷新不会又被放回）。内置浏览器的分区自己存着有期限的 Cookie 与 localStorage，平时只补会话 Cookie 与 sessionStorage；上次用的是外部 Chrome 时以它的为准，整个换掉。关闭时先存登录再关浏览器；删除方案、清除网站数据时一并删除。
 - 换会话（`replaceSession`）：手动切换和自动换号共用。先停会话保持、卸下页面级功能、清空运行数据、关闭旧会话，再用新账号的分区打开，并打开起始网址。不停止执行器；期间页面关闭事件不触发“浏览器已关闭”。执行器的 `ctx.page / scripts / data` 都是取值函数，自动指向新会话。
 - 自动换号（`unattended.autoSwitchAccount`，默认关）：规则动作为 `nextAccount` 时，当前账号加入本次运行的“用尽”集合，按配置顺序找下一个启用且未用尽的账号，调用 `switchAccount`，随后把 `ctx.config` 换成新账号的配置，从恢复起点继续。连续恢复计数清零；都用尽则中止。未开启时这类规则按 `restart` 处理，并提示一次。
 
@@ -187,7 +187,7 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
   - 同一文档内用通道 kit 里的标记防止重复执行（不留全局）。
 - **立即执行一次**：用 `evaluate`，返回值写日志或存为运行数据，出错则步骤失败。
 - **作用范围**：仅顶层页面，或包括所有 iframe。
-- 弹窗、菜单打开期间隐藏内嵌页面视图，因为原生视图总在界面之上，会挡住它们。隐藏前先截下画面垫在原位置（`src/lib/hide-page.ts`），看起来页面一直都在。
+- 菜单和弹窗画在浮层里：内嵌页面是原生视图，总画在界面之上，界面里的浮动内容会被它挡住。所以主窗口最上面另有一个透明视图（`electron/layer.ts`），顺序从下到上是界面、内嵌页面、浮层；菜单和弹窗用 portal 画进去（`src/components/Layer.tsx` 的 `Modal`、`Popover`），只盖住重叠的部分，页面照常显示。一个都没开时浮层不显示，不挡点击。新加的菜单、弹窗也用这两个组件。
 - 循环的一轮至少 100 毫秒：一轮里的步骤可能全都立即完成或跳过，不隔开会让主进程空转，界面卡死。
 
 ## 7.1 计算脚本
@@ -266,7 +266,7 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
   secret.key            加密密码用的密钥（首次使用时生成，仅本人可读）
   datasets/<id>/        方案的数据集；datasets/pack-<包id>/ 为包的数据集
   screenshots/<id>/     失败截图
-  logs/YYYY-MM-DD.log   执行日志（所有方案共用，保留 14 天）
+  logs/YYYY-MM-DD.log   执行日志（所有方案共用，保留 14 天、总共不超过 200MB）
   ```
 
 - **写入安全**：原子写（临时文件 + rename）。文件损坏或格式不符时先备份为 `<文件名>.invalid-<时间>.json` 再用默认配置，不直接覆盖；`app.json` 损坏时备份后按 `schemes/` 目录重建。
@@ -340,24 +340,28 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
 
 ```
 Panel = { title,
-          dashboard?: { dataset, value, amount, expected?, variance?, time?, bonus?, reason?, split, filters?, groups?（可按两边相差的倍数分段）, columns?（field 可为点分路径，items 取子字段连成一格，missing 为取不到值时的文字）, title?, note?, unit?, acted? },
-          sections: [{ title, collapsed?, controls?: [变量名],
-                       readouts?: [{ label, data: 运行数据名, fields: [字段路径], big?: 大字显示, grid?: 多列显示 }],
+          dashboard?: { dataset, value, amount, expected?, variance?, time?, bonus?, reason?, split, filters?, latestNames?（按编号统一前后不同的叫法）, groups?（可按两边相差的倍数分段）, columns?（field 可为点分路径，items 取子字段连成一格，missing 为取不到值时的文字）, title?, note?, unit?, acted? },
+          sections: [{ title, area?: status | params | result | advanced, summary?: { data, text: '{字段} · {字段}', empty? }, collapsed?, controls?: [变量名],
+                       readouts?: [{ label, data: 运行数据名, fields: [字段路径], big?: 大字显示, grid?: 多列显示, tile?: 短值排成一行, signed?: 输赢上色, bare?: 不带字段名, when?: 这个字段为真才显示 }],
                        paramsOf?: 选库变量名,
                        stats?: { dataset, value?, label?, groupBy?, filter?, chart? } }],
           actions?: [{ label, runScript?, setVariable? }] }
 ```
 
-- 看板（`shared/dashboard.ts`、`Dashboard.tsx`）：包只声明数据集的哪些字段是输赢、投入、预期、时间，统计由工具在主进程对全部记录算。面板顶部是今天的概况，点开是独立窗口（可拖动、缩放，开着时内嵌页面照常显示，换方案时关掉）：筛选、汇总、实际与预期的累计曲线、分组对比、没参与的理由、最近明细（可只看参与的或没参与的）。`split` 的各个值（如模拟与实盘）永远分开统计。`bonus` 是输赢以外的所得（如返利），单独列出，也列出合计。
+- 看板（`shared/dashboard.ts`、`Dashboard.tsx`）：包只声明数据集的哪些字段是输赢、投入、预期、时间，统计由工具在主进程对全部记录算。运行页的「成绩」里是今天的概况，点开是独立窗口（可拖动、缩放，开着时内嵌页面照常显示，换方案时关掉）：筛选、汇总、实际与预期的累计曲线、分组对比、没参与的理由、最近明细（可只看参与的或没参与的）。`split` 的各个值（如模拟与实盘）永远分开统计。`bonus` 是输赢以外的所得（如返利），单独列出，也列出合计。
 - 分析模式（`shared/research.ts`、`core/research/`、`ResearchBody.tsx`）：包用 `research` 声明从哪些 WebSocket 消息取数据、怎么解析、怎么判断在不在收集的页面、怎么走一遍页面、怎么评分。只读旁听（Playwright 的 `websocket` 事件，不包页面的 WebSocket、不发消息）。
   - 在单独的隐藏页面里收集，和流程同时进行。地址由包的 `link` 脚本从主页面取，用同一个登录会话直接打开（`BrowserSession.openSide`，与主页面共用一条调试连接，身份一致）；不注入包的页面脚本，免得它们改写运行数据。主页面还没进去时：流程在跑就等，没有流程在跑就运行方案当前的流程，一进去立刻停，这一段一律按观察模式执行（`forceObserve`）。隐藏页面一打开主页面就失效的，关掉它，流程结束前不再收集。主页面换账号、崩溃恢复、关闭时隐藏页面一起关，开关还开着就重新打开。
   - 数据存 `research/名称.db`（SQLite），不设上限：`sources` 来源 → `series` 序列 → `items` 条目。消息给的是整条序列，接得上只补新增的，接不上算新的一条，所以重复收到不会重复存。
   - 自己的记录（`research.records` 指定的数据集）也进同一个库，和分析模式开没开无关，数据集一变就同步。条目不管从哪看到都只存一份：同一来源、时间对得上、走势一致的并到同一条序列，只补细节；自己的记录单独存在 `records`，指向对应的条目。看板里自己的记录和同一方案在收集数据上的成绩并排比，不混在一起算。
+  - 运行页的「分析」一行只数正在收集的那个厂商；看板的「分析」里列出每个厂商各有多少、各类型几个来源。
   - `research.kinds` 按名称给来源分类型，查询时现算，不存库。默认只比标了 `base` 的（规则相同）；评分脚本拿到类型，派彩规则不同又算不出金额的只给输赢次数。
   - 评分按序列缓存，只算新增、变长和补过细节的；没从头看起的序列不评分；评分代码或参数变了，先把上一版结论存进 `reports` 再全部重算。误差按序列算（同一序列里的输赢互相牵连）。近 3 天的另按 10 分钟一段存在 `slots`（评分脚本返回），范围起点在 3 天内的按每一条的时间算，更早的按序列开始的时间算；订阅时补发的一批同时到，按平常的间隔往前推算时间。
 - 按名称引用变量、运行数据和数据集，不走前缀规则；找不到时面板上显示“未找到”，不列为问题（运行数据运行前不存在是正常的）。`runScript` 是脚本 id，照常加前缀。
-- 运行、停止、观察模式、分析模式只在顶栏，面板不重复放。面板不保存自己的状态。
-- 变量的三种类型（数值、下拉、选库）是通用能力，面板和变量面板共用；值仍是字符串。选库的控件下面显示所选的库的说明（`LibraryNote`，取自代码开头的注释，`{名字}` 换成变量现在的值）。
-- 面板的块可以 `collapsed`（默认收起，点标题展开），放不常用的；变量可以声明 `showWhen: { name, value }`，另一个变量不是这个值时面板上不显示它，值留着。左栏的变量清单里，有面板的包默认收起。
+- 面板在运行页（`RunPage`、`components/run/`），按块的 `area` 分到四部分：只看的（状态、成绩）在左列、挨着画面，要改的（参数、高级）在右列；没写的按内容定（`shared/panel.ts` 的 `areaOf`）：默认收起的算高级，能改的算参数，统计算成绩，只显示数据的算状态。
+- 右列下面的动态是执行日志里关键的那些（`Feed`）。哪条算例行进度由写日志的地方说了算：`LogEntry.brief` 为 null 的不列（没有说明的步骤、跳过、自动关弹窗、截图），其他的用它代替带前缀的原文。只影响动态，日志文件和配置页的执行日志不变。
+- 配置页（`ConfigPage`）放变量、组件、流程和数据。两页都一直挂着，切走只是藏起来（动态和执行日志除外，只画正在看的那页）；画面区域不属于任何一页，切换时不动。
+- 运行、停止、观察模式只在顶栏，分析模式只在「成绩」里，不重复放。面板不保存自己的状态。
+- 变量的三种类型（数值、下拉、选库）是通用能力，面板和变量面板共用；值仍是字符串。选库的控件下面可以展开所选的库的说明（`LibraryNote`，默认收起，取自代码开头的注释，`{名字}` 换成变量现在的值）。
+- 面板的块可以 `collapsed`（默认收起，点标题展开），放不常用的；变量可以声明 `showWhen: { name, value }`，另一个变量不是这个值时面板上不显示它，值留着。配置页的变量清单里，有面板的包默认收起。
 - `paramsOf`：显示所选的库的参数，即名称以“库名去掉该变量的前缀，再加 ·”开头的变量，标签去掉这个前缀（如“模式”选了「模式·快速」，显示「快速·超时」并标为“超时”）。
 - **规则在脚本里执行，面板只改变量**：不开面板、面板出错、直接在变量面板改值，规则都照样生效；回测调用同一份代码，也受同样的约束。

@@ -1,5 +1,5 @@
 /**
- * 界面状态：配置（界面为准，自动保存到主进程）、浏览器/执行器状态、日志、组件就绪状态、采集流程。
+ * 界面状态：配置（界面为准，自动保存到主进程）、浏览器/执行器状态、组件就绪状态、采集流程。
  */
 import { RESEARCH_OFF, type ResearchState } from '../shared/research';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -11,18 +11,11 @@ import type { AppConfig, PackInfo } from '../shared/types';
 import { api, errorText } from './lib/api';
 import { openDashboardWindow } from './lib/dashboard-window';
 import { newDom, newRegion, pathOf } from './lib/factory';
+import { addLogs } from './lib/log-store';
 import { applyRecorded, startRecording } from './lib/recording';
+import { usePage, type Page } from './lib/use-page';
 
 const SAVE_DEBOUNCE_MS = 300;
-
-/** 界面中的日志条目：id 作为列表 key，保留旧条目时不必重渲染 */
-export type UiLog = LogEntry & { id: number };
-let logSeq = 0;
-const appendLogs = (list: UiLog[], entries: LogEntry[]): UiLog[] => {
-  const next = list.concat(entries.map((e) => ({ ...e, id: ++logSeq })));
-  return next.length > MAX_LOGS ? next.slice(-MAX_LOGS) : next;
-};
-const MAX_LOGS = 1000;
 
 /** 当前采集的用途：新建，或回填到已有组件 */
 export type PickTarget =
@@ -57,6 +50,9 @@ interface Store {
   editPack(id: string | null, flowId?: string): Promise<void>;
   /** 界面里的 id 换成执行器、标记层里的 id（编辑包时，包自己的条目在运行时带「包id:」前缀） */
   runtimeId(id: string): string;
+  /** 现在看哪一页：运行 / 配置 */
+  page: Page;
+  setPage(page: Page): void;
   dataDir: string;
   update(mutate: (draft: AppConfig) => void): void;
   /** 立即保存（运行流程、打开浏览器前调用） */
@@ -67,8 +63,6 @@ interface Store {
 
   browser: BrowserState;
   runner: RunnerState;
-  logs: UiLog[];
-  clearLogs(): void;
   /** 运行数据（随浏览器存在，主进程推送） */
   runtimeData: DataEntryView[];
   /** 当前方案的持久数据集（主进程推送） */
@@ -131,7 +125,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [saveError, setSaveError] = useState<string | null>(null);
   const [browser, setBrowser] = useState<BrowserState>({ open: false });
   const [runner, setRunner] = useState<RunnerState>({ status: 'idle', stack: [], stepStatuses: {} });
-  const [logs, setLogs] = useState<UiLog[]>([]);
   const [runtimeData, setRuntimeData] = useState<DataEntryView[]>([]);
   const [datasets, setDatasets] = useState<DatasetInfo[]>([]);
   const [research, setResearch] = useState<ResearchState>(RESEARCH_OFF);
@@ -155,7 +148,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   pickRef.current = pick;
 
   const log = useCallback((level: LogEntry['level'], message: string) => {
-    setLogs((l) => appendLogs(l, [{ time: Date.now(), level, message }]));
+    addLogs([{ time: Date.now(), level, message }]);
   }, []);
 
   const save = useCallback(() => {
@@ -356,7 +349,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     void s.listDatasets().then(setDatasets);
     void s.getResearchState().then(setResearch);
     const offs = [
-      s.onLogs((entries) => setLogs((l) => appendLogs(l, entries))),
+      s.onLogs(addLogs),
       s.onRunnerState(setRunner),
       s.onRuntimeData(setRuntimeData),
       s.onDatasets(setDatasets),
@@ -504,6 +497,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   );
   const runtimeId = useCallback((id: string) => (editingPackId && !packOf(id) ? prefixed(editingPackId, id) : id), [editingPackId]);
 
+  const hasPanel = !!composition?.packs.some((u) => u.pack.panel);
+  const { page, setPage } = usePage(workspace?.activeId, hasPanel, editingPackId);
+
   const value = useMemo<Store | null>(
     () =>
       config &&
@@ -517,6 +513,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         editingPack,
         editPack,
         runtimeId,
+        page,
+        setPage,
         workspace,
         setWorkspace,
         applyScheme,
@@ -531,8 +529,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         saveError,
         browser,
         runner,
-        logs,
-        clearLogs: () => setLogs([]),
         log,
         statuses,
         pick,
@@ -552,7 +548,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         closeScripts,
         run,
       },
-    [config, composition, packs, packLabel, editingPack, editPack, runtimeId, dataDir, update, flush, setObserve, saveError, browser, runner, logs, log, statuses, pick, startPick, cancelPick, editingRegionId, setEditingRegion, focusId, runtimeData, datasets, research, datasetDialog, scriptDialog, openScripts, closeScripts, workspace, applyScheme, dashboard, openDashboard, schemeDialog, run],
+    [config, composition, packs, packLabel, editingPack, editPack, runtimeId, page, setPage, dataDir, update, flush, setObserve, saveError, browser, runner, log, statuses, pick, startPick, cancelPick, editingRegionId, setEditingRegion, focusId, runtimeData, datasets, research, datasetDialog, scriptDialog, openScripts, closeScripts, workspace, applyScheme, dashboard, openDashboard, schemeDialog, run],
   );
 
   if (!value) return <div className="grid h-full place-items-center text-slate-500">{t('正在加载配置…', 'Loading configuration…')}</div>;

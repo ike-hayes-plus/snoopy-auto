@@ -1,23 +1,20 @@
-/** 两栏与中间之间的分隔条：拖动调两栏宽度，双击恢复默认。画在中间区域的边距里，内嵌页面（原生视图）盖不到它 */
+/** 分隔条：拖动调两列宽度，双击恢复默认。view 在画面与左列之间（自适应时才有），columns 在两列之间 */
 import { useRef, type KeyboardEvent, type PointerEvent } from 'react';
 import { t } from '../../shared/i18n';
-import { dragTo, type Side, type Widths } from '../lib/side-widths';
-import { cx } from './ui';
+import { dragColumns, dragView, type Widths } from '../lib/column-widths';
 
-export function Divider({ side, fixed, onChange }: { side: Side; fixed: boolean; onChange(w: Widths | null): void }) {
+export function Divider({ kind, onChange }: { kind: 'view' | 'columns'; onChange(w: Widths | null): void }) {
   const el = useRef<HTMLDivElement>(null);
   const frame = useRef(0);
 
-  /** 当前布局；center 为页面显示占的宽度（中间区域的 flex-basis，不含两边多出来的空白） */
+  /** 从现在的宽度起，拖动 by 像素（往右为正）之后的宽度 */
   const measure = () => {
-    const main = el.current!.parentElement!;
-    const row = main.parentElement!;
-    const width = (e: Element) => e.getBoundingClientRect().width;
-    return {
-      now: { left: width(row.firstElementChild!), right: width(row.lastElementChild!) },
-      total: width(row),
-      center: fixed ? Math.min(width(main), parseFloat(getComputedStyle(main).flexBasis)) : null,
-    };
+    const page = el.current!.parentElement!;
+    const width = (e: Element | null | undefined) => e?.getBoundingClientRect().width ?? 0;
+    const [left, right] = page.querySelectorAll(':scope > aside');
+    const now = { left: width(left), right: width(right) };
+    const view = width(page.parentElement!.querySelector('main'));
+    return (by: number) => (kind === 'columns' ? dragColumns(now.left + by, now) : dragView(now.left - by, now, view));
   };
 
   const down = (e: PointerEvent<HTMLDivElement>) => {
@@ -25,12 +22,11 @@ export function Divider({ side, fixed, onChange }: { side: Side; fixed: boolean;
     e.preventDefault();
     const bar = e.currentTarget;
     bar.setPointerCapture(e.pointerId);
-    const from = measure();
+    const at = measure();
     const start = e.clientX;
     const move = (ev: globalThis.PointerEvent) => {
       cancelAnimationFrame(frame.current);
-      const by = side === 'left' ? ev.clientX - start : start - ev.clientX;
-      frame.current = requestAnimationFrame(() => onChange(dragTo(side, from.now[side] + by, from.now, from.total, from.center)));
+      frame.current = requestAnimationFrame(() => onChange(at(ev.clientX - start)));
     };
     const end = () => {
       bar.removeEventListener('pointermove', move);
@@ -44,8 +40,7 @@ export function Divider({ side, fixed, onChange }: { side: Side; fixed: boolean;
     const dir = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
     if (!dir) return;
     e.preventDefault();
-    const { now, total, center } = measure();
-    onChange(dragTo(side, now[side] + (side === 'left' ? dir : -dir) * 16, now, total, center));
+    onChange(measure()(dir * 16));
   };
 
   return (
@@ -53,18 +48,15 @@ export function Divider({ side, fixed, onChange }: { side: Side; fixed: boolean;
       ref={el}
       role="separator"
       aria-orientation="vertical"
-      aria-label={side === 'left' ? t('调整左栏宽度', 'Resize left panel') : t('调整右栏宽度', 'Resize right panel')}
-      title={t('拖动调整两边宽度，双击恢复默认', 'Drag to resize the side panels; double-click to reset')}
+      aria-label={kind === 'view' ? t('调整画面宽度', 'Resize page view') : t('调整两列宽度', 'Resize columns')}
+      title={t('拖动调整宽度，双击恢复默认', 'Drag to resize; double-click to reset')}
       tabIndex={0}
       onPointerDown={down}
       onDoubleClick={() => onChange(null)}
       onKeyDown={key}
-      className={cx(
-        'group absolute inset-y-0 z-10 flex w-3 cursor-col-resize touch-none items-center justify-center outline-none hover:bg-blue-500/15 focus-visible:bg-blue-500/15 active:bg-blue-500/25',
-        side === 'left' ? 'left-0' : 'right-0',
-      )}
+      className="group flex w-1.5 shrink-0 cursor-col-resize touch-none items-center justify-center bg-[#0a0d14] outline-none hover:bg-blue-500/15 focus-visible:bg-blue-500/15 active:bg-blue-500/25"
     >
-      <span className="h-10 w-1 rounded-full bg-slate-600 transition-colors group-hover:bg-blue-400 group-active:bg-blue-400" />
+      <span className="h-10 w-0.5 rounded-full bg-slate-600 transition-colors group-hover:bg-blue-400 group-active:bg-blue-400" />
     </div>
   );
 }

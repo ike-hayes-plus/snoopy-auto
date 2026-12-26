@@ -92,9 +92,9 @@ export class WorkerMask {
   scale = 1;
   /** 正在量窗口里实际能放多大：这时不模拟尺寸 */
   measuring = false;
-  /** 正在建隐藏页面：Chrome 把它的类型报成 other，改成 page，Playwright 才当页面接管 */
-  expectHidden = false;
-  /** 隐藏页面的会话：没有窗口，Playwright 查、调窗口的命令由这里代答 */
+  /** 正在建收集页，值为 Chrome 会报的类型：隐藏页面报成 other，改成 page，Playwright 才当页面接管 */
+  expectSide: 'other' | 'page' | null = null;
+  /** 收集页的会话：没有窗口，或窗口要一直最小化，Playwright 查、调窗口的命令由这里代答 */
   private readonly windowless = new Set<string>();
   /** 网站开的新窗口，还没打开网页：sessionId → 窗口与发起页面；playwright 为它也在这个会话上拦请求（代理要登录时） */
   private readonly popups = new Map<string, { targetId: string; opener: string; playwright: boolean }>();
@@ -280,8 +280,8 @@ export class WorkerMask {
     if (m.method === 'Fetch.requestPaused') return this.popups.size > 0 && this.onPopupRequest(m);
     if (m.method === 'Target.attachedToTarget') {
       const { sessionId, targetInfo, waitingForDebugger } = m.params as { sessionId: string; targetInfo: TargetInfo; waitingForDebugger: boolean };
-      if (this.expectHidden && targetInfo.type === 'other') {
-        this.expectHidden = false;
+      if (this.expectSide === targetInfo.type && !targetInfo.openerId) {
+        this.expectSide = null;
         targetInfo.type = 'page';
         this.windowless.add(sessionId);
         void this.overrideIdentity('Emulation.setUserAgentOverride', sessionId);

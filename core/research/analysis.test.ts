@@ -69,15 +69,15 @@ it('用流程进去，一进去就停；隐藏页面收消息、走页面、评�
   expect(analysis.forceObserve).toBe(false);
   say('BP');
   say('BPT');
-  await until(() => store.totals().items === 3);
+  await until(() => store.totals('V').items === 3);
   await until(() => store.report({ since: null, vendor: '', source: '', kind: '', part: 'all' }).rows[0]?.acted === 3);
-  expect(analysis.view()).toMatchObject({ on: true, phase: 'collecting', sources: 1, series: 1, items: 3 });
+  expect(analysis.view()).toMatchObject({ on: true, phase: 'collecting', vendor: 'V', sources: 1, series: 1, items: 3 });
   await analysis.stop();
   expect(w.closed).toBe(1);
   expect(w.states.at(-1)).toMatchObject({ on: false, phase: 'off' });
   say('BPTT');
   await pause(700);
-  expect(store.totals().items).toBe(3);
+  expect(store.totals('V').items).toBe(3);
 });
 
 it('主页面已经进去、流程在跑：直接打开隐藏页面，不另起流程；用户运行流程时接着收', async () => {
@@ -92,7 +92,7 @@ it('主页面已经进去、流程在跑：直接打开隐藏页面，不另起�
   w.status = 'running';
   w.in = false; // 流程离开了页面，隐藏页面还在
   say('BP');
-  await until(() => store.totals().items === 2);
+  await until(() => store.totals('V').items === 2);
   await until(() => w.sweeps >= 3);
   expect(w).toMatchObject({ starts: 0, stops: 0, closed: 0 });
 });
@@ -165,13 +165,14 @@ it('主页面自己送来数据：不开隐藏页面、不另起流程，照样�
   w.status = 'running';
   const send = (seq: string, key = '走势') => analysis.feed(key, { vendor: 'W', names: { 7: '七' }, list: [{ code: '7', seq: [...seq].map((c) => [c]), live: true }] });
   send('B');
-  expect(store.totals().items).toBe(0);
+  expect(store.totals('W').items).toBe(0);
   analysis.start();
   send('BPB', '别的');
   send('BP');
   send('BPT');
-  expect(store.totals()).toEqual({ sources: 1, series: 1, items: 3 });
+  expect(store.totals('W')).toEqual({ sources: 1, series: 1, items: 3 });
   await until(() => analysis.view().phase === 'collecting');
+  expect(analysis.view()).toMatchObject({ vendor: 'W', items: 3 }); // 数的是送来数据的那个厂商
   await until(() => store.report({ since: null, vendor: 'W', source: '七', kind: '', part: 'all' }).rows[0]?.acted === 3);
   w.status = 'idle'; // 流程停了，页面还在大厅：接着收，不重新进
   await pause(1200);
@@ -188,4 +189,22 @@ it('没有流程在跑：用流程进去，主页面一送来数据就停住流�
   await until(() => w.stops === 1);
   await until(() => analysis.view().phase === 'collecting');
   expect(w).toMatchObject({ starts: 1, opened: [] });
+});
+
+it('开、关都立刻生效并各写一条日志；还在收尾时又打开，收完接着收集', async () => {
+  const { w, analysis } = setup();
+  w.in = true;
+  analysis.start();
+  await until(() => w.sweeps);
+  const stopped = analysis.stop();
+  expect(analysis.view()).toMatchObject({ on: false, phase: 'off' });
+  expect(w.states.at(-1)).toMatchObject({ on: false });
+  analysis.start();
+  await stopped;
+  const before = w.sweeps;
+  await until(() => w.sweeps > before);
+  expect(analysis.view()).toMatchObject({ on: true, phase: 'collecting' });
+  expect(w.closed).toBe(1);
+  await analysis.stop();
+  expect(w.logs.map((l) => l.slice(0, 7))).toEqual(['分析模式已开启', '分析模式已关闭', '分析模式已开启', '分析模式已关闭']);
 });

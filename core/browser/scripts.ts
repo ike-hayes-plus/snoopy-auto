@@ -133,7 +133,7 @@ export class ScriptHost {
 
   private constructor(
     private readonly page: Page,
-    private readonly onLog: (level: LogLevel, message: string) => void,
+    private readonly onLog: (level: LogLevel, message: string, brief?: string | null) => void,
     private readonly account: string,
   ) {}
 
@@ -141,7 +141,7 @@ export class ScriptHost {
   static async attach(
     page: Page,
     bridge: PageBridge,
-    onLog: (level: LogLevel, message: string) => void,
+    onLog: (level: LogLevel, message: string, brief?: string | null) => void,
     data: RuntimeData | null = null,
     getDatasets: () => Datasets | null = () => null,
     account = '',
@@ -149,7 +149,9 @@ export class ScriptHost {
     const host = new ScriptHost(page, onLog, account);
     bridge.on('log', (_frame, payload) => {
       const p = LogSchema.safeParse(payload);
-      if (p.success) onLog(p.data.level, t(`[脚本「${p.data.script || '未命名'}」] ${p.data.text.slice(0, MAX_LOG)}`, `[Script "${p.data.script || 'Unnamed'}"] ${p.data.text.slice(0, MAX_LOG)}`));
+      if (!p.success) return;
+      const text = p.data.text.slice(0, MAX_LOG);
+      onLog(p.data.level, t(`[脚本「${p.data.script || '未命名'}」] ${text}`, `[Script "${p.data.script || 'Unnamed'}"] ${text}`), text);
     });
     bridge.on('data', (_frame, payload) => host.dataCall(data, payload));
     bridge.on('dataset', (_frame, payload) => host.datasetCall(getDatasets(), payload));

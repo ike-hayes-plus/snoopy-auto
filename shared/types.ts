@@ -107,7 +107,7 @@ export type Variable = z.infer<typeof VariableSchema>;
 
 /**
  * 账号：一组变量值（按变量 id，非空才覆盖），用于同一方案下换着用多套账号密码。每次只用一个。
- * 每个账号的内置浏览器登录状态独立保存；流程中的 {{变量}} 按当前账号取值。
+ * 每个账号的登录状态独立保存；流程中的 {{变量}} 按当前账号取值。
  */
 export const AccountSchema = z.object({
   id,
@@ -523,8 +523,10 @@ export const BrowserSettingsSchema = z.object({
   viewport: z
     .object({ width: z.number().int().positive(), height: z.number().int().positive() })
     .default({ width: 390, height: 844 }),
-  /** 自适应：内置浏览器的视口随中央区域大小变化（外部 Chrome 仍按 viewport） */
+  /** 自适应：内置浏览器的视口随画面区域大小变化（外部 Chrome 仍按 viewport） */
   responsive: z.boolean().default(false),
+  /** 内置浏览器 H5 竖屏：页面高度跟着窗口走、不缩小（最高到 viewport 的高度）；关掉时按完整机型高度，放不下就缩小 */
+  fitHeight: z.boolean().default(true),
   /** 可含 {{变量}} */
   url: z.string().default(''),
   network: NetworkSettingsSchema.prefault({}),
@@ -590,18 +592,26 @@ export type PackRef = AppConfig['packs'][number];
 /** 包 id：小写字母、数字、横线（会拼进条目 id 前缀与目录名） */
 export const PACK_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
 
+/** 运行页的几部分：状态、成绩在左列；参数、高级（不常用，默认收起）在右列 */
+export const PANEL_AREAS = ['status', 'params', 'result', 'advanced'] as const;
+export type PanelArea = (typeof PANEL_AREAS)[number];
+
 /**
  * 操作面板：只组合工具已有的东西。按名称引用变量、运行数据、数据集（找不到时显示“未找到”）；
  * runScript 是脚本 id，照常加包前缀。开始 / 停止作用于方案当前选中的流程
  */
 export const PanelSchema = z.object({
   title: z.string().default(''),
-  /** 看板：面板顶部显示今天的概况，点开看全部 */
+  /** 看板：成绩里显示今天的概况，点开看全部 */
   dashboard: DashboardSchema.optional(),
   sections: z
     .array(
       z.object({
         title: z.string().default(''),
+        /** 放在运行页的哪一部分；不写按内容定（见 shared/panel.ts） */
+        area: z.enum(PANEL_AREAS).optional(),
+        /** 标题右边的一句话：text 里的 {字段路径} 换成运行数据的值，用“ · ”隔开的几段里缺值的那段不显示；没有这个数据时显示 empty */
+        summary: z.object({ data: z.string(), text: z.string(), empty: z.string().default('') }).optional(),
         /** 变量名：按变量类型显示控件，改的是方案里的变量值 */
         controls: z.array(z.string()).default([]),
         /**
@@ -612,8 +622,27 @@ export const PanelSchema = z.object({
         /** 默认折叠，点标题展开：不常用的设置和数据 */
         collapsed: z.boolean().default(false),
         /** 运行数据的字段，实时刷新；fields 为字段路径（点分），空为整个值 */
-        /** big：大字显示，用于要一眼看清的数；grid：名称在上、值在下，按面板宽度排成多列，用于很多个短值 */
-        readouts: z.array(z.object({ label: z.string().default(''), data: z.string(), fields: z.array(z.string()).default([]), big: z.boolean().default(false), grid: z.boolean().default(false) })).default([]),
+        readouts: z
+          .array(
+            z.object({
+              label: z.string().default(''),
+              data: z.string(),
+              fields: z.array(z.string()).default([]),
+              /** 大字显示，用于要一眼看清的数 */
+              big: z.boolean().default(false),
+              /** 名称在上、值在下，按宽度排成多列，用于很多个短值 */
+              grid: z.boolean().default(false),
+              /** 很短的值：名称和值连着写，连着的几个排成一行；label 为名称 */
+              tile: z.boolean().default(false),
+              /** tile 的数是输赢：正的带加号标绿，负的标红 */
+              signed: z.boolean().default(false),
+              /** 只显示值，不带字段名；连着的几个（没有名称和条件的）排成一行 */
+              bare: z.boolean().default(false),
+              /** 这个字段为真才显示（如“暂停”） */
+              when: z.string().default(''),
+            }),
+          )
+          .default([]),
         /** 数据集统计：value 为数值字段（合计、平均、累计曲线），filter / groupBy 同统计页 */
         stats: z
           .object({
@@ -640,6 +669,8 @@ export const PanelSchema = z.object({
     .default([]),
 });
 export type Panel = z.infer<typeof PanelSchema>;
+export type PanelSection = Panel['sections'][number];
+export type PanelReadout = PanelSection['readouts'][number];
 
 /**
  * 包：一组可被多个方案引用的脚本、组件、弹窗规则、变量声明、流程。内容沿用方案的 schema。

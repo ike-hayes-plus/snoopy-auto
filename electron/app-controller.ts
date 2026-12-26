@@ -6,14 +6,14 @@ import { createWriteStream } from 'node:fs';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { SecretBox } from '../core/secrets';
-import { LoginState } from './login-state';
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { basename, join, relative, isAbsolute } from 'node:path';
 import { app, dialog, Notification, powerSaveBlocker, screen, session, shell, WebContentsView, BrowserWindow } from 'electron';
-import { DATASET_SRC_FIELD, type BrowserState, type DataEntryView, type DatasetInfo, type LoadConfigResult, type LogEntry, type LogLevel, type RunnerState, type ViewArea, type ViewSnapshot, type ViewZoom, type WorkspaceState } from '../shared/ipc';
+import { DATASET_SRC_FIELD, type BrowserState, type DataEntryView, type DatasetInfo, type LoadConfigResult, type LogEntry, type LogLevel, type RunnerState, type ViewArea, type ViewZoom, type WorkspaceState } from '../shared/ipc';
 import { dashboardStats, type Dashboard, type DashboardQuery, type DashboardStats } from '../shared/dashboard';
 import type { ResearchQuery, ResearchState, ResearchView } from '../shared/research';
 import { datasetStats, type DatasetStats, type StatsQuery } from '../shared/dataset-stats';
+import { fitPage } from '../shared/page-fit';
 import { blockingIssues, callTree, composeConfig, datasetOwners, packOf, researchOf, retargetPack, type Composition } from '../shared/packs';
 import type { ComponentStatuses, OverlayEvent, PickMode } from '../shared/overlay';
 import { acceptedClientHints, clientHintHeaders, sendsClientHints, type BrowserIdentity } from '../shared/devices';
@@ -27,6 +27,7 @@ import { PageBridge } from '../core/browser/page-bridge';
 import { watchPages } from '../core/browser/page-watch';
 import { runSelfCheck, summarize } from '../core/browser/self-check';
 import { ScriptHost } from '../core/browser/scripts';
+import { LoginState } from '../core/browser/login-state';
 import { EmbeddedSession, launchChrome, WEBRTC_PROXY_ONLY, type BrowserSession, type Placement, type Rect } from '../core/browser/sessions';
 import { checkExit } from '../core/browser/exit-check';
 import { OcrEngine } from '../core/ocr';
@@ -68,8 +69,7 @@ const DATA_PUSH_MS = 200;
 const FIRST_PACK_CHECK_MS = 20_000;
 const PACK_CHECK_EVERY_MS = 6 * 3600_000;
 
-/** 内置浏览器的存储分区按方案隔离（登录状态、Cookie 互不影响） */
-/** 内置浏览器的存储分区：按方案、账号隔离登录状态（未配置账号时沿用按方案的分区） */
+/** 存储分区：按方案、账号隔离登录状态（未配置账号时沿用按方案的分区）。内置浏览器用它存网站数据，两种浏览器都按它记登录 */
 const hostOf = (url: string) => {
   try {
     return new URL(url).host || url;
@@ -80,7 +80,7 @@ const hostOf = (url: string) => {
 const partitionFor = (schemeId: string, accountId: string | null) => (accountId ? `persist:scheme-${schemeId}-${accountId}` : `persist:scheme-${schemeId}`);
 
 export class AppController {
-  /** 内置浏览器的登录状态（外部 Chrome 每次都是全新会话，没有） */
+  /** 当前账号的登录状态，两种浏览器共用 */
   private login: LoginState | null = null;
   private config: AppConfig = createDefaultConfig();
   private session: BrowserSession | null = null;
@@ -95,7 +95,6 @@ export class AppController {
   private sleepBlocker: number | null = null;
   private view: WebContentsView | null = null;
   /** 界面浮层打开着：期间新开的页面（如在网络设置里重开浏览器）也先不显示 */
-  private viewHidden = false;
   /** 启动浏览器、检查出口期间的说明（优先于页面加载） */
   private busy = '';
   /** 内置浏览器的主框架正在加载的网址（空为没在加载） */
@@ -147,7 +146,7 @@ export class AppController {
   private readonly ocr: OcrEngine;
   private readonly tryHost = new ComputeHost(this.computeDeps());
   private readonly autoHost = new ComputeHost(this.computeDeps());
-  private readonly researchHost = new ComputeHost({ getData: () => null, getDatasets: () => null, log: (level, message) => this.log(level, message) });
+  private readonly researchHost = new ComputeHost({ getData: () => null, getDatasets: () => null, log: (...e) => this.log(...e) });
   private researchSync: Promise<void> = Promise.resolve();
   private research: { key: string; store: ResearchStore } | null = null;
   /** 分析模式：在隐藏页面里收集，和流程同时进行 */
@@ -172,7 +171,7 @@ export class AppController {
       },
       stop: () => this.runner.stop(),
     },
-    log: (level, message) => this.log(level, message),
+    log: (...e) => this.log(...e),
     onState: (s) => {
       this.events.research(s);
       this.syncSleepBlock();
@@ -223,6 +222,7 @@ export class AppController {
       notify: (title, body) => this.notify(title, body),
       onState: (s) => {
         events.runnerState(s);
+        if (s.status === 'idle') void this.layout(); // 运行中锁住的页面高度，跑完再跟上窗口
         void this.overlay?.setLocked(s.status !== 'idle');
         this.syncSleepBlock();
       },
@@ -238,8 +238,8 @@ export class AppController {
     });
   }
 
-  log(level: LogEntry['level'], message: string): void {
-    this.events.log(this.tagged({ time: Date.now(), level, message }));
+  log(level: LogLevel, message: string, brief: LogEntry['brief'] = message): void {
+    this.events.log(this.tagged({ time: Date.now(), level, message, brief }));
   }
 
   /** 配置了账号时，日志加上当前账号前缀 */
@@ -312,7 +312,7 @@ export class AppController {
   }
 
   /**
-   * 清除内置浏览器中当前方案（及当前账号）的网站数据：Cookie、本地存储、缓存等，登录状态会丢失。
+   * 清除当前方案（及当前账号）的网站数据：Cookie、本地存储、缓存等，登录状态会丢失；两种浏览器共用登录，一起清。
    * 网站把错误状态存在本地（如缓存了失效的资源地址）导致页面打不开时使用；浏览器开着则清除后重新加载。
    */
   async clearBrowserData(): Promise<void> {
@@ -321,20 +321,18 @@ export class AppController {
     const s = session.fromPartition(this.partition(account?.id ?? null));
     await s.clearStorageData();
     await s.clearCache();
-    // sessionStorage 跟着页面走，清分区数据清不到
-    if (this.view && this.login) {
-      await this.view.webContents.executeJavaScript('sessionStorage.clear()').catch(() => undefined);
-      this.login.clear();
-    } else await LoginState.remove(this.loginDir, this.partition(account?.id ?? null));
+    // 外部 Chrome 里的、跟着页面走的 sessionStorage，清分区数据清不到
+    if (this.login) await this.login.clear();
+    else await LoginState.remove(this.loginDir, this.partition(account?.id ?? null));
     const scheme = this.ws.state().schemes.find((x) => x.id === this.ws.activeId)?.name ?? '';
     this.log(
       'info',
       t(
-        `已清除内置浏览器数据（方案「${scheme}」${account ? `、账号「${accountLabel(account, this.config.variables)}」` : ''}）：Cookie、本地存储与缓存`,
-        `Cleared built-in browser data (scheme "${scheme}"${account ? `, account "${accountLabel(account, this.config.variables)}"` : ''}): cookies, local storage and cache`,
+        `已清除网站数据（方案「${scheme}」${account ? `、账号「${accountLabel(account, this.config.variables)}」` : ''}）：Cookie、本地存储与缓存`,
+        `Cleared site data (scheme "${scheme}"${account ? `, account "${accountLabel(account, this.config.variables)}"` : ''}): cookies, local storage and cache`,
       ),
     );
-    if (this.view) this.view.webContents.reload();
+    void this.session?.page.reload().catch(() => undefined);
   }
 
   /** 反检测自检：当前页面换成本机检测页（会离开当前页面） */
@@ -490,7 +488,7 @@ export class AppController {
     const side = await this.session.openSide();
     try {
       const { page } = side;
-      const scripts = await ScriptHost.attach(page, await PageBridge.attach(page), (level, message) => this.log(level, message), null, () => null, this.accountName);
+      const scripts = await ScriptHost.attach(page, await PageBridge.attach(page), (...e) => this.log(...e), null, () => null, this.accountName);
       await side.seal();
       return { page, run: (script, timeoutMs) => scripts.apply(script, timeoutMs), close: () => side.close() };
     } catch (e) {
@@ -515,7 +513,7 @@ export class AppController {
     const { vars } = this.researchPlan();
     const store = this.researchStore();
     const scoring = this.analysis.score();
-    const view: ResearchView = { report: store.report(query), periods: query.periods.map((since) => store.rows({ ...query, since })), params: Object.entries(vars).map(([k, v]) => `${k}=${v}`).join('，'), saved: store.saved() };
+    const view: ResearchView = { report: store.report(query), stock: store.stock(), periods: query.periods.map((since) => store.rows({ ...query, since })), params: Object.entries(vars).map(([k, v]) => `${k}=${v}`).join('，'), saved: store.saved() };
     void scoring.then(
       () => view.report.pending > 0 && this.events.research(this.analysis.view()),
       (e: Error) => this.log('warn', t(`策略评分出错：${e.message}`, `Scoring failed: ${e.message}`)),
@@ -616,7 +614,7 @@ export class AppController {
 
   /** 从 git 仓库安装包；包里有代码时先确认来源可信，取消返回 null */
   async installPackFromGit(spec: string): Promise<PackInfo[] | null> {
-    const list = await this.packs.installFromGit(spec, (packs) => this.confirmCode(codeInScheme(createDefaultConfig(), packs), 'pack'));
+    const list = await this.packs.installFromGit(spec, (packs) => this.confirmCode(codeInScheme(createDefaultConfig(), packs), 'git'));
     if (list?.length) {
       const names = list.map((i) => `「${i.pack.name || i.pack.id}」${i.pack.version}`).join('、');
       const namesEn = list.map((i) => `"${i.pack.name || i.pack.id}" ${i.pack.version}`).join(', ');
@@ -670,7 +668,7 @@ export class AppController {
       const ids = fromGit.map((c) => c.pack.id);
       throw new Error(t(`本机的包 ${ids.join('、')} 是从 git 安装的：要换新版本请点“更新”；要改用 zip 里的，先删除本机的`, `Local pack${ids.length === 1 ? '' : 's'} ${ids.join(', ')} ${ids.length === 1 ? 'was' : 'were'} installed from git: click "Update" for a newer version, or delete ${ids.length === 1 ? 'it' : 'them'} first to use the zip's`));
     }
-    if (!(await this.confirmCode(codeInScheme(createDefaultConfig(), packs), 'pack'))) return null;
+    if (!(await this.confirmCode(codeInScheme(createDefaultConfig(), packs), 'zip'))) return null;
     if (conflicts.length) {
       this.requireIdle();
       const next = new Map(packs.map((p) => [p.id, p]));
@@ -750,7 +748,7 @@ export class AppController {
       else this.log('info', t('观察模式已关闭：从下一次决策起，受它控制的步骤会真实执行', 'Observe mode is off: from the next decision on, the steps it controls run for real'));
     }
     const next = this.config.browser;
-    if (this.session && (prev.pageMode !== next.pageMode || prev.viewport.width !== next.viewport.width || prev.viewport.height !== next.viewport.height || prev.responsive !== next.responsive)) {
+    if (this.session && (prev.pageMode !== next.pageMode || prev.viewport.width !== next.viewport.width || prev.viewport.height !== next.viewport.height || prev.responsive !== next.responsive || prev.fitHeight !== next.fitHeight)) {
       await this.layout();
     }
     if (this.account?.id !== account) this.emitBrowserState();
@@ -907,11 +905,12 @@ export class AppController {
   }
 
   /** 导入的方案文件、安装的包里有会执行的代码、会上传本机文件时请用户确认来源可信；都没有直接通过 */
-  private async confirmCode(code: CodeSummary, what: 'scheme' | 'pack'): Promise<boolean> {
+  private async confirmCode(code: CodeSummary, what: 'scheme' | 'git' | 'zip'): Promise<boolean> {
     const runs = code.scripts.length > 0 || code.expressions > 0;
     if (!runs && !code.uploads.length) return true;
     const MAX = 10;
     const scheme = what === 'scheme';
+    const [from, fromEn] = { scheme: ['方案文件', 'The scheme file'], git: ['仓库里的包', 'The pack from the repository'], zip: ['压缩包里的包', 'The pack in the zip file'] }[what] as [string, string];
     const lines = code.scripts.slice(0, MAX).map((s) => `· ${s}`);
     if (code.scripts.length > MAX) lines.push(t(`……共 ${code.scripts.length} 个脚本`, `… ${code.scripts.length} scripts in total`));
     if (code.expressions) lines.push(t(`· 条件里的页面表达式 ${code.expressions} 处`, `· ${code.expressions} page expression${code.expressions === 1 ? '' : 's'} in conditions`));
@@ -919,13 +918,7 @@ export class AppController {
     if (code.uploads.length > MAX) lines.push(t(`……共上传 ${code.uploads.length} 个文件`, `… ${code.uploads.length} files uploaded in total`));
     const answer = await dialog.showMessageBox(this.win, {
       type: 'warning',
-      message: runs
-        ? scheme
-          ? t('方案文件里有会执行的代码', 'The scheme file contains code that will run')
-          : t('仓库里的包里有会执行的代码', 'The pack from the repository contains code that will run')
-        : scheme
-          ? t('方案文件会上传你电脑上的文件', 'The scheme file uploads files from your computer')
-          : t('仓库里的包会上传你电脑上的文件', 'The pack from the repository uploads files from your computer'),
+      message: runs ? t(`${from}里有会执行的代码`, `${fromEn} contains code that will run`) : t(`${from}会上传你电脑上的文件`, `${fromEn} uploads files from your computer`),
       detail: t(
         `${lines.join('\n')}\n\n页面脚本和表达式在被测页面里运行，能读写页面、以你的登录身份发请求；计算脚本在后台运行。只${scheme ? '导入你信任来源的文件' : '安装你信任来源的包'}。`,
         `${lines.join('\n')}\n\nPage scripts and expressions run in the page under test: they can read and change the page and send requests as you, logged in. Compute scripts run in the background. Only ${scheme ? 'import files from sources you trust' : 'install packs from sources you trust'}.`,
@@ -1045,10 +1038,11 @@ export class AppController {
     }
     this.busy = t('正在启动浏览器…', 'Starting the browser…');
     this.emitBrowserState();
-    // 指纹噪声按方案与账号固定：同一账号每次打开结果一致，不同账号各不相同
-    const seed = this.partition(accountId);
+    const partition = this.partition(accountId);
     if (settings.kind !== 'chrome') this.untile();
-    this.session = settings.kind === 'chrome' ? await launchChrome(settings, { seed, proxy: plan.proxy, region, place: this.besideChrome() }) : await this.openEmbedded(accountId, plan.proxy, region);
+    // seed：指纹噪声按方案与账号固定，同一账号每次打开结果一致，不同账号各不相同
+    this.session = settings.kind === 'chrome' ? await launchChrome(settings, { seed: partition, proxy: plan.proxy, region, place: this.besideChrome() }) : await this.openEmbedded(accountId, plan.proxy, region);
+    this.login = await LoginState.open(this.loginDir, partition, await SecretBox.open(this.dataDir), this.session, (m) => this.log('warn', t(`登录状态没能保存或恢复：${m}`, `Couldn't save or restore the login state: ${m}`)));
     await this.attachPage(this.session);
     if (settings.kind === 'chrome') watchPages(this.session.page.context(), (level, message) => this.log(level, message));
     const size = settings.responsive && settings.kind === 'builtin' ? t('自适应', 'responsive') : `${settings.viewport.width}×${settings.viewport.height}`;
@@ -1105,8 +1099,9 @@ export class AppController {
       this.dialogs = null;
       this.runtimeData?.clear();
       await this.analysis.closePage();
+      await this.closeLogin();
       await old.close().catch(() => undefined);
-      await this.destroyView();
+      this.destroyView();
       try {
         await this.startSession(accountId);
       } catch (e) {
@@ -1132,7 +1127,7 @@ export class AppController {
   private async attachPage(session: BrowserSession): Promise<void> {
     this.overlay?.dispose();
     const page = session.page;
-    if (session instanceof EmbeddedSession) await this.login?.attach(session.cdp);
+    await this.login?.attach(session);
     const bridge = await PageBridge.attach(page);
     this.overlay = await OverlayController.attach(session, bridge, () => this.effectiveConfig(), {
       event: (e) => this.events.overlayEvent(e),
@@ -1141,7 +1136,7 @@ export class AppController {
     await this.overlay.setLocked(this.runner.getState().status !== 'idle');
 
     this.dialogs = await DialogGuard.attach(page, bridge, () => this.config.dialogs, (level, message) => this.log(level, message));
-    this.scripts = await ScriptHost.attach(page, bridge, (level, message) => this.log(level, message), this.runtimeData, () => this.datasets, this.accountName);
+    this.scripts = await ScriptHost.attach(page, bridge, (...e) => this.log(...e), this.runtimeData, () => this.datasets, this.accountName);
     // 页面级的 binding 与注入都挂好了：开了反检测时收起它们留在 window 上的痕迹
     await session.seal();
     await this.scripts.syncAuto(this.effectiveConfig().scripts);
@@ -1240,8 +1235,7 @@ export class AppController {
       void this.session?.page.goto(url).catch(() => undefined);
       return { action: 'deny' };
     });
-    view.setVisible(!this.viewHidden);
-    this.win.contentView.addChildView(view);
+    this.win.contentView.addChildView(view, 0); // 放在浮层下面
     this.view = view;
     await view.webContents.loadURL('about:blank');
 
@@ -1287,10 +1281,9 @@ export class AppController {
       await session.setRegion(region); // 记下，布局时随身份一起应用
       this.session = session;
       await this.layout();
-      this.login = await LoginState.open(this.loginDir, partition, await SecretBox.open(this.dataDir), ses, (m) => this.log('warn', t(`登录状态没能保存或恢复：${m}`, `Couldn't save or restore the login state: ${m}`)));
       return session;
     } catch (e) {
-      await this.destroyView();
+      this.destroyView();
       throw e;
     }
   }
@@ -1320,16 +1313,21 @@ export class AppController {
     this.runtimeData = null;
     this.pushRuntimeData();
     await this.analysis.closePage();
+    await this.closeLogin();
     await session.close().catch(() => undefined);
-    await this.destroyView();
+    this.destroyView();
     this.log('info', t('浏览器已关闭', 'Browser closed'));
     this.emitBrowserState();
   }
 
-  private async destroyView(): Promise<void> {
+  /** 要在关浏览器之前：Cookie 得趁它还开着读 */
+  private async closeLogin(): Promise<void> {
     const login = this.login;
     this.login = null;
     await login?.close();
+  }
+
+  private destroyView(): void {
     if (!this.view) return;
     this.win.contentView.removeChildView(this.view);
     this.view.webContents.close();
@@ -1395,7 +1393,7 @@ export class AppController {
     return {
       getData: () => this.runtimeData,
       getDatasets: () => this.datasets,
-      log: (level: LogLevel, message: string) => this.log(level, message),
+      log: (...e: Parameters<AppController['log']>) => this.log(...e),
       observe: () => this.observeOn(),
       highlight: (items: HighlightItem[], ms: number) => void this.overlay?.highlight(items, ms).catch(() => undefined),
     };
@@ -1473,20 +1471,6 @@ export class AppController {
     shell.showItemInFolder(path);
   }
 
-  /** 界面弹窗打开时隐藏原生页面视图（原生视图总在界面之上，会挡住弹窗） */
-  setViewHidden(hidden: boolean): void {
-    this.viewHidden = hidden;
-    this.view?.setVisible(!hidden);
-  }
-
-  async captureView(): Promise<ViewSnapshot | null> {
-    if (!this.view || this.viewHidden) return null;
-    const bounds = this.view.getBounds();
-    // 页面卡住时截不出来，不能让弹窗一直被挡着
-    const image = await Promise.race([this.view.webContents.capturePage().catch(() => null), new Promise<null>((r) => setTimeout(r, 300, null))]);
-    return image && !image.isEmpty() ? { ...bounds, image: `data:image/jpeg;base64,${image.toJPEG(85).toString('base64')}` } : null;
-  }
-
   setViewZoom(zoom: ViewZoom): void {
     this.viewZoom = zoom;
     void this.layout();
@@ -1502,7 +1486,7 @@ export class AppController {
         .then(() => this.fitWindowToViewport(area))
         .catch(() => undefined);
     }
-    // 只挪了位置（拖动两栏宽度时每帧都会来）：不用重新模拟视口
+    // 大小没变（如只改了窗口宽度）：不用重新模拟视口
     if (this.view && prev?.width === area.width && prev.height === area.height) {
       const b = this.view.getBounds();
       this.view.setBounds({ ...b, x: Math.round(area.x + (area.width - b.width) / 2), y: Math.round(area.y + (area.height - b.height) / 2) });
@@ -1538,7 +1522,7 @@ export class AppController {
   }
 
   /**
-   * 启动后第一次拿到中央区域尺寸时：屏幕放得下就把窗口放大到能按 100% 显示当前视口。
+   * 启动后第一次拿到画面区域尺寸时：屏幕放得下就把窗口放大到能完整显示当前机型。
    * 只放大、只调整一次（之后用户自己调整窗口不再干预）；最大化 / 全屏时不动。
    */
   private fitWindowToViewport(area: ViewArea): void {
@@ -1546,7 +1530,7 @@ export class AppController {
     if (win.isDestroyed() || win.isMaximized() || win.isFullScreen() || this.config.browser.responsive) return;
     const { width: vw, height: vh } = this.config.browser.viewport;
     // 中间的宽度跟着页面显示的大小走：只是高度不够、页面被缩小时，窗口不用加宽
-    const dw = area.width < Math.floor(vw * Math.min(1, area.height / vh)) ? Math.ceil(vw - area.width) : 0;
+    const dw = area.width < Math.floor(vw * fitPage(this.config.browser, { width: vw, height: area.height }, 'fit').scale) ? Math.ceil(vw - area.width) : 0;
     const dh = Math.max(0, Math.ceil(vh - area.height));
     if (!dw && !dh) return;
     const b = win.getBounds();
@@ -1559,20 +1543,14 @@ export class AppController {
     win.setBounds({ x, y, width, height });
   }
 
-  /**
-   * 放置内置浏览器：自适应时视口等于中央区域、不缩放；否则按显示比例缩放后居中，
-   * 超出区域时缩小到刚好放下（原生视图不能被区域裁剪，放大溢出会盖住两侧面板）。
-   */
+  /** 放置内置浏览器：大小与比例见 shared/page-fit.ts，在画面区域里居中 */
   private async layout(): Promise<void> {
     if (!this.view || !(this.session instanceof EmbeddedSession)) return;
     const [winW, winH] = this.win.getContentSize() as [number, number];
     const area = this.viewArea ?? { x: 0, y: 0, width: winW, height: winH };
     const settings = this.config.browser;
-    const responsive = settings.responsive;
-    const vw = responsive ? Math.max(1, Math.floor(area.width)) : settings.viewport.width;
-    const vh = responsive ? Math.max(1, Math.floor(area.height)) : settings.viewport.height;
-    const fit = Math.min(area.width / vw, area.height / vh);
-    const scale = responsive ? 1 : Math.min(this.viewZoom === 'fit' ? 1 : this.viewZoom, fit);
+    const running = this.runner.getState().status !== 'idle';
+    const { width: vw, height: vh, scale } = fitPage(settings, area, this.viewZoom, running ? (this.viewSize ?? undefined) : undefined);
     this.viewSize = { width: vw, height: vh };
     this.view.setBounds({
       x: Math.round(area.x + (area.width - vw * scale) / 2),
@@ -1580,7 +1558,7 @@ export class AppController {
       width: Math.round(vw * scale),
       height: Math.round(vh * scale),
     });
-    await this.session.emulate({ ...settings, viewport: { width: vw, height: vh } }, scale).catch((e) => this.log('warn', t(`视口模拟失败：${(e as Error).message}`, `Viewport emulation failed: ${(e as Error).message}`)));
+    await this.session.emulate({ ...settings, viewport: { width: vw, height: vh }, device: settings.viewport }, scale).catch((e) => this.log('warn', t(`视口模拟失败：${(e as Error).message}`, `Viewport emulation failed: ${(e as Error).message}`)));
     this.emitBrowserState();
   }
 }

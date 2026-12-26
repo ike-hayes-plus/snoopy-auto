@@ -81,7 +81,7 @@ beforeAll(async () => {
   open = async () => {
     app = await _electron.launch({ executablePath: electronPath as unknown as string, args: [join(import.meta.dirname, '..'), `--user-data-dir=${join(dataDir, 'electron')}`], env: appEnv({ DATA_DIR: dataDir }) });
     ui = await app.firstWindow();
-    await ui.getByText('环境与变量配置').waitFor();
+    await ui.getByRole('tab', { name: '运行', exact: true, selected: true }).waitFor(); // 有面板的方案默认打开运行页
     ui.setDefaultTimeout(20_000);
   };
   await open();
@@ -113,13 +113,13 @@ it('收集、评分、在看板里看；进去的流程按观察模式执行；�
   expect(await seen()).not.toContain('页面脚本跑到收集页面里了');
   expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().filter((w) => w.isVisible()).length)).toBe(1);
 
-  await ui.getByRole('tab', { name: '面板', exact: true }).click();
-  await ui.getByText('正在收集 · 2 房间 · 2 组 · 6 条').waitFor();
+  await ui.getByText('正在收集 · 甲 2 房间 · 2 组 · 6 条').waitFor();
   const openBoard = async () => (await Promise.all([app.waitForEvent('window'), ui.getByRole('button', { name: '查看看板' }).click()]))[0];
   let win = await openBoard();
   let board = win.getByRole('main', { name: '看板' });
   await board.getByRole('button', { name: '分析', exact: true }).click();
   await board.getByText('两个房间的说明').waitFor();
+  await board.getByText('甲 一共 2 房间 · 2 组 · 6 条（甲类 1、乙类 1）').waitFor();
   await board.getByLabel('类型').selectOption({ label: '全部类型' });
   const row = () => board.locator('tbody tr').first().innerText();
   await expect.poll(row).toMatch(/^固定一边\s+6\s+50\.0%\s+0\s/);
@@ -128,6 +128,11 @@ it('收集、评分、在看板里看；进去的流程按观察模式执行；�
   await board.getByLabel('类型').selectOption({ label: '规则一样的' });
   await board.getByLabel('房间', { exact: true }).selectOption('房间 a');
   await expect.poll(row).toMatch(/^固定一边\s+4\s+75\.0%\s+\+50\s+—/);
+  const header = board.getByRole('columnheader', { name: '胜率' }).first();
+  for (const sorted of ['descending', 'ascending', null]) {
+    await header.getByRole('button').click();
+    expect(await header.getAttribute('aria-sort')).toBe(sorted);
+  }
   await win.screenshot({ path: join(tmpdir(), 'ui-research.png') });
   await board.getByRole('button', { name: '模拟', exact: true }).click();
   await board.getByText('两个房间的说明').waitFor({ state: 'hidden' });

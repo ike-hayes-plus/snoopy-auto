@@ -3,10 +3,10 @@
  * 点外面或按 Esc 关闭；开关项点了不关菜单，操作项点了就关。
  */
 import { ChevronDown, Menu } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { Button, cx, Toggle } from './ui';
 import { t } from '../../shared/i18n';
-import { useHidePage } from '../lib/hide-page';
+import { Popover } from './Layer';
 
 export interface MoreMenuItem {
   label: string;
@@ -23,29 +23,16 @@ export interface MoreMenuItem {
 export function MoreMenu({ sections }: { sections: { title: string; className?: string; items: MoreMenuItem[] }[] }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
-  useHidePage(open);
-
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => !ref.current?.contains(e.target as Node) && setOpen(false);
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
-    window.addEventListener('mousedown', onDown);
-    window.addEventListener('keydown', onKey);
-    return () => {
-      window.removeEventListener('mousedown', onDown);
-      window.removeEventListener('keydown', onKey);
-    };
-  }, [open]);
 
   return (
-    <div ref={ref} className="relative">
-      <Button className="h-7 px-2" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+    <div ref={ref}>
+      <Button className="px-2" aria-label={t('更多', 'More')} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
         <Menu size={14} className="text-slate-400" />
-        {t('更多', 'More')}
+        <span className="max-[1240px]:hidden">{t('更多', 'More')}</span>
         <ChevronDown size={12} className="text-slate-500" />
       </Button>
       {open && (
-        <div role="menu" aria-label={t('更多', 'More')} className="absolute top-full right-0 z-40 mt-1 w-[280px] rounded-lg border border-line bg-panel py-1 shadow-2xl">
+        <Popover anchor={ref} align="right" width={280} role="menu" label={t('更多', 'More')} onClose={() => setOpen(false)} className="py-1">
           {sections.map((s, i) => (
             <div key={s.title} className={cx('py-1', i > 0 && 'border-t border-line', s.className)}>
               <div className="px-3 pt-1 pb-1 text-[11px] text-slate-500">{s.title}</div>
@@ -91,7 +78,7 @@ export function MoreMenu({ sections }: { sections: { title: string; className?: 
               })}
             </div>
           ))}
-        </div>
+        </Popover>
       )}
     </div>
   );

@@ -369,8 +369,8 @@ export function ConditionEditor({ value, onChange }: { value: Condition; onChang
           <RegionSelect value={value.regionId} onChange={(regionId) => onChange({ ...value, regionId })} />
           <p className="text-[11.5px] leading-snug text-slate-500">
             {t(
-              '在画面里找区域的图像模板（在左栏 Canvas 组件里截取），找得到即成立。搜索范围和相似度在区域里设置。',
-              "Looks for the region's image template on screen (captured under Canvas components in the left panel); met when found. Search area and similarity are set on the region.",
+              '在画面里找区域的图像模板（在配置页的 Canvas 组件里截取），找得到即成立。搜索范围和相似度在区域里设置。',
+              "Looks for the region's image template on screen (captured under Canvas components on the Setup page); met when found. Search area and similarity are set on the region.",
             )}
           </p>
         </>

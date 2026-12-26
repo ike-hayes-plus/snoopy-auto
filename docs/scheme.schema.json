@@ -69,6 +69,10 @@
               "default": false,
               "type": "boolean"
             },
+            "fitHeight": {
+              "default": true,
+              "type": "boolean"
+            },
             "url": {
               "default": "",
               "type": "string"
@@ -513,6 +517,29 @@
                       ]
                     }
                   },
+                  "latestNames": {
+                    "default": [],
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "field": {
+                          "type": "string"
+                        },
+                        "by": {
+                          "minItems": 1,
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/$defs/__schema30"
+                          }
+                        }
+                      },
+                      "required": [
+                        "field",
+                        "by"
+                      ]
+                    }
+                  },
                   "groups": {
                     "default": [],
                     "type": "array",
@@ -586,7 +613,7 @@
                               "minItems": 1,
                               "type": "array",
                               "items": {
-                                "$ref": "#/$defs/__schema30"
+                                "$ref": "#/$defs/__schema31"
                               }
                             }
                           },
@@ -661,6 +688,34 @@
                       "default": "",
                       "type": "string"
                     },
+                    "area": {
+                      "type": "string",
+                      "enum": [
+                        "status",
+                        "params",
+                        "result",
+                        "advanced"
+                      ]
+                    },
+                    "summary": {
+                      "type": "object",
+                      "properties": {
+                        "data": {
+                          "type": "string"
+                        },
+                        "text": {
+                          "type": "string"
+                        },
+                        "empty": {
+                          "default": "",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "data",
+                        "text"
+                      ]
+                    },
                     "controls": {
                       "default": [],
                       "type": "array",
@@ -703,6 +758,22 @@
                           "grid": {
                             "default": false,
                             "type": "boolean"
+                          },
+                          "tile": {
+                            "default": false,
+                            "type": "boolean"
+                          },
+                          "signed": {
+                            "default": false,
+                            "type": "boolean"
+                          },
+                          "bare": {
+                            "default": false,
+                            "type": "boolean"
+                          },
+                          "when": {
+                            "default": "",
+                            "type": "string"
                           }
                         },
                         "required": [
@@ -842,7 +913,7 @@
                 "maxItems": 20,
                 "type": "array",
                 "items": {
-                  "$ref": "#/$defs/__schema31"
+                  "$ref": "#/$defs/__schema32"
                 }
               },
               "parse": {
@@ -901,7 +972,7 @@
                     },
                     "match": {
                       "default": "",
-                      "$ref": "#/$defs/__schema32"
+                      "$ref": "#/$defs/__schema33"
                     },
                     "base": {
                       "default": false,
@@ -2879,13 +2950,16 @@
       "type": "string"
     },
     "__schema30": {
-      "type": "number"
+      "type": "string"
     },
     "__schema31": {
+      "type": "number"
+    },
+    "__schema32": {
       "type": "string",
       "pattern": "^[a-z][a-z0-9_]{0,39}$"
     },
-    "__schema32": {
+    "__schema33": {
       "type": "string"
     }
   }

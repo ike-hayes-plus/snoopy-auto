@@ -2,14 +2,14 @@
  * 包相关的界面小件：包名标记、只读包裹、按变量类型输入取值、给包变量设值。
  */
 import { AlertTriangle, Archive, ChevronDown, Copy, Download, FileArchive, FolderOpen, Package, Plus, Trash2, X } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { t } from '../../shared/i18n';
 import type { PackIssue } from '../../shared/packs';
 import { PACK_ID, type AppConfig, type PackInfo, type Variable } from '../../shared/types';
 import { api } from '../lib/api';
-import { useHidePage } from '../lib/hide-page';
 import { newVariable } from '../lib/factory';
 import { useStore } from '../store';
+import { Popover } from './Layer';
 import { Badge, Button, Check, cx, Field, IconButton, Input, NumberInput, Select, TextArea } from './ui';
 
 /** 条目来自包：带包名的标记 */
@@ -54,6 +54,7 @@ export function libraryNote(config: AppConfig, name: string, prefix = ''): strin
 
 /** 从库里选的变量：控件下面写出所选的库是什么意思，可以展开看全部选项 */
 export function LibraryNote({ variable: v, view }: { variable: Variable; view: AppConfig }) {
+  const [open, setOpen] = useState(false);
   const [all, setAll] = useState(false);
   if (v.kind !== 'library') return null;
   const prefix = v.prefix ?? '';
@@ -62,27 +63,29 @@ export function LibraryNote({ variable: v, view }: { variable: Variable; view: A
   const short = (name: string) => (name.startsWith(prefix) ? name.slice(prefix.length) : name);
   const current = libraryNote(view, v.value, prefix);
   return (
-    <div className="space-y-1 rounded border border-line/70 bg-black/20 px-2 py-1.5 text-[12px] leading-relaxed text-slate-300">
-      {v.value && (
-        <p aria-label={t(`${v.name}的说明`, `About ${v.name}`)}>
-          <b className="text-slate-100">{short(v.value)}</b>
-          {t('：', ': ')}
-          {current.join(' ') || t('没有写说明', 'No description')}
-        </p>
-      )}
-      <button type="button" className="text-[11.5px] text-blue-300 hover:text-blue-200" aria-expanded={all} onClick={() => setAll(!all)}>
-        {all ? t('收起', 'Collapse') : t(`看全部 ${choices.length} 个选项的说明`, `Show all ${choices.length} options`)}
+    <div className="text-[12px] leading-relaxed text-slate-300">
+      <button type="button" className="flex cursor-pointer items-center gap-1 text-slate-400 hover:text-slate-200" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {v.value ? t(`「${short(v.value)}」的说明`, `About "${short(v.value)}"`) : t('选项说明', 'About the options')}
+        <ChevronDown size={13} className={cx('text-slate-500', open && 'rotate-180')} />
       </button>
-      {all && (
-        <ul className="space-y-1">
-          {choices.map((c) => (
-            <li key={c.name} className={cx(c.name === v.value ? 'text-slate-200' : 'text-slate-400')}>
-              <b className="font-medium text-slate-200">{short(c.name)}</b>
-              {t('：', ': ')}
-              {c.note || t('没有写说明', 'No description')}
-            </li>
-          ))}
-        </ul>
+      {open && (
+        <div className="mt-1 space-y-1 rounded border border-line/70 bg-black/20 px-2 py-1.5">
+          {v.value && <p aria-label={t(`${v.name}的说明`, `About ${v.name}`)}>{current.join(' ') || t('没有写说明', 'No description')}</p>}
+          <button type="button" className="text-[11.5px] text-blue-300 hover:text-blue-200" aria-expanded={all} onClick={() => setAll(!all)}>
+            {all ? t('只看当前的', 'Show current only') : t(`看全部 ${choices.length} 个选项的说明`, `Show all ${choices.length} options`)}
+          </button>
+          {all && (
+            <ul className="space-y-1">
+              {choices.map((c) => (
+                <li key={c.name} className={cx(c.name === v.value ? 'text-slate-200' : 'text-slate-400')}>
+                  <b className="font-medium text-slate-200">{short(c.name)}</b>
+                  {t('：', ': ')}
+                  {c.note || t('没有写说明', 'No description')}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       )}
     </div>
   );
@@ -206,11 +209,11 @@ export function setPackVariable(draft: AppConfig, declared: Variable, value: str
 /** 合成问题清单：方案名旁边的标记，点开看详情 */
 export function IssuesButton({ issues }: { issues: readonly PackIssue[] }) {
   const [open, setOpen] = useState(false);
-  useHidePage(open && issues.length > 0);
+  const ref = useRef<HTMLSpanElement>(null);
   if (!issues.length) return null;
   const errors = issues.filter((i) => i.level === 'error').length;
   return (
-    <span className="relative">
+    <span ref={ref}>
       <button type="button" aria-label={t('包的问题', 'Pack issues')} onClick={() => setOpen((o) => !o)}>
         <Badge tone={errors ? 'red' : 'amber'}>
           <AlertTriangle size={11} />
@@ -218,7 +221,7 @@ export function IssuesButton({ issues }: { issues: readonly PackIssue[] }) {
         </Badge>
       </button>
       {open && (
-        <div className="absolute top-7 left-0 z-40 w-[420px] space-y-1 rounded-md border border-line bg-panel p-2 shadow-xl" onMouseLeave={() => setOpen(false)}>
+        <Popover anchor={ref} width={420} label={t('包的问题', 'Pack issues')} onClose={() => setOpen(false)} className="space-y-1 p-2">
           {issues.map((i, k) => (
             <p key={k} className={cx('text-[12px] leading-snug', i.level === 'error' ? 'text-red-300' : 'text-amber-300')}>
               {i.level === 'error' ? t('错误', 'Error') : t('提示', 'Note')}
@@ -227,7 +230,7 @@ export function IssuesButton({ issues }: { issues: readonly PackIssue[] }) {
             </p>
           ))}
           <p className="pt-1 text-[11px] text-slate-500">{t('错误会在运行到相关流程前拦下；提示不影响运行。', 'Errors stop the run before the affected flow starts; notes do not affect running.')}</p>
-        </div>
+        </Popover>
       )}
     </span>
   );

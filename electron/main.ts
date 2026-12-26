@@ -2,12 +2,13 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { app, BrowserWindow, ipcMain } from 'electron';
-import { DASHBOARD_WINDOW, IPC } from '../shared/ipc';
+import { DASHBOARD_WINDOW, IPC, LAYER_WINDOW } from '../shared/ipc';
 import { AppController } from './app-controller';
 import { resolveDataDir } from '../core/config-store';
 import { DISPLAY_NAME, envVar } from '../shared/brand';
 import { langOf, parseLang, setLang, t } from '../shared/i18n';
 import { savedLanguage } from '../core/workspace';
+import { Layer } from './layer';
 import { isFromUi, registerIpc } from './ipc';
 import { LogSink } from '../core/log-sink';
 import { Updater } from './updater';
@@ -41,7 +42,7 @@ async function createWindow(): Promise<void> {
   const win = new BrowserWindow({
     width: 1440,
     height: 900,
-    minWidth: 780, // 界面按中间是否收起再调（IPC.setMinWidth）
+    minWidth: 780, // 界面按中间是否收起再调（IPC.setMinSize）
     minHeight: 600,
     backgroundColor: '#0b0f17',
     title: DISPLAY_NAME,
@@ -51,15 +52,18 @@ async function createWindow(): Promise<void> {
       contextIsolation: true,
     },
   });
-  // 只放行看板：空白页，内容由界面画进去（src/lib/dashboard-window.ts）
-  win.webContents.setWindowOpenHandler(({ url, frameName }) =>
-    url === 'about:blank' && frameName === DASHBOARD_WINDOW
+  // 只放行看板与浮层：空白页，内容由界面画进去（src/lib/child-window.ts）
+  const layer = new Layer(win);
+  win.webContents.setWindowOpenHandler(({ url, frameName }) => {
+    if (url !== 'about:blank') return { action: 'deny' };
+    if (frameName.startsWith(LAYER_WINDOW)) return { action: 'allow', createWindow: (options) => layer.open(options) };
+    return frameName === DASHBOARD_WINDOW
       ? {
           action: 'allow',
           overrideBrowserWindowOptions: { parent: win, width: 1000, height: 820, minWidth: 560, minHeight: 360, backgroundColor: '#111826', autoHideMenuBar: true, fullscreenable: false },
         }
-      : { action: 'deny' },
-  );
+      : { action: 'deny' };
+  });
   win.webContents.on('did-create-window', (child) => {
     child.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     child.webContents.on('will-navigate', (e) => e.preventDefault());
@@ -91,7 +95,7 @@ async function createWindow(): Promise<void> {
     observeOn: () => send(IPC.evObserveOn, null),
   });
   const updater = new Updater(dataDir, (s) => send(IPC.evUpdateState, s), (level, message) => logs.write({ time: Date.now(), level, message }));
-  registerIpc(win, ctl, updater, isAppUrl);
+  registerIpc(win, layer, ctl, updater, isAppUrl);
   updater.start();
   await ctl.loadConfig();
   win.on('closed', () => void ctl.shutdown());

@@ -54,6 +54,16 @@ describe('看板', () => {
     expect(dashboardStats([], spec, { split: '模拟', since: null, filters: {} })).toMatchObject({ total: 0, acted: 0, value: 0, z: null, curve: [{ n: 0, y: 0, ref: 0 }], days: [], recent: [] });
   });
 
+  it('同一编号前后叫法不同：分组、筛选、明细都合成最近一次的叫法；编号相同但不是同一家的不合', () => {
+    const s = DashboardSchema.parse({ ...spec, latestNames: [{ field: 'name', by: ['shop', 'no'] }], filters: [{ field: 'name', label: '名称' }], groups: [{ label: '名称', field: 'name' }], columns: [{ label: '名称', field: 'name' }] });
+    const list = [row(3, 5, { shop: 'S', no: '1', name: 'Red' }), row(1, 5, { shop: 'S', no: '1', name: '红' }), row(2, 5, { shop: 'T', no: '1', name: '蓝' }), row(4, 5, { shop: 'S', name: '没编号' }), row(5, 5, { shop: 'S', no: '1' })];
+    const r = dashboardStats(list, s, { split: '模拟', filters: { name: 'Red' } });
+    expect(r.options.name).toEqual(['Red', '没编号', '蓝']);
+    expect(r.groups[0]!.map((g) => [g.key, g.acted])).toEqual([['Red', 3]]);
+    expect(r.recent).toEqual([['Red'], ['Red'], ['Red']]);
+    expect(list[1]).toMatchObject({ name: '红' }); // 不改原来的记录
+  });
+
   it('分组：点分路径与叫法；按两边相差的倍数分段，从小到大，算不出的在最后；where 只留符合的', () => {
     const s = DashboardSchema.parse({
       ...spec,

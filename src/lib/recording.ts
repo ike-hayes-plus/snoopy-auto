@@ -155,7 +155,7 @@ export function applyRecorded(d: AppConfig, e: RecordedEvent): { level: 'info' |
       steps.push(step({ type: 'click', name: t(`点击「${r.name}」`, `Click "${r.name}"`), target: { kind: 'canvas', regionId: r.id } }));
       return {
         level: 'info',
-        message: t(`录下：点击画布区域「${r.name}」（区域大小可以在左栏调整）`, `Recorded: click canvas region "${r.name}" (adjust the region size in the left panel)`),
+        message: t(`录下：点击画布区域「${r.name}」（区域大小可以在左列调整）`, `Recorded: click canvas region "${r.name}" (adjust the region size in the left column)`),
       };
     }
     case 'unsupported':

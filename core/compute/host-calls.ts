@@ -17,7 +17,8 @@ export interface HighlightItem {
 export interface HostCallDeps {
   getData(): RuntimeData | null;
   getDatasets(): Datasets | null;
-  log(level: LogLevel, message: string): void;
+  /** brief 见 LogEntry */
+  log(level: LogLevel, message: string, brief?: string | null): void;
   /** 在页面上短暂高亮组件；没有界面的场合（命令行）不提供 */
   highlight?(items: HighlightItem[], ms: number): void;
   /** 打开观察模式；只能打开：脚本不能让流程变成真实执行 */
@@ -56,7 +57,7 @@ export function handleHostCall(deps: HostCallDeps, script: string, op: unknown, 
   const tag = `[${script || t('未命名脚本', 'Unnamed script')}]`;
   try {
     if (call.op === 'log') {
-      deps.log(call.level, `${tag} ${call.text}`);
+      deps.log(call.level, `${tag} ${call.text}`, call.text);
       return undefined;
     }
     if (call.op === 'set') {

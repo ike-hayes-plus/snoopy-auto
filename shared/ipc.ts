@@ -54,6 +54,8 @@ export interface LogEntry {
   time: number;
   level: LogLevel;
   message: string;
+  /** 运行页「动态」里的说法：不带账号、流程、步骤这些前缀；不写就用 message，null 为例行进度，不列进动态 */
+  brief?: string | null;
   /** 关联的本地文件（如失败截图），界面可在文件夹中显示 */
   file?: string;
 }
@@ -99,7 +101,7 @@ export interface BrowserState {
   url?: string;
   /** 内置浏览器的显示缩放比例 */
   scale?: number;
-  /** 内置浏览器当前实际视口（自适应时随中央区域变化） */
+  /** 内置浏览器当前实际视口（自适应时随画面区域变化） */
   viewport?: { width: number; height: number };
   /** 代理（规范化后的地址，直连为 null）、代理的名称与出口检查结果（没检查为空） */
   network?: { proxy: string | null; name?: string; exit?: { ip: string; country: string; timezone: string } };
@@ -109,15 +111,11 @@ export interface BrowserState {
   loading?: string;
 }
 
-/** 内置浏览器的显示比例：fit 为适应中央区域（最大 100%）；数值超出区域时按适应缩小 */
+/** 内置浏览器的显示比例：fit 为适应画面区域（最大 100%）；数值超出区域时按适应缩小 */
 export type ViewZoom = 'fit' | number;
 export const VIEW_ZOOMS = [0.5, 0.75, 1, 1.25, 1.5] as const;
 
-/** 中央视口在窗口内的区域（CSS 像素），内嵌页面按比例缩放居中放入 */
-export interface ViewSnapshot extends ViewArea {
-  image: string;
-}
-
+/** 画面区域在窗口内的区域（CSS 像素），内嵌页面按比例缩放居中放入 */
 export interface ViewArea {
   x: number;
   y: number;
@@ -167,7 +165,7 @@ export interface AppApi {
   setViewArea(area: ViewArea): void;
   setViewZoom(zoom: ViewZoom): void;
   /** 窗口最窄能缩到多少；现在比它还窄时撑到这么宽 */
-  setMinWidth(width: number): void;
+  setMinSize(size: { width: number; height: number }): void;
   getBrowserState(): Promise<BrowserState>;
 
   runFlow(flowId: string): Promise<void>;
@@ -190,10 +188,8 @@ export interface AppApi {
   captureRegionTemplate(regionId: string): Promise<{ png: string; canvasWidth: number }>;
   /** 在系统文件夹中显示截图（仅限截图目录内） */
   showFile(path: string): Promise<void>;
-  /** 界面弹窗打开期间隐藏内嵌页面视图 */
-  setViewHidden(hidden: boolean): void;
-  /** 内嵌页面当前的画面和它在窗口中的位置：视图隐藏期间界面用它垫着；没有页面、来不及截取时为 null */
-  captureView(): Promise<ViewSnapshot | null>;
+  /** 有菜单、弹窗时显示浮层，都关掉后隐藏 */
+  setLayerVisible(visible: boolean): void;
   /** 指定可在页面上拖动/缩放的 Canvas 区域；null 取消 */
   setEditingRegion(id: string | null): Promise<void>;
 
@@ -274,8 +270,9 @@ export interface AppApi {
   closeReady(): void;
 }
 
-/** 看板窗口的名称：主进程只放行这个名称的新窗口 */
+/** 界面能开的新窗口：看板、浮层（名称后面带时间）。主进程只放行这两种 */
 export const DASHBOARD_WINDOW = 'dashboard';
+export const LAYER_WINDOW = 'layer';
 
 export const IPC = {
   loadConfig: 'config:load',
@@ -292,7 +289,7 @@ export const IPC = {
   goBack: 'browser:goBack',
   setViewArea: 'browser:set-view-area',
   setViewZoom: 'browser:set-view-zoom',
-  setMinWidth: 'window:set-min-width',
+  setMinSize: 'window:set-min-size',
   getBrowserState: 'browser:state',
   runFlow: 'runner:run',
   step: 'runner:step',
@@ -307,8 +304,7 @@ export const IPC = {
   sampleRegionColor: 'region:sample-color',
   captureRegionTemplate: 'region:capture-template',
   showFile: 'file:show',
-  setViewHidden: 'browser:set-view-hidden',
-  captureView: 'browser:capture-view',
+  setLayerVisible: 'ui:set-layer-visible',
   // 主进程 → 渲染进程事件
   evLogs: 'event:logs',
   pickFiles: 'file:pick',

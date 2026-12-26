@@ -17,7 +17,8 @@ export const PROBE = `(async () => {
 
 export const PAGE = `<!doctype html><meta charset="utf-8"><body><script>
 const PROBE = ${JSON.stringify(PROBE)};
-const timeout = (p) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 5000))]);
+// 机器刚开机时第一次启动显卡进程很慢（Windows CI 上超过 5 秒）
+const timeout = (p) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 20000))]);
 window.measure = async () => {
   const blob = (src) => URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
   const worker = await timeout(new Promise((r) => { const w = new Worker(blob('self.onmessage = async () => postMessage(await ' + PROBE + ')')); w.onmessage = (e) => r(e.data); w.postMessage(1); }));

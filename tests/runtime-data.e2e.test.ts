@@ -124,6 +124,12 @@ it('WebSocket 数据驱动流程：只认新数据、跳过不满足的更新、
   // 开局数据带失效时间
   expect(data.get('round')?.expiresAt).toBeGreaterThan(Date.now());
   expect(text()).toContain('流程「提交」执行完成');
+  // 动态里只列关键的，不带流程、步骤的前缀
+  const briefs = logs.map((l) => (l.brief === undefined ? l.message : l.brief)).filter((b) => b !== null);
+  expect(briefs[0]).toBe('开始执行流程「提交」');
+  expect(briefs.at(-1)).toBe('流程「提交」执行完成');
+  expect(briefs.some((b) => /已存入运行数据「copy」/.test(b))).toBe(true);
+  expect(briefs.join('\n')).not.toMatch(/步骤 \d|等新开局|\[提交/);
 });
 
 it('等待超时时说明原因；数据名不合法时提示', async () => {

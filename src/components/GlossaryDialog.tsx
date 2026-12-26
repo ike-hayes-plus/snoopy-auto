@@ -2,12 +2,12 @@
  * 术语解释：一处查所有说明。包里声明的术语、包变量的说明、“选库”变量各选项的说明，加上应用自己的用语；可按分组看，也可搜索。
  */
 import { BookOpen, X } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { t } from '../../shared/i18n';
-import { useHidePage } from '../lib/hide-page';
 import { appGlossary } from '../lib/glossary';
 import { useStore } from '../store';
 import { libraryChoices, libraryNote } from './packs-ui';
+import { Modal } from './Layer';
 import { cx, IconButton, Input } from './ui';
 
 interface Group {
@@ -16,16 +16,9 @@ interface Group {
 }
 
 export function GlossaryDialog({ onClose }: { onClose(): void }) {
-  useHidePage();
   const { composition, view } = useStore();
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<string | null>(null);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
 
   const groups = useMemo(() => {
     const out = new Map<string, Group>();
@@ -78,39 +71,37 @@ export function GlossaryDialog({ onClose }: { onClose(): void }) {
   );
 
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-8" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div role="dialog" aria-modal="true" aria-label={t('术语解释', 'Glossary')} className="flex h-full max-h-[760px] w-full max-w-[860px] flex-col overflow-hidden whitespace-normal rounded-lg border border-line bg-panel shadow-2xl">
-        <div className="flex items-center gap-2 border-b border-line px-4 py-3">
-          <BookOpen size={16} className="shrink-0 text-blue-400" />
-          <h2 className="shrink-0 text-[15px] font-semibold text-slate-100">{t('术语解释', 'Glossary')}</h2>
-          <Input autoFocus className="ml-3 flex-1" aria-label={t('搜索术语', 'Search glossary')} placeholder={t('搜索，如 变量名、选项名', 'Search, e.g. a variable or option name')} value={query} onChange={(e) => setQuery(e.target.value)} />
-          <IconButton title={t('关闭（Esc）', 'Close (Esc)')} onClick={onClose}>
-            <X size={16} />
-          </IconButton>
-        </div>
-        <div className="flex min-h-0 flex-1">
-          <nav className="w-[190px] shrink-0 space-y-0.5 overflow-y-auto border-r border-line p-2">
-            {tab(null, t('全部', 'All'), total)}
-            {groups.map((g) => tab(g.title, g.title, g.items.length))}
-          </nav>
-          <div key={q ? 'search' : selected} className="min-w-0 flex-1 space-y-5 overflow-y-auto px-5 py-4">
-            {!shown.length && <p className="text-[13px] text-slate-500">{t(`没有找到「${query.trim()}」`, `Nothing found for "${query.trim()}"`)}</p>}
-            {shown.map((g) => (
-              <section key={g.title}>
-                <h3 className="mb-2 text-[12px] font-medium text-slate-500">{g.title}</h3>
-                <dl className="space-y-2.5">
-                  {g.items.map((i, k) => (
-                    <div key={k}>
-                      <dt className="text-[13.5px] font-semibold text-slate-100">{i.term}</dt>
-                      <dd className="mt-0.5 text-[13px] leading-relaxed text-slate-300">{i.text}</dd>
-                    </div>
-                  ))}
-                </dl>
-              </section>
-            ))}
-          </div>
+    <Modal label={t('术语解释', 'Glossary')} onClose={onClose} className="h-full max-h-[760px] max-w-[860px]">
+      <div className="flex items-center gap-2 border-b border-line px-4 py-3">
+        <BookOpen size={16} className="shrink-0 text-blue-400" />
+        <h2 className="shrink-0 text-[15px] font-semibold text-slate-100">{t('术语解释', 'Glossary')}</h2>
+        <Input autoFocus className="ml-3 flex-1" aria-label={t('搜索术语', 'Search glossary')} placeholder={t('搜索，如 变量名、选项名', 'Search, e.g. a variable or option name')} value={query} onChange={(e) => setQuery(e.target.value)} />
+        <IconButton title={t('关闭（Esc）', 'Close (Esc)')} onClick={onClose}>
+          <X size={16} />
+        </IconButton>
+      </div>
+      <div className="flex min-h-0 flex-1">
+        <nav className="w-[190px] shrink-0 space-y-0.5 overflow-y-auto border-r border-line p-2">
+          {tab(null, t('全部', 'All'), total)}
+          {groups.map((g) => tab(g.title, g.title, g.items.length))}
+        </nav>
+        <div key={q ? 'search' : selected} className="min-w-0 flex-1 space-y-5 overflow-y-auto px-5 py-4">
+          {!shown.length && <p className="text-[13px] text-slate-500">{t(`没有找到「${query.trim()}」`, `Nothing found for "${query.trim()}"`)}</p>}
+          {shown.map((g) => (
+            <section key={g.title}>
+              <h3 className="mb-2 text-[12px] font-medium text-slate-500">{g.title}</h3>
+              <dl className="space-y-2.5">
+                {g.items.map((i, k) => (
+                  <div key={k}>
+                    <dt className="text-[13.5px] font-semibold text-slate-100">{i.term}</dt>
+                    <dd className="mt-0.5 text-[13px] leading-relaxed text-slate-300">{i.text}</dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+          ))}
         </div>
       </div>
-    </div>
+    </Modal>
   );
 }

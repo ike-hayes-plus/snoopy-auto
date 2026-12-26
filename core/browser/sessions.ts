@@ -11,7 +11,7 @@
  * 外部 Chrome 在同一上下文新开页面（保留登录状态）；内嵌视图重新加载后重新连接。
  */
 import { chromium, type Browser, type BrowserContext, type CDPSession, type Disposable, type Page } from 'playwright-core';
-import { desktopIdentity, mobileProfile, type BrowserIdentity, type DesktopOs } from '../../shared/devices';
+import { desktopIdentity, mobileProfile, type BrowserIdentity, type DesktopOs, type EmulatedSettings } from '../../shared/devices';
 import { acceptLanguage, type ProxyConfig, type Region } from '../../shared/network';
 import type { BrowserSettings } from '../../shared/types';
 import { t } from '../../shared/i18n';
@@ -47,6 +47,8 @@ async function sealPage(page: Page, mask: FingerprintMask): Promise<Disposable |
 }
 
 const SIDE_TIMEOUT_MS = 10_000;
+/** 外部 Chrome 的收集页怎么开。隐藏页面最干净，但只有 Mac 上会画面；Windows 上一帧都不画，页面里靠画面推进的内容不会动，改用最小化的窗口 */
+const SIDE_TARGET = process.platform === 'darwin' ? ({ type: 'other', params: { hidden: true } } as const) : ({ type: 'page', params: { newWindow: true, background: true, windowState: 'minimized' } } as const);
 
 /** H5 触摸点数：与真机一致（Playwright hasTouch 只给 1） */
 const MOBILE_TOUCH_POINTS = 5;
@@ -90,7 +92,7 @@ export interface SidePage {
 }
 
 /** 内嵌页面的视口、屏幕与触摸；scale 为显示缩放 */
-async function setScreen(cdp: CDPSession, settings: BrowserSettings, device: ReturnType<typeof mobileProfile> | null, scale: number): Promise<void> {
+async function setScreen(cdp: CDPSession, settings: EmulatedSettings, device: ReturnType<typeof mobileProfile> | null, scale: number): Promise<void> {
   const h5 = settings.pageMode === 'h5';
   const { width, height } = settings.viewport;
   await cdp.send('Emulation.setDeviceMetricsOverride', {
@@ -119,6 +121,8 @@ export interface BrowserSession {
   readonly pointerScale: number;
   /** 当前页面已崩溃（等待 recover） */
   readonly crashed: boolean;
+  /** 当前页面的调试会话，其他功能要用调试协议时用这一条：内嵌视图的页面另开一条，navigator.platform 的覆盖会失效 */
+  cdpSession(): Promise<CDPSession>;
   /** 强制结束当前页面（页面卡死时），之后需 recover */
   kill(): Promise<void>;
   /** 换上新页面并打开 url；之后 page 为新对象，页面上挂的监听、注入都需重新挂 */
@@ -363,6 +367,10 @@ class ChromeSession implements BrowserSession {
     return ready;
   }
 
+  cdpSession(): Promise<CDPSession> {
+    return this.prepare(this.page);
+  }
+
   async setRegion(region: Region): Promise<void> {
     this.region = region;
     this.workers.update({ identity: this.identity, mask: this.mask, region, touchPoints: this.mobile ? MOBILE_TOUCH_POINTS : 0 });
@@ -403,7 +411,7 @@ class ChromeSession implements BrowserSession {
   }
 
   /**
-   * 同一个 Chrome 里的隐藏页面：不占窗口和标签页，身份、登录、代理与主页面相同，画面照常刷新。
+   * 同一个 Chrome 里的收集页：隐藏着或最小化（见 SIDE_TARGET），身份、登录、代理与主页面相同，画面照常刷新。
    * 不另开无头浏览器：那是另一个浏览器，登录不通用，也更容易被认出来
    */
   async openSide(): Promise<SidePage> {
@@ -411,12 +419,12 @@ class ChromeSession implements BrowserSession {
     const { targetInfo } = await (await this.prepare(this.page)).send('Target.getTargetInfo');
     const cdp = await this.browser.newBrowserCDPSession(); // 一直挂着，断开后隐藏页面就被关掉
     const detach = () => cdp.detach().catch(() => undefined);
-    this.workers.expectHidden = true;
+    this.workers.expectSide = SIDE_TARGET.type;
     try {
       const [page] = await Promise.all([
         context.waitForEvent('page', { timeout: SIDE_TIMEOUT_MS }),
         // hidden 是新参数，Playwright 的类型里还没有
-        cdp.send('Target.createTarget', { url: 'about:blank', browserContextId: targetInfo.browserContextId, hidden: true } as Parameters<typeof cdp.send<'Target.createTarget'>>[1]),
+        cdp.send('Target.createTarget', { url: 'about:blank', browserContextId: targetInfo.browserContextId, ...SIDE_TARGET.params } as Parameters<typeof cdp.send<'Target.createTarget'>>[1]),
       ]);
       await this.prepare(page);
       const close = async () => {
@@ -428,7 +436,7 @@ class ChromeSession implements BrowserSession {
       await detach();
       throw e;
     } finally {
-      this.workers.expectHidden = false;
+      this.workers.expectSide = null;
     }
   }
 
@@ -508,7 +516,7 @@ export class EmbeddedSession implements BrowserSession {
   crashed = false;
   private h5 = false;
   private mouseAsTouch = true;
-  private emulation: { settings: BrowserSettings; scale: number } | null = null;
+  private emulation: { settings: EmulatedSettings; scale: number } | null = null;
   /**
    * 当前页面注入的指纹改写；身份变化时替换。handle 在发起注入时就同步记下：
    * 布局变化会并发调用 emulate，晚到的调用据此跳过或排在前一次之后，不会重复注入
@@ -531,9 +539,12 @@ export class EmbeddedSession implements BrowserSession {
     return this.conn.page;
   }
 
-  /** 其他功能要用调试协议时也用这一条：同一页面另开调试会话，navigator.platform 的覆盖会失效 */
-  get cdp(): CDPSession {
+  private get cdp(): CDPSession {
     return this.conn.cdp;
+  }
+
+  async cdpSession(): Promise<CDPSession> {
+    return this.cdp;
   }
 
   static async connect(target: EmbeddedTarget): Promise<EmbeddedSession> {
@@ -568,7 +579,7 @@ export class EmbeddedSession implements BrowserSession {
   }
 
   /** 应用视口模拟；scale 为显示缩放（内嵌视图实际尺寸 = 视口 × scale） */
-  async emulate(settings: BrowserSettings, scale: number): Promise<void> {
+  async emulate(settings: EmulatedSettings, scale: number): Promise<void> {
     this.emulation = { settings, scale };
     const h5 = settings.pageMode === 'h5';
     const device = h5 ? mobileProfile(settings, this.target.chromeVersion) : null;
@@ -611,7 +622,7 @@ export class EmbeddedSession implements BrowserSession {
     this.wantSeal = true;
     // 还没 emulate 过时等首次 emulate 再收起
     if (this.emulation) {
-      const { settings, scale } = this.emulation;
+      const { settings } = this.emulation;
       await this.reseal(stealthMask(settings, this.identityOf(settings), this.target.seed));
     }
   }
@@ -655,7 +666,7 @@ export class EmbeddedSession implements BrowserSession {
     }
   }
 
-  private identityOf(settings: BrowserSettings): BrowserIdentity {
+  private identityOf(settings: EmulatedSettings): BrowserIdentity {
     return settings.pageMode === 'h5' ? mobileProfile(settings, this.target.chromeVersion) : desktopIdentity(this.target.userAgent, this.target.chromeVersion, hostOs());
   }
 

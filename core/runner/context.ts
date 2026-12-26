@@ -21,7 +21,8 @@ export interface RunContext {
   data: RuntimeData | null;
   /** 截图保存目录 */
   screenshotDir: string;
-  log(level: LogLevel, message: string): void;
+  /** brief 见 LogEntry */
+  log(level: LogLevel, message: string, brief?: string | null): void;
   /** 停止信号 */
   signal: AbortSignal;
   /** 处于暂停时挂起，返回挂起时长（毫秒）；停止时抛出 StopError */

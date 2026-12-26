@@ -8,7 +8,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { t } from '../../shared/i18n';
-import { ALL_KINDS, kindOf, type Research, type ResearchAct, type ResearchQuery, type ResearchRecord, type ResearchReport, type ResearchRow, type SavedReport } from '../../shared/research';
+import { ALL_KINDS, byCautious, kindOf, type Research, type ResearchAct, type ResearchQuery, type ResearchRecord, type ResearchReport, type ResearchRow, type ResearchStock, type SavedReport } from '../../shared/research';
 
 export type Cell = string | number | null;
 /** 一个来源此刻的整条序列；live 为实时推送的（不是订阅时补发的） */
@@ -259,8 +259,30 @@ export class ResearchStore {
     });
   }
 
-  totals(): { sources: number; series: number; items: number } {
-    return this.all<{ sources: number; series: number; items: number }>('SELECT COUNT(DISTINCT source_id) sources, COUNT(*) series, COALESCE(SUM(count - holes), 0) items FROM series WHERE count > 0')[0]!;
+  /** 各厂商已经收集了多少，按厂商名排 */
+  stock(): ResearchStock[] {
+    const rows = this.all<{ vendor: string; name: string; series: number; items: number }>(
+      'SELECT src.vendor, src.name, COUNT(*) series, SUM(s.count - s.holes) items FROM series s JOIN sources src ON src.id = s.source_id WHERE s.count > 0 GROUP BY src.id ORDER BY src.vendor');
+    const stock = new Map<string, ResearchStock>();
+    for (const r of rows) {
+      const v = stock.get(r.vendor) ?? { vendor: r.vendor, sources: 0, series: 0, items: 0, kinds: [] };
+      stock.set(r.vendor, v);
+      v.sources++;
+      v.series += r.series;
+      v.items += r.items;
+      const name = kindOf(this.kinds, r.name);
+      const kind = v.kinds.find((k) => k.name === name);
+      if (kind) kind.sources++;
+      else v.kinds.push({ name, sources: 1 });
+    }
+    for (const v of stock.values()) v.kinds.sort((a, b) => b.sources - a.sources);
+    return [...stock.values()];
+  }
+
+  /** 一个厂商已经收集了多少 */
+  totals(vendor: string): { sources: number; series: number; items: number } {
+    return this.all<{ sources: number; series: number; items: number }>(
+      'SELECT COUNT(DISTINCT s.source_id) sources, COUNT(*) series, COALESCE(SUM(s.count - s.holes), 0) items FROM series s JOIN sources src ON src.id = s.source_id WHERE s.count > 0 AND src.vendor = ?', vendor)[0]!;
   }
 
   // ───────────── 评分 ─────────────
@@ -426,7 +448,7 @@ export class ResearchStore {
           secondHalf: rate100(r.v2!, r.a2!),
         };
       })
-      .sort((a, b) => (b.per100 ?? -Infinity) - (a.per100 ?? -Infinity) || b.wins / (b.wins + b.losses) - a.wins / (a.wins + a.losses));
+      .sort(byCautious);
   }
 
   /** 全部原始条目，逐行给出（导出 CSV 用，数据多时不整份放进内存） */

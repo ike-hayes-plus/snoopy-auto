@@ -88,12 +88,13 @@ export interface ResearchState {
   /** entering：正在进入收集的页面；collecting：正在收集；waiting：还不能收集，等流程进到页面，或等一会儿再试 */
   phase: 'off' | 'entering' | 'collecting' | 'waiting';
   message: string;
-  /** 研究库里的总数 */
+  /** 正在收集哪个厂商的；下面是研究库里这个厂商的总数 */
+  vendor: string;
   sources: number;
   series: number;
   items: number;
 }
-export const RESEARCH_OFF: ResearchState = { on: false, phase: 'off', message: '', sources: 0, series: 0, items: 0 };
+export const RESEARCH_OFF: ResearchState = { on: false, phase: 'off', message: '', vendor: '', sources: 0, series: 0, items: 0 };
 
 export const ResearchQuerySchema = z.object({
   /** 只看这个时间（毫秒）及以后的；null 为全部。近几天的按每一条的时间算，更早的按序列开始的时间算 */
@@ -140,6 +141,41 @@ export interface ResearchRow {
   secondHalf: number | null;
 }
 
+/** 胜率（平的不算）；没分出过输赢的为 null */
+const winShare = (r: Pick<ResearchRow, 'wins' | 'losses'>) => (r.wins + r.losses ? r.wins / (r.wins + r.losses) : null);
+
+/** 从大到小，没有值的在最后 */
+const descending = (a: number | null, b: number | null) => (a === null || b === null ? Number(a === null) - Number(b === null) : b - a);
+
+/** 默认的先后：每 100 的输赢减去误差，从高到低，数据少、碰巧赢得多的排不到前面；算不出误差的在后，只有胜率的最后 */
+export const byCautious = (a: ResearchRow, b: ResearchRow): number => {
+  const floor = (r: ResearchRow) => (r.per100 === null || r.margin === null ? null : r.per100 - r.margin);
+  return descending(floor(a), floor(b)) || descending(a.per100, b.per100) || descending(winShare(a), winShare(b));
+};
+
+/** 能按哪些列排 */
+export const RESEARCH_SORTS = {
+  acted: (r) => r.acted,
+  winRate: winShare,
+  per100: (r) => r.per100,
+  margin: (r) => r.margin,
+  expected: (r) => r.expected,
+  firstHalf: (r) => r.firstHalf,
+  secondHalf: (r) => r.secondHalf,
+  needed: (r) => stillNeeded(r),
+} satisfies Record<string, (r: ResearchRow) => number | null>;
+export interface ResearchSort {
+  by: keyof typeof RESEARCH_SORTS;
+  /** 从小到大 */
+  up: boolean;
+}
+
+/** 按某一列排，没有值的总在最后；一样的保持默认的先后 */
+export function sortRows(rows: readonly ResearchRow[], { by, up }: ResearchSort): ResearchRow[] {
+  const of = RESEARCH_SORTS[by];
+  return [...rows].sort((a, b) => (up && of(a) !== null && of(b) !== null ? -1 : 1) * descending(of(a), of(b)));
+}
+
 /**
  * 还差参与多少次才能下结论：几十个方案一起比时，把“理论上的输赢”和“不输不赢”分清楚要的次数（z 取 3，八成把握）减去已有的。
  * 误差按现在的估，数据少时只是大概；没有误差或理论值的为 null，够了为 0
@@ -181,8 +217,18 @@ export interface SavedReport {
   params: string;
   report: ResearchReport;
 }
+/** 研究库里一个厂商的全部数据，和查询条件无关 */
+export interface ResearchStock {
+  vendor: string;
+  sources: number;
+  series: number;
+  items: number;
+  /** 各类型有多少个来源，多的在前 */
+  kinds: { name: string; sources: number }[];
+}
 export interface ResearchView {
   report: ResearchReport;
+  stock: ResearchStock[];
   /** 按查询里的 periods 依次 */
   periods: ResearchRow[][];
   params: string;

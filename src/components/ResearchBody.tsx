@@ -4,10 +4,10 @@
 import { Download } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { t } from '../../shared/i18n';
-import { ALL_KINDS, stillNeeded, type Research, type ResearchQuery, type ResearchRow, type ResearchState, type ResearchView } from '../../shared/research';
+import { ALL_KINDS, sortRows, stillNeeded, type Research, type ResearchQuery, type ResearchRow, type ResearchSort, type ResearchState, type ResearchView } from '../../shared/research';
 import { api, errorText } from '../lib/api';
 import { useStore } from '../store';
-import { num, signed, Table, winRate } from './Dashboard';
+import { num, signed, Table, winRate, type TableHead } from './Dashboard';
 import { Tile } from './DatasetStatsView';
 import { Button, Select } from './ui';
 
@@ -15,7 +15,7 @@ const units = (u: Research['units']) => ({ source: u.source || t('来源', ' sou
 
 export function researchStatus(s: ResearchState, spec: Research): string {
   const u = units(spec.units);
-  return `${s.message} · ${num(s.sources)} ${u.source} · ${num(s.series)} ${u.series} · ${num(s.items)} ${u.item}`;
+  return `${s.message} · ${s.vendor} ${num(s.sources)} ${u.source} · ${num(s.series)} ${u.series} · ${num(s.items)} ${u.item}`;
 }
 
 /** 扣掉误差后能不能下结论；前后两半方向不一致的也不算数 */
@@ -159,6 +159,15 @@ export function ResearchBody({ spec, since, periods }: { spec: Research; since: 
             <Tile title={t('时间跨度（小时）', 'Time span (hours)')} value={hours.toFixed(1)} />
             {r.pending > 0 && <Tile title={t('还在计算', 'Still scoring')} value={`${num(r.pending)} ${u.series}`} />}
           </div>
+          <ul aria-label={t('已收集的全部数据', 'Everything collected')} className="space-y-1 text-slate-400">
+            {view.stock.map((v) => (
+              <li key={v.vendor}>
+                <span className="text-slate-200">{v.vendor}</span>
+                {t(` 一共 ${num(v.sources)} ${u.source} · ${num(v.series)} ${u.series} · ${num(v.items)} ${u.item}`, `: ${num(v.sources)}${u.source}, ${num(v.series)}${u.series}, ${num(v.items)}${u.item}`)}
+                {spec.kinds.length > 0 && `（${v.kinds.map((k) => `${k.name || t('还不知道名称', 'Name unknown')} ${num(k.sources)}`).join('、')}）`}
+              </li>
+            ))}
+          </ul>
           {r.split && (
             <p className="text-slate-400">
               {t(`分界：${new Date(r.split.at).toLocaleString('zh-CN', { hour12: false })}。`, `Cut-off: ${new Date(r.split.at).toLocaleString('en-US')}. `)}
@@ -185,8 +194,8 @@ export function ResearchBody({ spec, since, periods }: { spec: Research; since: 
           )}
           <p className="text-slate-500">
             {t(
-              `“误差”是 95% 的范围：每 100 的输赢加减误差之后仍大于 0，且前后两半都赚，才写“目前是赚的”。同时比较 ${r.rows.length} 个，碰巧有一个超出误差并不稀奇，要看它在之后新收集的数据上是否还成立。“还差”是大约还要参与多少次才能下结论。`,
-              `"Margin" is the 95% range: a plan is "Ahead so far" only if its result per 100 stays above 0 after the margin and both halves are positive. With ${r.rows.length} plans compared at once, one exceeding the margin by chance is not unusual; check that it still holds on data collected later. "Still needed" is roughly how many more times a plan must act before it can be judged.`,
+              `“误差”是 95% 的范围：每 100 的输赢加减误差之后仍大于 0，且前后两半都赚，才写“目前是赚的”。同时比较 ${r.rows.length} 个，碰巧有一个超出误差并不稀奇，要看它在之后新收集的数据上是否还成立。默认按“每 100 输赢减去误差”从高到低排，数据少、碰巧赢得多的排不到前面；点表头可以换一列排。“还差”是大约还要参与多少次才能下结论。`,
+              `"Margin" is the 95% range: a plan is "Ahead so far" only if its result per 100 stays above 0 after the margin and both halves are positive. With ${r.rows.length} plans compared at once, one exceeding the margin by chance is not unusual; check that it still holds on data collected later. Plans are ranked by result per 100 minus the margin, so lucky plans with little data do not rise to the top; click a column header to sort by it. "Still needed" is roughly how many more times a plan must act before it can be judged.`,
             )}
             {view.params && t(` 参数：${view.params}。`, ` Parameters: ${view.params}.`)}
           </p>
@@ -216,11 +225,27 @@ const needed = (r: ResearchRow) => {
 };
 
 function Rows({ rows, trained }: { rows: ResearchRow[]; trained?: ResearchRow[] }) {
-  const head = [t('方案', 'Plan'), t('参与', 'Acted'), t('胜率', 'Win rate'), t('每 100 输赢', 'Per 100'), t('误差 ±', 'Margin ±'), t('理论', 'Theory'), t('前一半', '1st half'), t('后一半', '2nd half'), t('还差', 'Still needed'), ...(trained ? [t('训练段', 'Training')] : []), t('结论', 'Verdict')];
+  const [sort, setSort] = useState<ResearchSort | null>(null);
+  // 点一下从大到小，再点从小到大，再点回到默认
+  const next = (by: ResearchSort['by']) => setSort(sort?.by !== by ? { by, up: false } : sort.up ? null : { by, up: true });
+  const column = (by: ResearchSort['by'], label: string): TableHead => ({ label, right: true, onSort: () => next(by), ...(sort?.by === by && { sorted: sort.up ? 'ascending' : 'descending' }) });
+  const head: TableHead[] = [
+    { label: t('方案', 'Plan'), right: false },
+    column('acted', t('参与', 'Acted')),
+    column('winRate', t('胜率', 'Win rate')),
+    column('per100', t('每 100 输赢', 'Per 100')),
+    column('margin', t('误差 ±', 'Margin ±')),
+    column('expected', t('理论', 'Theory')),
+    column('firstHalf', t('前一半', '1st half')),
+    column('secondHalf', t('后一半', '2nd half')),
+    column('needed', t('还差', 'Still needed')),
+    ...(trained ? [{ label: t('训练段', 'Training'), right: true }] : []),
+    { label: t('结论', 'Verdict'), right: false },
+  ];
   return (
     <Table
-      head={head.map((label, i) => ({ label, right: i > 0 && i < head.length - 1 }))}
-      rows={rows.map((r) => {
+      head={head}
+      rows={(sort ? sortRows(rows, sort) : rows).map((r) => {
         const before = trained?.find((x) => x.name === r.name);
         return [r.name, num(r.acted), winRate(r), per100(r.per100), margin(r), per100(r.expected), per100(r.firstHalf), per100(r.secondHalf), needed(r), ...(trained ? [before ? per100(before.per100) : '—'] : []), trained ? checked(r, before) : verdict(r)];
       })}

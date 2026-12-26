@@ -52,43 +52,55 @@ pnpm dev
 
 ## Usage
 
-The window has four areas: the top bar (browser and run controls), the left panel (variables and components), the center (the page under test), and the right panel (flows and logs). Drag the dividers on either side of the page to resize the left and right panels; the page keeps its displayed size. Double-click a divider to reset. With external Chrome the page is in its own window, so the center collapses and the two panels fill the window; it comes back with the built-in browser. Each section of the left panel folds with the arrow left of its title and stays that way next time; only "Environment and variables" and "Accounts" are expanded by default.
+The window has three areas: the top bar (shared), the page under test on the left, and the content on the right. The content has two pages, switched at the far left of the top bar:
+
+- **Run**: for everyday runs. The left column, next to the page, has results (today's summary, the dashboard and the analysis mode switch) and the status (balance, today's result, the current decision and the like); the right column has parameters, with rarely used advanced settings collapsed at the end, and the activity feed below. Status, parameters and results are declared by the referenced packs.
+  - The activity feed lists the key log entries: decisions and outcomes, entering and leaving, warnings and errors, newest first. Click "Full log and data" for everything, on the Setup page.
+- **Setup**: the left column has variables, accounts, components, popups and keep-alive; the right column has flows, with the run log, runtime data and datasets below them (collapsible).
+
+Switching only changes the content; the page view stays put and a running flow is not affected. Schemes with a control panel open on Run, others on Setup; after that, the last page viewed is remembered per scheme.
+
+Drag the divider between the two columns to resize them; the page keeps its displayed size. Double-click to reset. With external Chrome the page is in its own window and the two columns fill the app window. Each section in the left column of Setup folds with the arrow left of its title and stays that way next time; only "Environment and variables" and "Accounts" are expanded by default.
 
 ### 1. Open the page under test
 
-In the top bar, choose the browser (built-in browser / external Chrome), the page mode (H5 / Web) and the resolution, enter the URL, and open the browser.
+Click "Browser" in the top bar, choose the browser (built-in browser / external Chrome), the page mode (H5 / Web) and the device, enter the URL and press Enter, or click "Open" in the top bar.
 
-The resolution can be a device preset, a custom size, or "Responsive" (built-in browser only: the viewport follows the size of the center area and the page is shown at 100%). The zoom next to it (Fit / 50%–150%) only changes how large the page is drawn in the center area; it is a local preference and is not saved in the scheme. If the chosen zoom doesn't fit, it shrinks automatically until it does. When the zoom is "Fit", the dropdown shows the actual zoom (e.g. "Fit 88%"); when the chosen zoom doesn't fit, it shows "100% → 88%" highlighted in yellow. The second row of the top bar holds the everyday controls: scheme, network, account, observe mode, scripts and status, plus the "Markers" and "Auto-close popups" toggles when the window is wide enough. In a narrow window these two toggles move into the "More" menu; "Anti-detection", "Anti-detection self-check" and "Clear site data" are always in "More". At startup, if the screen is large enough, the window grows so the current viewport can be shown at 100%.
+The resolution can be a device preset, a custom size, or "Responsive" (built-in browser only: the viewport follows the size of the page area, which has a divider of its own, and the page is shown at 100%). The zoom (Fit / 50%–150%) only changes how large the page is drawn in the page area; it is a local preference and is not saved in the scheme. If the chosen zoom doesn't fit, it shrinks automatically until it does. When the zoom is "Fit", the dropdown shows the actual zoom (e.g. "Fit 88%"); when the chosen zoom doesn't fit, it shows "100% → 88%" highlighted in yellow. At startup, if the screen is large enough, the window grows so the whole device fits.
 
-The built-in browser's site data (cookies, local storage, cache) is stored locally, separately per scheme and account. This includes session cookies and the page's sessionStorage, which browsers normally drop on close (encrypted in `logins/` in the data folder), so you stay logged in after reopening as long as the site hasn't expired the login. If a site shows a blank page or loads incorrectly (for example, it cached a stale resource URL locally), use "Clear site data" in the top bar's "More" menu to clear the current scheme's (and account's) data and reload. This also signs you out.
+A phone in portrait is taller than a laptop screen, so in the built-in browser's H5 mode the page height follows the window by default and the page is shown at 100% instead of being scaled down (up to the device height; the reported screen size is still the device's). The page height stays fixed while a flow runs and catches up with the window afterwards. If you need the full device height, turn off "Page height follows the window" in the "Browser" panel; the page is then scaled down when the window is too short.
+
+The top bar is always a single row: page switch, scheme, account, browser, run controls, observe mode and status. "Step" is shown on Setup only. In a narrow window the buttons show icons only. "Scripts" is in the top bar on Setup; on Run or in a narrow window, find it in the "More" menu. "Anti-detection", "Anti-detection self-check", "Clear site data", "Show markers" and "Auto-close blocking popups" are always in "More".
+
+Sign-in state is stored locally, separately per scheme and account (encrypted in `logins/` in the data folder), including session cookies and the page's sessionStorage, which browsers normally drop on close. The built-in browser and external Chrome share it, so you stay logged in after reopening or switching browsers as long as the site hasn't expired the login. If a site shows a blank page or loads incorrectly (for example, it cached a stale resource URL locally), use "Clear site data" in the top bar's "More" menu to clear the current scheme's (and account's) data and reload. This also signs you out.
 
 **Anti-detection** (part of the scheme, on by default; switch it in the "More" menu): it makes the browser mimic a real user's environment, for testing a site's risk controls and bot detection. It hides automation traces (`navigator.webdriver`, globals and page elements left by the tool's injected code; patched functions look native), reports CPU cores / memory / screen / GPU according to the chosen device, and adds per-account fixed noise to Canvas / Audio readings. Flows also switch to human-like input: clicks land at a small random offset around the target's center, touches have a press duration and contact size, the mouse moves along a curve before clicking, text is typed character by character, and scrolling uses real wheel / finger swipes. As a result, flows run somewhat slower than without it (about 0.1 s per typed character). The setting is saved in the scheme; toggling it while the browser is open reopens the browser automatically. Device emulation (UA, Client Hints, touch) is independent of it and always applies. "Anti-detection self-check" opens a local detection page in the current browser and runs the techniques sites commonly use; the results are shown on the page and written to the run log (this navigates away from the current page). While markers are shown, the page contains marker-layer elements, so turn markers off when testing anti-detection. There are things it cannot hide; see "Known limitations of anti-detection" below. Read "Responsible use" before using it.
 
 **Network and proxy** (part of the scheme): some sites are only reachable from certain regions, so you can route the browser through a proxy.
-- The globe button in the top bar opens "Network". The left side lists "Direct" and your saved proxies (new, duplicate, delete); click one to use it, and its settings appear on the right ("Direct" has nothing to set). Each proxy has its own address, username and password, expected region, time zone and language. The dropdown next to the globe button switches straight between "Direct" and any proxy; each proxy keeps its settings, so you don't have to edit them back and forth. If the browser is open and no flow is running, switching reopens it with the new settings; if a flow is running, the change applies the next time the browser opens.
+- "Network settings" in the top bar's "Browser" panel opens "Network". The left side lists "Direct" and your saved proxies (new, duplicate, delete); click one to use it, and its settings appear on the right ("Direct" has nothing to set). Each proxy has its own address, username and password, expected region, time zone and language. The dropdown next to it switches straight between "Direct" and any proxy; each proxy keeps its settings, so you don't have to edit them back and forth. If the browser is open and no flow is running, switching reopens it with the new settings; if a flow is running, the change applies the next time the browser opens.
 - Enter the proxy as `http://host:port` or `socks5://host:port`, with the username and password in their own fields (SOCKS proxies don't support a username and password; use the HTTP port for authenticated proxies). The username and password are stored in the proxy itself, with no separate variable needed. When exporting a scheme you can leave passwords out (they then need to be filled in again after import).
 - Direct: no proxy, no exit check; time zone and language follow the system.
 - With a proxy, the browser first visits the exit check URL (shared by all proxies; ipinfo.io by default, which sends your exit IP to that service) to find the exit IP and its region. If the check fails or the region doesn't match, the browser closes with an error instead of visiting the target site from the wrong exit. If the proxy can't connect, the page won't open either; it never falls back to a direct connection.
 - While the browser starts, the exit is checked and the page loads, a progress bar along the top of the page area shows what is happening (e.g. "Checking exit IP…", "Loading 40ywsm.com…"). With a slow proxy the page can stay blank for a while; this tells you it's still loading.
 - A time zone that doesn't match the exit IP is a common risk signal. The time zone can follow the system, follow the exit IP, or be set explicitly. The language (e.g. `en-PH`) sets both the language the page sees and `Accept-Language`. Pages and Workers see the same values.
 - With a proxy on, WebRTC goes only through the proxy and won't expose your real local IP via STUN.
-- The globe button shows the current exit (e.g. `PH 203.0.113.7`); the check result is also written to the runtime data `network` (`ip`, `country`, `timezone`, `proxy`, `at`).
+- The "Browser" panel shows the current exit (e.g. `PH 203.0.113.7`); the check result is also written to the runtime data `network` (`ip`, `country`, `timezone`, `proxy`, `at`).
 
 ### 2. Configure variables
 
-Add URLs and other variables under "Environment and variables" in the left panel, and reference them as `{{variableName}}` in URLs, bound URLs and input text. Variable types:
+Add URLs and other variables under "Environment and variables" on the Setup page, and reference them as `{{variableName}}` in URLs, bound URLs and input text. Variable types:
 - **URL**: appears in the bound URL's "Pick a URL variable…".
 - **Text**: plain text.
 - **Secret**: masked in the UI (click the eye to reveal) and stored encrypted locally (the key is `secret.key` in the data directory; copy it along with the data directory).
 - **Number**: numeric input with optional minimum and maximum.
 - **Select**: pick one of the listed options. With "Multiple" on, pick several, or type ones that aren't listed; the value is comma-separated.
-- **Library**: pick one library from the script libraries whose names start with a given prefix (e.g. pick a run mode from all `Mode·…` libraries). The description of the selected library is shown below the control, taken from the comment at the top of its code; `{Timeout}` in that comment is replaced by the current value of the variable `Fast·Timeout` (or `Timeout` if there is none).
+- **Library**: pick one library from the script libraries whose names start with a given prefix (e.g. pick a run mode from all `Mode·…` libraries). The description of the selected library can be expanded below the control (collapsed by default); it is taken from the comment at the top of its code; `{Timeout}` in that comment is replaced by the current value of the variable `Fast·Timeout` (or `Timeout` if there is none).
 
 All values are stored as strings; scripts convert them as needed. Compute scripts read variables on every run, so a change made while running takes effect in the next round (including the next round of a sub-flow).
 
-**Accounts**: usernames and passwords are filled in under "Accounts" in the left panel, not in variables. Add as many as you need and use one at a time (for example, a test account runs out of balance and you need another):
+**Accounts**: usernames and passwords are filled in under "Accounts" on the Setup page, not in variables. Add as many as you need and use one at a time (for example, a test account runs out of balance and you need another):
 - Flows reference them as usual with `{{username}}` and `{{password}}`, which resolve to the account in use. All other variables are shared by every account, so there is only one place to change them.
-- Turn on the switch next to an account to use it; the previous one turns off. If the browser is open, it switches to that account's session: the built-in browser keeps sign-in state per account, so it's still there when you switch back. External Chrome starts a fresh session every time it opens. Switching clears runtime data, and you can't switch while a flow is running.
+- Pick an account in the top bar, or turn on the switch next to it on the Setup page, to use it; the previous one turns off. If the browser is open, it switches to that account's session: sign-in state is kept per account and shared by the built-in browser and external Chrome, so it's still there when you switch back. Switching clears runtime data, and you can't switch while a flow is running.
 - If a flow needs a username or password that isn't filled in, you're told before it runs and the run is blocked.
 - If something else differs per account (such as a merchant ID), click the person button next to the variable to move it to "Accounts"; the button next to each account field moves it back to a shared variable.
 - In older schemes, a username and password kept in variables become the first account when the scheme is opened, together with its sign-in state.
@@ -97,7 +109,7 @@ All values are stored as strings; scripts convert them as needed. Compute script
 
 ### 3. Pick components
 
-Components are the targets a flow acts on or checks. Open the browser and go to the page containing the target before picking. In the left panel, click a card's name or ✎ to expand it for editing; the card's second line shows its current binding, e.g. "Bound to: /login".
+Components are the targets a flow acts on or checks. Open the browser and go to the page containing the target before picking. On the Setup page, click a card's name or ✎ to expand it for editing; the card's second line shows its current binding, e.g. "Bound to: /login".
 
 **DOM components** (buttons, input fields and other web elements)
 1. Click "Pick with picker". Moving the mouse over the page highlights elements; click the target to pick it. The click while picking doesn't actually trigger anything on the page.
@@ -129,13 +141,13 @@ Components are the targets a flow acts on or checks. Open the browser and go to 
   | More complex rules | Contains, regex |
   | Usable on any page (not recommended) | Leave empty |
 
-Turn on the "Markers" toggle in the top bar (in the "More" menu when the window is narrow) to see picked components on the page. They only appear once you're on the bound page and the target has loaded, so if a marker doesn't show up, check the bound URL first.
+Turn on "Show markers" in the "More" menu to see picked components on the page. They only appear once you're on the bound page and the target has loaded, so if a marker doesn't show up, check the bound URL first.
 
 ### 4. Build flows
 
 **Record**: with the browser open, click "Record" next to "Flows" and use the page as usual. Clicks, typing and Enter are recorded in order as steps of the current flow, and the components they use are picked automatically (existing ones are reused). Click "Stop" to finish. If the flow has no steps yet, an "Open page" step is added first automatically.
 - Input is recorded when you leave the field or press Enter, and repeated edits to the same field keep only the final value. Values typed into password fields go into a secret variable (stored encrypted), and the step uses `{{password}}`.
-- Clicks on a canvas create a small region centered on the click point, which you can resize in the left panel.
+- Clicks on a canvas create a small region centered on the click point, which you can resize on the Setup page.
 - Dropdowns are recorded with the option you picked. File uploads are recorded too, but pages can't see full file paths, so open that step afterwards and choose the file once. Multi-select lists and sliders can't be recorded; the log tells you.
 - After recording you usually also want to add "Wait for condition" and "Assert" steps so the flow stays stable when the page is slow.
 
@@ -167,7 +179,7 @@ A flow can run once, a fixed number of times, or loop forever, with an interval 
 
 ### 5. Run
 
-Click "Run flow" in the top bar to start; you can pause / resume / step / stop. The run log is shown live at the bottom right.
+Click "Start" in the top bar to run the flow; you can pause / resume / step / stop. The run log is shown live at the bottom right.
 
 - Configuration changes made while running don't require stopping; they take effect at the start of the next round.
 - When a step finally fails, a screenshot is taken automatically; click "View" in the log to open it.
@@ -178,7 +190,7 @@ Click "Run flow" in the top bar to start; you can pause / resume / step / stop. 
 
 During long runs the page may break (session expired, connection dropped, kicked back to the home page), or it may simply be in a normal long wait. The tool doesn't assume how to tell these apart; you configure that for the page under test.
 
-**Recovery rules** ("Unattended", below the flow in the right panel):
+**Recovery rules** ("Unattended", above the flow's steps on the Setup page):
 - Each rule has a condition and a recovery start. The condition can be any condition type: URL matches the login page, a DOM element "Log in again" appears, runtime data (such as `ws.closed`, written by a script on a WebSocket close event), a page script, and so on. When the condition holds, the page is considered broken and execution restarts from the recovery start.
 - Different kinds of failure can have different rules. For example, a disconnect goes back only to the "open page" step, while an expired session goes back to the login steps.
 - Rules are only checked while executing the loop start and later steps, so "not logged in" during the login process isn't mistaken for a failure. While a step runs, rules are checked periodically in the background; a match interrupts the current step, including waits with no time limit.
@@ -191,7 +203,7 @@ During long runs the page may break (session expired, connection dropped, kicked
 
 **Idle alert**: when a round runs longer than the set duration without finishing, it writes a log entry and sends one system notification, optionally including a piece of runtime data (such as the latest message), to help you tell a normal long wait from a problem. The alert doesn't interrupt the flow.
 
-**Keep-alive** ("Keep-alive and notifications" in the left panel):
+**Keep-alive** ("Keep-alive and notifications" on the Setup page):
 - While the browser is open, at a set interval (10 minutes by default), it requests a URL from the current page with cookies, or runs a script, so the session doesn't expire from inactivity.
 - A non-2xx response, a redirect (optional), or a script that throws or returns `false` counts as a failure.
 - Each result is written to runtime data `keepAlive` (`ok`, `status`, `error`, `at`). You can add a recovery rule: `ok` in `keepAlive` equals `false`.
@@ -200,7 +212,7 @@ During long runs the page may break (session expired, connection dropped, kicked
 
 ## Handling popups
 
-- **Page popups**: add rules (detection condition + close action) under "Popup closing" in the left panel. When the "Auto-close popups" toggle in the top bar (in the "More" menu when the window is narrow) is on, popups are closed whenever they're detected during a run. If the thing you're testing is the popup itself, turn the toggle off or set it per step.
+- **Page popups**: add rules (detection condition + close action) under "Popup closing" on the Setup page. When "Auto-close blocking popups" in the "More" menu is on, popups are closed whenever they're detected during a run. If the thing you're testing is the popup itself, turn the toggle off or set it per step.
 - **Native dialogs** (alert / confirm / prompt): in the same section, choose to accept automatically, dismiss automatically, or treat them as step failures.
 
 ## Scripts and runtime data
@@ -293,10 +305,10 @@ The tool itself only provides general-purpose capabilities and isn't tied to any
 - **Code is confirmed on import**: if an imported scheme or pack contains scripts, page expressions or steps that upload local files, they're listed so you can confirm the source is trustworthy before importing.
 - **References**: add them under "Add pack" in "Manage". The pack's items appear in each list, tagged with the pack name and read-only. Flows call the pack's flows with a "Call sub-flow" step, and compute scripts use `lib()` to reference its libraries.
 - **Entry frame**: which iframe level the pack's contents live in. Leave it empty when the platform opens the game page directly; when the game is embedded in an iframe on the platform, enter that iframe's selector. The pack's locators, page bindings and URL conditions are all relative to this level, so the same pack can serve both kinds of platform. When the entry frame isn't empty, the pack's "inject before page load" scripts are injected into all frames, and each script decides from the URL whether to take effect.
-- **Editing a pack**: click "Edit" next to a pack in "Manage". The left and right panels switch to that pack's contents, and you pick components and build flows just as in a scheme; click "Back to scheme" at the top to return.
+- **Editing a pack**: click "Edit" next to a pack in "Manage". The Setup page switches to that pack's contents, and you pick components and build flows just as in a scheme; click "Back to scheme" at the top to return.
 - **Datasets**: datasets declared by a pack are shared by all schemes that reference it, and each record notes which scheme wrote it (you can filter and group by the `_scheme` field in stats). A scheme's own datasets are still stored per scheme.
-- **Panel**: a pack can declare a control panel. Once referenced, the right panel gets a "Panel" tab, shown by default, where you can change variables and watch runtime data and stats; run, stop and observe mode are in the top bar. If the pack declares a dashboard (`panel.dashboard`), today's summary appears at the top; click "Open dashboard" for win rate, cumulative curve, group comparison and recent records. Variables changed on the panel are the scheme's variables of the same name.
-- **Analysis mode**: when a referenced pack declares `research`, a switch appears next to Observe mode. While it is on, a hidden background page reads its messages without sending anything and stores the data in a local database with no limit. It shares the flow's login session, so both run at the same time. See how each plan does under "Analysis" in the dashboard; the data can be exported as CSV.
+- **Panel**: a pack can declare a control panel. Once referenced, it is shown on the Run page (each section can declare its `area`: status, params, result or advanced), where you can change variables and watch runtime data and stats; run, stop and observe mode are in the top bar. If the pack declares a dashboard (`panel.dashboard`), today's summary appears under "Results"; click "Open dashboard" for win rate, cumulative curve, group comparison and recent records. Variables changed on the panel are the scheme's variables of the same name.
+- **Analysis mode**: when a referenced pack declares `research`, a switch appears under "Results" on the Run page. While it is on, a hidden background page reads its messages without sending anything and stores the data in a local database with no limit. It shares the flow's login session, so both run at the same time. See how each plan does under "Analysis" in the dashboard; the data can be exported as CSV.
 - **Glossary**: a pack can define terms in `glossary` in `pack.json` (`[{ "term": …, "text": …, "group": … }]`). "More → Glossary" shows them together with pack variable descriptions, library option descriptions and the app's own terms, and is searchable.
 - **Issues**: missing packs, name conflicts and the like are shown next to the scheme name; before a run, only items this run will actually use are reported as errors.
 
@@ -306,7 +318,7 @@ One scheme per project under test. Switch with the dropdown in the top bar; "Man
 
 - **Sharing**: an exported scheme file includes the packs it references, and they're installed along with it on import. If the recipient already has a pack with the same id but different content, they're asked whether to overwrite it (the old one is kept under a new name) or keep their local copy; packs installed from git always keep the local version (use "Update"). If a scheme with the same name exists, the import lists what would change and lets you "Overwrite" (default) or "Add as new": overwriting keeps the local observe mode, login state and datasets, fills secrets missing from the file with the local ones, and saves the old scheme in the `schemes` folder. The current scheme can't be overwritten while a flow is running. You can choose whether to include passwords when exporting. Import only accepts exported scheme files.
 - **Let AI write schemes**: scheme files are JSON with a schema ([`docs/scheme.schema.json`](docs/scheme.schema.json)). Give it and the page HTML to an AI tool to generate a scheme, check it with `pnpm check-scheme scheme.json`, then import. How-to and prompts: [Generating schemes with AI tools](docs/ai-guide.en.md).
-Each scheme's configuration, built-in browser sign-in state, failure screenshots and datasets are independent. Switching schemes closes the browser; you can't switch while a flow is running.
+Each scheme's configuration, sign-in state, failure screenshots and datasets are independent. Switching schemes closes the browser; you can't switch while a flow is running.
 
 ## Command-line runs
 
@@ -338,7 +350,7 @@ The interface is available in Chinese and English and follows the system languag
 | Installed | `~/.snoopy-auto/` (on Windows, `C:\Users\<username>\.snoopy-auto\`) |
 | Custom | Environment variable `SNOOPY_DATA_DIR` |
 
-Configuration, packs (`packs/`), failure screenshots, log files (`logs/`, kept for 14 days), datasets (`datasets/`) and OCR models (`ocr/`) all live here; don't commit them to a repository. Directory layout: [Technical design · Configuration storage and multiple schemes](docs/design.md#10-配置存储与多方案) (Chinese).
+Configuration, packs (`packs/`), failure screenshots, log files (`logs/`, kept for 14 days, 200 MB at most in total), datasets (`datasets/`) and OCR models (`ocr/`) all live here; don't commit them to a repository. Directory layout: [Technical design · Configuration storage and multiple schemes](docs/design.md#10-配置存储与多方案) (Chinese).
 
 ## Known limitations of anti-detection
 

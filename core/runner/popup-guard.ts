@@ -51,7 +51,7 @@ export class PopupGuard {
           await clickAt(this.ctx, at.value);
         }
         closed++;
-        this.ctx.log('info', t(`已关闭弹窗「${name}」`, `Closed popup "${name}"`));
+        this.ctx.log('info', t(`已关闭弹窗「${name}」`, `Closed popup "${name}"`), null);
         await sleep(this.ctx, SETTLE_MS);
       } catch (e) {
         if (e instanceof StopError) throw e;

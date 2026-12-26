@@ -61,23 +61,43 @@ describe('日志出口', () => {
     expect(await readFile(join(dir, '2026-12-10.log'), 'utf8')).toContain('明天');
   });
 
-  it('单日超过上限后只写一行说明，界面照常推送', async () => {
+  it('单日写到上限就换名接着写，最新的总在；重启后仍按已写大小判断', async () => {
     const dir = await tempDir();
     const pushed: LogEntry[] = [];
-    const sink = new LogSink(dir, (b) => pushed.push(...b), { now: () => T0, maxFileBytes: 200 });
-    for (let i = 0; i < 10; i++) {
-      sink.write(entry(`消息 ${i} ${'x'.repeat(30)}`));
+    const open = () => new LogSink(dir, (b) => pushed.push(...b), { now: () => T0, maxFileBytes: 300 });
+    let sink = open();
+    for (let i = 0; i < 20; i++) {
+      if (i === 10) sink = open();
+      sink.write(entry(`消息 ${i}。${'x'.repeat(30)}`));
       sink.flush();
     }
-    const text = await readFile(join(dir, '2026-12-09.log'), 'utf8');
-    expect(text.match(/当天后续日志不再写入文件/g)).toHaveLength(1);
-    expect(text).not.toContain('消息 9');
-    expect(pushed).toHaveLength(10);
-    // 重启后仍按已写大小判断
-    const again = new LogSink(dir, () => undefined, { now: () => T0, maxFileBytes: 200 });
-    again.write(entry('重启后'));
-    again.flush();
-    expect(await readFile(join(dir, '2026-12-09.log'), 'utf8')).toBe(text);
+    expect((await readdir(dir)).sort()).toEqual(['2026-12-09.1.log', '2026-12-09.log']);
+    const [old, now] = await Promise.all(['2026-12-09.1.log', '2026-12-09.log'].map((f) => readFile(join(dir, f), 'utf8')));
+    expect(now).toContain('消息 19。');
+    expect(Math.max(Buffer.byteLength(old!), Buffer.byteLength(now!))).toBeLessThanOrEqual(300);
+    // 两个文件接得上，中间没漏
+    const kept = [...(old! + now!).matchAll(/消息 (\d+)。/g)].map((m) => Number(m[1]));
+    expect(kept).toEqual(Array.from({ length: kept.length }, (_, i) => 20 - kept.length + i));
+    expect(pushed).toHaveLength(20);
+  });
+
+  it('全部日志加起来超过总上限时从最旧的删起，别的文件不动', async () => {
+    const dir = await tempDir();
+    for (const f of ['2026-12-05.log', '2026-12-06.log', '2026-12-07.1.log', '2026-12-07.log', 'notes.txt']) await writeFile(join(dir, f), 'x'.repeat(100));
+    const sink = new LogSink(dir, () => undefined, { now: () => T0, maxFileBytes: 100, maxTotalBytes: 300 });
+    sink.write(entry('今天'));
+    sink.flush();
+    expect((await readdir(dir)).sort()).toEqual(['2026-12-07.1.log', '2026-12-07.log', '2026-12-09.log', 'notes.txt']);
+  });
+
+  it('一下子来太多时，推给界面的只有最近 1000 条，文件里是全的', async () => {
+    const dir = await tempDir();
+    const pushed: LogEntry[] = [];
+    const sink = new LogSink(dir, (b) => pushed.push(...b), { now: () => T0 });
+    for (let i = 0; i < 1500; i++) sink.write(entry(`第${i}条`));
+    sink.flush();
+    expect([pushed.length, pushed.at(-1)!.message]).toEqual([1000, '第1499条']);
+    expect((await readFile(join(dir, '2026-12-09.log'), 'utf8')).trim().split('\n')).toHaveLength(1500);
   });
 
   it('日志目录不可写时不抛错，界面提示一次', async () => {

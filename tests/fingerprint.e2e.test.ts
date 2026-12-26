@@ -116,7 +116,7 @@ describe('外部 Chrome 指纹', () => {
       const side = await session.openSide();
       const browser = await page.context().browser()!.newBrowserCDPSession();
       const targets = (await browser.send('Target.getTargets')).targetInfos.filter((x) => x.type === 'page' && x.browserContextId);
-      expect(targets).toHaveLength(1); // Chrome 不把它算作标签页
+      expect(targets).toHaveLength(process.platform === 'darwin' ? 1 : 2); // Mac 上隐藏着，Chrome 不把它算作标签页；Windows 上是最小化的窗口
       await side.page.goto(home);
       expect(await side.page.evaluate('[innerWidth, innerHeight, document.visibilityState]')).toEqual([viewport.width, viewport.height, 'visible']);
       const id = () => side.page.evaluate('[navigator.userAgent, navigator.platform, navigator.maxTouchPoints, devicePixelRatio].join()');

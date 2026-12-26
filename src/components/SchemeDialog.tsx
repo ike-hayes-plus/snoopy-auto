@@ -6,8 +6,8 @@ import { useEffect, useState } from 'react';
 import { t } from '../../shared/i18n';
 import type { SchemeMeta } from '../../shared/ipc';
 import { api } from '../lib/api';
-import { useHidePage } from '../lib/hide-page';
 import { useStore } from '../store';
+import { Modal } from './Layer';
 import { Badge, Button, cx, IconButton, Input } from './ui';
 import { PacksManager } from './packs-ui';
 
@@ -81,69 +81,60 @@ function SchemeRow({ scheme }: { scheme: SchemeMeta }) {
 }
 
 export function SchemeDialog() {
-  useHidePage();
   const { workspace, applyScheme, setSchemeDialog, runner } = useStore();
   const [newName, setNewName] = useState('');
   const busy = runner.status !== 'idle';
   const close = () => setSchemeDialog(false);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setSchemeDialog(false);
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [setSchemeDialog]);
-
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-8" onMouseDown={(e) => e.target === e.currentTarget && close()}>
-      <div className="flex max-h-[760px] h-full w-full max-w-[640px] flex-col overflow-hidden rounded-lg border border-line bg-panel shadow-2xl">
-        <div className="flex items-center gap-2 border-b border-line px-4 py-3">
-          <FolderOpen size={16} className="text-blue-400" />
-          <h2 className="text-[15px] font-semibold text-slate-100">{t('方案', 'Schemes')}</h2>
-          <IconButton className="ml-auto" title={t('关闭（Esc）', 'Close (Esc)')} onClick={close}>
-            <X size={16} />
-          </IconButton>
+    <Modal label={t('方案', 'Schemes')} onClose={close} className="h-full max-h-[760px] max-w-[640px]">
+      <div className="flex items-center gap-2 border-b border-line px-4 py-3">
+        <FolderOpen size={16} className="text-blue-400" />
+        <h2 className="text-[15px] font-semibold text-slate-100">{t('方案', 'Schemes')}</h2>
+        <IconButton className="ml-auto" title={t('关闭（Esc）', 'Close (Esc)')} onClick={close}>
+          <X size={16} />
+        </IconButton>
+      </div>
+      <p className="px-4 pt-3 text-[12px] leading-relaxed text-slate-500">
+        {t(
+          '每个方案是一个被测项目的完整配置（浏览器、变量、组件、弹窗规则、脚本、流程）。登录状态按方案隔离；切换方案会关闭浏览器并清空运行数据。',
+          'Each scheme is the complete configuration of one project under test (browser, variables, components, popup rules, scripts, flows). Each scheme keeps its own login state; switching schemes closes the browser and clears runtime data.',
+        )}
+      </p>
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+        <div className="space-y-1.5">
+          {workspace.schemes.map((s) => (
+            <SchemeRow key={s.id} scheme={s} />
+          ))}
         </div>
-        <p className="px-4 pt-3 text-[12px] leading-relaxed text-slate-500">
-          {t(
-            '每个方案是一个被测项目的完整配置（浏览器、变量、组件、弹窗规则、脚本、流程）。内置浏览器的登录状态按方案隔离；切换方案会关闭浏览器并清空运行数据。',
-            'Each scheme is the complete configuration of one project under test (browser, variables, components, popup rules, scripts, flows). The built-in browser keeps a separate login state per scheme; switching schemes closes the browser and clears runtime data.',
-          )}
-        </p>
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
-          <div className="space-y-1.5">
-            {workspace.schemes.map((s) => (
-              <SchemeRow key={s.id} scheme={s} />
-            ))}
-          </div>
-          <div className="mt-4 border-t border-line pt-3">
-            <PacksManager onEdit={close} />
-          </div>
-        </div>
-        <div className="flex items-center gap-2 border-t border-line px-4 py-3">
-          <Input aria-label={t('新方案名称', 'New scheme name')} placeholder={t('新方案名称', 'New scheme name')} value={newName} onChange={(e) => setNewName(e.target.value)} />
-          <Button
-            tone="primary"
-            className="shrink-0"
-            disabled={busy || !newName.trim()}
-            onClick={() =>
-              void applyScheme(() => api().createScheme(newName)).then(() => {
-                setNewName('');
-                close();
-              })
-            }
-          >
-            <Plus size={14} />
-            {t('新建空白方案', 'New blank scheme')}
-          </Button>
-          <Button
-            className="shrink-0"
-            onClick={() => void applyScheme(() => api().importScheme())}
-          >
-            <Download size={14} />
-            {t('导入', 'Import')}
-          </Button>
+        <div className="mt-4 border-t border-line pt-3">
+          <PacksManager onEdit={close} />
         </div>
       </div>
-    </div>
+      <div className="flex items-center gap-2 border-t border-line px-4 py-3">
+        <Input aria-label={t('新方案名称', 'New scheme name')} placeholder={t('新方案名称', 'New scheme name')} value={newName} onChange={(e) => setNewName(e.target.value)} />
+        <Button
+          tone="primary"
+          className="shrink-0"
+          disabled={busy || !newName.trim()}
+          onClick={() =>
+            void applyScheme(() => api().createScheme(newName)).then(() => {
+              setNewName('');
+              close();
+            })
+          }
+        >
+          <Plus size={14} />
+          {t('新建空白方案', 'New blank scheme')}
+        </Button>
+        <Button
+          className="shrink-0"
+          onClick={() => void applyScheme(() => api().importScheme())}
+        >
+          <Download size={14} />
+          {t('导入', 'Import')}
+        </Button>
+      </div>
+    </Modal>
   );
 }

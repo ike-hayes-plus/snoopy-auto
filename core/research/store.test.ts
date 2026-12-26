@@ -19,7 +19,7 @@ it('滚走期间的条目补得上；同一份重复来不会重复存；接不�
   expect(s.take('V', [{ code: 'a', seq: seq('P'), live: false }, { code: 'b', seq: seq('T'), live: true }], 4)).toBe(2);
   expect(items(s)).toEqual(['a#1.1=B', 'a#1.2=P', 'a#1.3=B', 'a#1.4=P', 'a#1.5=P', 'a#1.6=T', 'a#2.1=P', 'b#3.1=T']);
   expect([...s.lines()][6]![8]).toBe(1); // 换的时候没在看：结尾可能缺
-  expect(s.totals()).toEqual({ sources: 2, series: 3, items: 8 });
+  expect(s.totals('V')).toEqual({ sources: 2, series: 3, items: 8 });
 });
 
 it('实时看到换了新的一条：上一条标为完整；隔太久回来不当作同一条', () => {
@@ -29,7 +29,7 @@ it('实时看到换了新的一条：上一条标为完整；隔太久回来不�
   s.take('V', [{ code: 'a', seq: seq('B'), live: true }], 3);
   expect([...s.lines()].slice(1).map((r) => [r[3], r[8]])).toEqual([[1, 0], [1, 0], [2, 0]]);
   s.take('V', [{ code: 'a', seq: seq('BB'), live: false }], 3 + 4 * 3600_000);
-  expect(s.totals().series).toBe(3);
+  expect(s.totals('V').series).toBe(3);
 });
 
 it('重新打开后接着同一条；新加的字段自动补列', () => {
@@ -85,7 +85,7 @@ it('自己的记录和收集到的是同一条：只留一份，补上细节；�
   expect(s.record([rec('2', 'BPB', T + MIN, {}, 8)])).toBe(1); // 记录先到
   expect(s.take('V', [{ code: 'a', seq: [['B', null], ['P', null]], live: true }], T + MIN + 500)).toBe(0); // 稍早的消息晚到
   expect(s.take('V', [{ code: 'a', seq: [['B', null], ['P', null], ['B', null], ['T', null]], live: true }], T + 2 * MIN)).toBe(1);
-  expect(s.totals()).toEqual({ sources: 1, series: 1, items: 4 });
+  expect(s.totals('V')).toEqual({ sources: 1, series: 1, items: 4 });
   expect([...s.lines()].slice(1).map((r) => [...r.slice(6, 8), r[9], r[12]])).toEqual([['B', null, null, null], ['P', 7, '实盘', 50], ['B', 8, '实盘', 50], ['T', null, null, null]]);
   expect(s.record([rec('2', 'BPB', T + MIN, { value: -50 }, 8)])).toBe(0); // 结算后再同步一次
   expect([...s.lines()][3]![12]).toBe(-50);
@@ -104,7 +104,7 @@ it('换了新的一条后走势碰巧一样：不并进旧的；旧的没看到�
   // 比收集更早的记录：另成一条，不影响正在进行的
   s.record([rec('0', 'PP', T - 100 * MIN)]);
   expect(s.take('V', [{ code: 'a', seq: seq('BPP'), live: true }], T + 22 * MIN)).toBe(1);
-  expect(s.totals()).toMatchObject({ series: 3, items: 10 });
+  expect(s.totals('V')).toMatchObject({ series: 3, items: 10 });
 });
 
 it('没从头看起的：按自己的编号归在一起，不和别的合并，也不评分', () => {
@@ -126,7 +126,7 @@ it('意向、实盘分开比；没结算的、没参与的不算；只同步改�
   const sync = (list: ResearchRecord[], up: number) => syncRecords(s, 'k', list.map((r, i) => ({ id: r.id, at: 1, up: up + i, row: r as any })), async (x) => ((read += x.length), x));
   expect(await sync(rows, 10)).toBe(5);
   const acts = () => s.report(ALL).acts.map((a) => [a.mode, a.name, a.acted, a.wins, a.losses, a.value]);
-  expect(acts()).toEqual([['意向', '跟', 1, 1, 0, 50], ['实盘', '跟', 3, 1, 1, 0]]);
+  expect(acts()).toEqual([['实盘', '跟', 3, 1, 1, 0], ['意向', '跟', 1, 1, 0, 50]]);
   expect(await sync(rows, 10)).toBe(0);
   expect(read).toBe(7); // 第二次只重读最后一毫秒的
   expect(s.report({ ...ALL, since: T + 4 * MIN }).acts).toHaveLength(1);
@@ -205,4 +205,16 @@ it('近几天按每一条的时间算：长序列只算范围里的那一段；�
   expect(s.report({ ...ALL, since: at(24 * 60 * 7) }, NOW).rows).toEqual(r(null).rows);
   s.useVersion('2', '');
   expect(r(1).rows).toEqual([]);
+});
+
+it('各厂商各算各的，按类型数来源；没有数据的来源不算', () => {
+  const s = new ResearchStore(':memory:', FIELDS, [{ name: '快', match: '^快', base: true }, { name: '其他', match: '', base: false }]);
+  s.take('V', [{ code: 'a', seq: seq('BP'), live: true }, { code: 'b', seq: seq('B'), live: true }, { code: 'c', seq: [], live: true }], 1);
+  s.take('W', [{ code: 'a', seq: seq('BPT'), live: true }], 1);
+  s.setNames('V', { a: '快一', b: '慢一', c: '快二' });
+  expect(s.totals('V')).toEqual({ sources: 2, series: 2, items: 3 });
+  expect(s.stock()).toEqual([
+    { vendor: 'V', sources: 2, series: 2, items: 3, kinds: [{ name: '快', sources: 1 }, { name: '其他', sources: 1 }] },
+    { vendor: 'W', sources: 1, series: 1, items: 3, kinds: [{ name: '', sources: 1 }] },
+  ]);
 });
