@@ -1,12 +1,14 @@
-/** 动态：日志里关键的那些（决策、结果、进出、警告、错误），最新的在最上面。完整日志在配置页 */
+/** 动态：日志里关键的那些（决策、结果、进出、警告、错误），最新的在最上面；收起后只留最新一条。完整日志在配置页 */
+import { ChevronDown } from 'lucide-react';
 import { memo, useMemo, useRef, useState } from 'react';
 import { t } from '../../../shared/i18n';
 import { splitGains } from '../../../shared/panel';
 import { api } from '../../lib/api';
 import { useLogs, type UiLog } from '../../lib/log-store';
 import { time } from '../../lib/time';
+import { useOpen } from '../../lib/use-open';
 import { useStore } from '../../store';
-import { Button, cx } from '../ui';
+import { Button, cx, IconButton } from '../ui';
 import { Card } from './Card';
 
 /** 只画最近这么多条，更早的看完整日志 */
@@ -15,6 +17,7 @@ const MAX_ROWS = 200;
 export function Feed() {
   const { setPage } = useStore();
   const logs = useLogs();
+  const [open, setOpen] = useOpen('feedOpen');
   const box = useRef<HTMLDivElement>(null);
   /** 往下翻着看旧的：新动态来了也停在原处 */
   const [away, setAway] = useState(false);
@@ -22,23 +25,31 @@ export function Feed() {
   return (
     <Card
       title={t('动态', 'Activity')}
-      className="m-3 mt-0 flex h-[32%] min-h-40 shrink-0 flex-col"
+      className={cx('m-3 mt-0 flex shrink-0 flex-col', open && 'h-[32%] min-h-40')}
       aside={
-        <button type="button" className="cursor-pointer text-blue-300 hover:underline" onClick={() => setPage('config')}>
-          {t('完整日志和数据', 'Full log and data')}
-        </button>
+        <div className="flex items-center gap-1">
+          <button type="button" className="cursor-pointer text-blue-300 hover:underline" onClick={() => setPage('config')}>
+            {t('完整日志和数据', 'Full log and data')}
+          </button>
+          <IconButton className="size-6" title={open ? t('收起动态', 'Collapse activity') : t('展开动态', 'Expand activity')} aria-expanded={open} onClick={() => (setOpen(!open), setAway(false))}>
+            <ChevronDown size={15} className={cx(!open && 'rotate-180')} />
+          </IconButton>
+        </div>
       }
     >
-      <div className="relative min-h-0 flex-1">
-        <div ref={box} role="log" onScroll={(e) => setAway(e.currentTarget.scrollTop > 24)} className="h-full overflow-y-auto font-mono text-[12px] leading-[1.75] select-text">
-          {rows.length ? rows.map((l) => <Row key={l.id} log={l} />) : <p className="text-slate-600">{t('还没有动态', 'Nothing yet')}</p>}
+      {!open && rows[0] && <p className={cx('truncate font-mono text-[12px]', TONE[rows[0].level])}>{rows[0].brief ?? rows[0].message}</p>}
+      {open && (
+        <div className="relative min-h-0 flex-1">
+          <div ref={box} role="log" onScroll={(e) => setAway(e.currentTarget.scrollTop > 24)} className="h-full overflow-y-auto font-mono text-[12px] leading-[1.75] select-text">
+            {rows.length ? rows.map((l) => <Row key={l.id} log={l} />) : <p className="text-slate-600">{t('还没有动态', 'Nothing yet')}</p>}
+          </div>
+          {away && (
+            <Button className="absolute top-0 right-3 h-6 px-2 text-[12px] shadow-lg" onClick={() => box.current?.scrollTo({ top: 0 })}>
+              {t('回到最新 ↑', 'Jump to latest ↑')}
+            </Button>
+          )}
         </div>
-        {away && (
-          <Button className="absolute top-0 right-3 h-6 px-2 text-[12px] shadow-lg" onClick={() => box.current?.scrollTo({ top: 0 })}>
-            {t('回到最新 ↑', 'Jump to latest ↑')}
-          </Button>
-        )}
-      </div>
+      )}
     </Card>
   );
 }

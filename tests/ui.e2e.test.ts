@@ -62,7 +62,7 @@ beforeAll(async () => {
           groups: [{ label: '按方案', field: 'plan' }],
           columns: [{ label: '方案', field: 'plan' }, { label: '输赢', field: 'net', format: 'signed' }, { label: '理由', field: 'why', missing: '照常' }],
         },
-        sections: [{ title: '设置', controls: ['模式', '深度', '不要的'] }, { title: '高级', controls: ['少用'], collapsed: true }, ...Array.from({ length: 40 }, (_, i) => ({ title: `占位 ${i}` }))],
+        sections: [{ title: '设置', controls: ['模式', '深度', '不要的'] }, { title: '高级', controls: ['少用'], collapsed: true }, { title: '细节', area: 'status', collapsed: false, readouts: [{ label: '细节数据', data: '没有的' }] }, ...Array.from({ length: 40 }, (_, i) => ({ title: `占位 ${i}` }))],
         actions: [{ label: '改回五秒', setVariable: { name: '快速·超时', value: '5' } }],
       },
       glossary: [{ term: '重试', text: '失败后再做一次。', group: '基本概念' }],
@@ -310,6 +310,19 @@ it('运行中切换运行页、配置页：画面不动，流程照跑；展开�
   expect(feed).toMatch(/^\S+\s+流程「登录领奖」执行完成/);
   expect(feed).not.toMatch(/步骤 \d|已关闭弹窗/);
   await captureWindow('ui-window-page-run.png');
+  // 动态收起后只留最新一条，地方让给上面的参数；切走再回来还是收起的
+  const card = ui.getByRole('region', { name: '动态' });
+  const height = async () => (await card.boundingBox())!.height;
+  const full = await height();
+  await ui.getByRole('button', { name: '收起动态' }).click();
+  expect(await ui.getByRole('log').count()).toBe(0);
+  expect(await height()).toBeLessThan(full / 2);
+  await captureWindow('ui-window-feed-folded.png');
+  await goto('配置');
+  await goto('运行');
+  await card.getByText('流程「登录领奖」执行完成').waitFor();
+  await ui.getByRole('button', { name: '展开动态' }).click();
+  expect(await height()).toBe(full);
   await ui.getByRole('button', { name: '完整日志和数据' }).click();
   await ui.getByRole('button', { name: '收起日志与数据' }).click();
   expect(await ui.getByRole('log').count()).toBe(0);
@@ -1171,6 +1184,13 @@ it('从库里选的变量：下面的说明默认收起，展开后随所选的�
   expect(await ui.getByLabel('少用', { exact: true }).count()).toBe(0);
   await ui.getByRole('button', { name: '高级', exact: true }).click();
   await ui.getByLabel('少用', { exact: true }).waitFor();
+  // collapsed: false 的默认展开，也能收起
+  const detail = ui.getByRole('button', { name: '细节', exact: true });
+  await ui.getByText('细节数据').waitFor();
+  await detail.click();
+  await ui.getByText('细节数据').waitFor({ state: 'hidden' });
+  await detail.click();
+  await ui.getByText('细节数据').waitFor();
   await both('每一步都核对。');
   await ui.getByRole('button', { name: '看全部 2 个选项的说明' }).click();
   await ui.getByRole('listitem').filter({ hasText: '快速：最多等 8 秒。' }).waitFor();

@@ -138,6 +138,30 @@ it('iframe 还是空白页时就执行过：换成同源的真页面后（window
   expect(lines('在 http://frame.localhost/game')).toHaveLength(1);
 });
 
+it('换页那一刻补跑失败：过一会儿复查时补上，只执行一次，并写进日志', async () => {
+  const page = session.page;
+  await page.route('http://frame.localhost/**', (r) => r.fulfill({ contentType: 'text/html', body: '<p>x</p>' }));
+  await host.syncAuto([{ ...config.scripts[0]!, id: 'where', name: '位置', scope: 'all', autoInject: true, code: 'auto.log(`在 ${location.href}`)' }]);
+  await page.goto('http://frame.localhost/');
+  page.on('frameattached', (frame) => {
+    const { evaluate } = frame;
+    let failed = false;
+    frame.evaluate = (async (...args: Parameters<typeof evaluate>) => {
+      if (!failed && frame.url().endsWith('/game')) throw ((failed = true), new Error('Execution context was destroyed'));
+      return evaluate.apply(frame, args);
+    }) as typeof evaluate;
+  });
+  await page.evaluate(() => {
+    const f = document.createElement('iframe');
+    f.src = '/game';
+    document.body.append(f);
+    void f.contentWindow!.length;
+  });
+  await expect.poll(() => lines('才补上').length).toBe(1);
+  await page.waitForTimeout(1000);
+  expect(lines('在 http://frame.localhost/game')).toHaveLength(1);
+});
+
 it('自动注入：打开页面前同步，取消后移除', async () => {
   await host.syncAuto([{ ...config.scripts[0]!, autoInject: true }]);
   await session.page.goto(`${fx.host}/ws.html`);

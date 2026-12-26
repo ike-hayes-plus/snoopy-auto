@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { t } from '../../../shared/i18n';
 import { api } from '../../lib/api';
 import { locale, time } from '../../lib/time';
+import { useOpen } from '../../lib/use-open';
 import { useStore } from '../../store';
 import { LogActions, LogView } from '../LogView';
 import { PackBadge } from '../packs-ui';
@@ -84,13 +85,10 @@ function DatasetList() {
   );
 }
 
-const OPEN_KEY = 'dataPaneOpen';
-
 export function DataPane() {
   const { runtimeData, datasets, run } = useStore();
   const [tab, setTab] = useState<'logs' | 'data' | 'datasets'>('logs');
-  const [open, setOpen] = useState(() => localStorage.getItem(OPEN_KEY) !== '0');
-  useEffect(() => localStorage.setItem(OPEN_KEY, open ? '1' : '0'), [open]);
+  const [open, setOpen] = useOpen('dataPaneOpen');
   return (
     <section className={cx('flex shrink-0 flex-col', open && 'h-[34%] min-h-[120px]')}>
       <div className="flex items-center justify-between px-4 pt-3 pb-2">

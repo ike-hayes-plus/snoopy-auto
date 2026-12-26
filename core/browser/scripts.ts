@@ -15,6 +15,7 @@
  *   get / list 返回记录字段（含 id），出错同上。
  */
 import { createHash } from 'node:crypto';
+import { setTimeout as sleep } from 'node:timers/promises';
 import type { Disposable, Frame, Page } from 'playwright-core';
 import { z } from 'zod';
 import type { LogLevel } from '../../shared/ipc';
@@ -80,6 +81,7 @@ const auto = (() => {
 /**
  * 页面加载前注入用：带作用范围判断与同文档防重复（标记记在通道的 kit 里，不留全局）。
  * 标记里要有 document：iframe 刚建好时是空白页，换成同源的真页面后 window 还是同一个，只认版本会当成已经执行过（见 rerun）
+ * 返回 true 为这次真的执行了
  */
 export function initCode(s: UserScript, account = ''): string {
   const key = JSON.stringify(`script:${s.id}`);
@@ -92,6 +94,7 @@ store[${key}] = { version: ${JSON.stringify(versionOf(s))}, document };
 try {
 ${s.code}
 } catch (e) { auto.error(${JSON.stringify(t('脚本出错：', 'Script error: '))} + (e && e.stack || e)); }
+return true;
 })();`;
 }
 
@@ -114,6 +117,9 @@ async function framesFor(page: Page, s: UserScript): Promise<Frame[]> {
   return [frame];
 }
 
+/** 换页后多久各补跑一次（毫秒）。换页那一刻执行可能失败（旧页面的环境刚没了），机器忙时更容易，所以过一会儿再复查 */
+const RERUN_AT = [0, 300, 1000, 3000, 8000];
+
 /** ms = 0 不限时 */
 function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
   if (ms <= 0) return p;
@@ -127,7 +133,7 @@ function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
 }
 
 export class ScriptHost {
-  private installed = new Map<string, { version: string; code: string; disposable: Disposable; auto: boolean }>();
+  private installed = new Map<string, { version: string; name: string; code: string; disposable: Disposable; auto: boolean }>();
 
   private lastWarn = new Map<string, number>();
 
@@ -161,11 +167,21 @@ export class ScriptHost {
 
   /**
    * iframe 还是空白页时就访问过它（流程在等里面的组件时常有），再打开同源的真页面，window 会沿用，Chrome 不再执行“页面加载前”的脚本：
-   * 换页后补一次。正常执行过的，脚本自己认得出来，不会重复
+   * 换页后补跑。执行过的脚本自己认得出来，不会重复；晚了才补上的写进日志，好知道哪次差点漏掉
    */
   private rerun(frame: Frame): void {
     if (!frame.parentFrame()) return;
-    for (const { code } of this.installed.values()) void frame.evaluate(code).catch(() => undefined);
+    for (const ms of RERUN_AT) void sleep(ms, undefined, { ref: false }).then(() => this.runMissed(frame, ms));
+  }
+
+  private runMissed(frame: Frame, late: number): void {
+    if (frame.isDetached()) return;
+    for (const { name, code } of this.installed.values()) {
+      void frame.evaluate(code).then(
+        (ran) => ran && late && this.onLog('debug', t(`脚本「${name}」在框架换页 ${duration(late)}后才补上`, `Script "${name}" was only applied ${duration(late)} after the frame navigated`)),
+        () => undefined,
+      );
+    }
   }
 
   private datasetCall(store: Datasets | null, payload: unknown): unknown {
@@ -241,7 +257,7 @@ export class ScriptHost {
     if (prev?.version !== version) {
       await prev?.disposable.dispose().catch(() => undefined);
       const disposable = await this.page.addInitScript({ content: code });
-      this.installed.set(s.id, { version, code, disposable, auto });
+      this.installed.set(s.id, { version, name: s.name, code, disposable, auto });
     } else if (!auto) {
       prev.auto = false; // 流程步骤显式应用后不再随自动注入设置移除
     }

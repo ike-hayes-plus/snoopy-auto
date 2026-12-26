@@ -55,7 +55,7 @@ pnpm dev
 The window has three areas: the top bar (shared), the page under test on the left, and the content on the right. The content has two pages, switched at the far left of the top bar:
 
 - **Run**: for everyday runs. The left column, next to the page, has results (today's summary, the dashboard and the analysis mode switch) and the status (balance, today's result, the current decision and the like); the right column has parameters, with rarely used advanced settings collapsed at the end, and the activity feed below. Status, parameters and results are declared by the referenced packs.
-  - The activity feed lists the key log entries: decisions and outcomes, entering and leaving, warnings and errors, newest first. Click "Full log and data" for everything, on the Setup page.
+  - The activity feed lists the key log entries: decisions and outcomes, entering and leaving, warnings and errors, newest first. The arrow at its top right collapses it to the latest entry, leaving more room for the parameters. Click "Full log and data" for everything, on the Setup page.
 - **Setup**: the left column has variables, accounts, components, popups and keep-alive; the right column has flows, with the run log, runtime data and datasets below them (collapsible).
 
 Switching only changes the content; the page view stays put and a running flow is not affected. Schemes with a control panel open on Run, others on Setup; after that, the last page viewed is remembered per scheme.

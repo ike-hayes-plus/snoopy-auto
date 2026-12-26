@@ -619,8 +619,8 @@ export const PanelSchema = z.object({
          * （如“模式”选了「模式·快速」，显示「快速·超时」等）
          */
         paramsOf: z.string().default(''),
-        /** 默认折叠，点标题展开：不常用的设置和数据 */
-        collapsed: z.boolean().default(false),
+        /** 写了就可以点标题收起、展开：true 默认收起（不常用的设置和数据），false 默认展开；不写一直展开 */
+        collapsed: z.boolean().optional(),
         /** 运行数据的字段，实时刷新；fields 为字段路径（点分），空为整个值 */
         readouts: z
           .array(

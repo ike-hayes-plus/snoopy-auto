@@ -728,7 +728,6 @@
                       "type": "string"
                     },
                     "collapsed": {
-                      "default": false,
                       "type": "boolean"
                     },
                     "readouts": {

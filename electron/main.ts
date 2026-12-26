@@ -1,5 +1,6 @@
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { app, BrowserWindow, ipcMain } from 'electron';
 import { DASHBOARD_WINDOW, IPC, LAYER_WINDOW } from '../shared/ipc';
@@ -35,6 +36,9 @@ function isAppUrl(url: string): boolean {
 app.commandLine.appendSwitch('remote-debugging-port', '0');
 // 跨站 iframe 与页面同进程：另一个进程里的 iframe 会露出电脑真实的屏幕与像素比，和外层页面对不上（外部 Chrome 同样，见 launchChrome）
 app.commandLine.appendSwitch('disable-site-isolation-trials');
+
+/** 退出时停流程、关浏览器最多等多久 */
+const SHUTDOWN_MS = 5000;
 
 if (!app.requestSingleInstanceLock()) app.quit();
 
@@ -98,23 +102,27 @@ async function createWindow(): Promise<void> {
   registerIpc(win, layer, ctl, updater, isAppUrl);
   updater.start();
   await ctl.loadConfig();
-  win.on('closed', () => void ctl.shutdown());
 
-  // 关闭前让界面写完防抖中的修改；界面无响应时 2 秒后照常关闭
+  // 关闭前让界面写完防抖中的修改，界面无响应时等 2 秒；再停流程、关浏览器，最后才关窗口：
+  // 内置浏览器画在窗口里，窗口先没了就收不了尾。收尾卡住时最多等 SHUTDOWN_MS
+  let closing = false;
   let closeAllowed = false;
-  const allowClose = () => {
-    if (closeAllowed || win.isDestroyed()) return;
+  const finish = async () => {
+    if (closing) return;
+    closing = true;
+    const done = ctl.shutdown().catch((e: Error) => logs.write({ time: Date.now(), level: 'error', message: t(`退出时收尾出错：${e.message}`, `Error while shutting down: ${e.message}`) }));
+    await Promise.race([done, sleep(SHUTDOWN_MS)]);
     closeAllowed = true;
-    win.close();
+    if (!win.isDestroyed()) win.close();
   };
   win.on('close', (e) => {
     if (closeAllowed) return;
     e.preventDefault();
     send(IPC.evBeforeClose, null);
-    setTimeout(allowClose, 2000);
+    setTimeout(() => void finish(), 2000);
   });
   ipcMain.on(IPC.closeReady, (e) => {
-    if (isFromUi(win, isAppUrl, e)) allowClose();
+    if (isFromUi(win, isAppUrl, e)) void finish();
   });
 
   await win.loadURL(RENDERER_URL);
