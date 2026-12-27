@@ -1230,6 +1230,7 @@ it('看板：成绩里显示今天的概况，点开是独立窗口，可按时�
   // 四部分：没写放哪的按内容定，默认收起的排在最后
   expect(await ui.locator('aside:visible').last().getByRole('region').evaluateAll((l) => l.map((e) => e.getAttribute('aria-label')))).toEqual(['设置', '高级', '动态']);
   expect(await ui.locator('aside:visible').first().getByRole('region').first().getAttribute('aria-label')).toBe('成绩');
+  await ui.getByRole('heading', { name: '成绩（今天）', exact: true }).waitFor();
   await ui.getByText('下单2单 · 胜率 50.0% · +20').waitFor();
   const open = async () => (await Promise.all([app.waitForEvent('window'), ui.getByRole('button', { name: '查看看板' }).click()]))[0];
   let win = await open();

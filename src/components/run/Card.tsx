@@ -1,9 +1,9 @@
-/** 运行页的一块：标题、右边的一句话或按钮、内容；写了 collapsed 的点标题收起、展开，它的值是默认收不收起 */
+/** 运行页的一块：标题（note 是跟在后面的灰字说明）、右边的一句话或按钮、内容；写了 collapsed 的点标题收起、展开，它的值是默认收不收起 */
 import { ChevronDown } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { cx } from '../ui';
 
-export function Card({ title, aside, collapsed, className, children }: { title: string; aside?: ReactNode; collapsed?: boolean; className?: string; children?: ReactNode }) {
+export function Card({ title, note, aside, collapsed, className, children }: { title: string; note?: string; aside?: ReactNode; collapsed?: boolean; className?: string; children?: ReactNode }) {
   const [open, setOpen] = useState(!collapsed);
   const text = 'text-[13px] font-semibold text-slate-200';
   return (
@@ -16,7 +16,10 @@ export function Card({ title, aside, collapsed, className, children }: { title: 
       ) : (
         (title || aside) && (
           <div className="flex items-center gap-2">
-            <h3 className={cx('shrink-0', text)}>{title}</h3>
+            <h3 className={cx('shrink-0', text)}>
+              {title}
+              {note && <span className="font-normal text-slate-400">{note}</span>}
+            </h3>
             {aside && <div className="ml-auto min-w-0 truncate text-[12px] text-slate-400">{aside}</div>}
           </div>
         )

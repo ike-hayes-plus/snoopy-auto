@@ -80,6 +80,7 @@ export function ResultCard({ packId, spec }: { packId?: string; spec?: Dashboard
   return (
     <Card
       title={t('成绩', 'Results')}
+      note={spec?.time && t('（今天）', ' (today)')}
       aside={
         packId && spec && (
           <Button className="h-6 px-2 text-[12px]" onClick={() => openDashboard(packId, titleOf(spec))}>
@@ -91,7 +92,6 @@ export function ResultCard({ packId, spec }: { packId?: string; spec?: Dashboard
     >
       {spec && (
         <div className="space-y-1">
-          {spec.time && <p className="text-[12px] text-slate-500">{t('今天', 'Today')}</p>}
           {spec.split.values.map((v) => (
             <Today key={v} spec={spec} split={v} />
           ))}
