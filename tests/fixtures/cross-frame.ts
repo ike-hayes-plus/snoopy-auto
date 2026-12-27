@@ -2,13 +2,14 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
+/** chrome 写出里面有什么：Chrome 加载扩展时会把去掉的 window.chrome 又装回来（带 app、runtime），偶尔不一致时好认 */
 const PROBE = `(() => {
   const gl = document.createElement('canvas').getContext('webgl');
   const info = gl && gl.getExtension('WEBGL_debug_renderer_info');
   return {
     ua: navigator.userAgent, platform: navigator.platform, webdriver: navigator.webdriver, touch: navigator.maxTouchPoints,
     cores: navigator.hardwareConcurrency, memory: navigator.deviceMemory, hints: navigator.userAgentData && navigator.userAgentData.platform,
-    renderer: info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : null, chrome: 'chrome' in window, languages: navigator.languages.join(),
+    renderer: info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : null, chrome: 'chrome' in window && Object.getOwnPropertyNames(window.chrome || {}).join(), languages: navigator.languages.join(),
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, screen: screen.width + 'x' + screen.height, dpr: devicePixelRatio,
     leaks: Object.getOwnPropertyNames(window).filter((k) => /__pageBridge|__pageKit|__rawPixels|playwright|__pw|webdriver/i.test(k)),
   };
