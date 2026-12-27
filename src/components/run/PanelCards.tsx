@@ -9,7 +9,7 @@ import type { Panel, PanelArea, PanelSection } from '../../../shared/types';
 import { api } from '../../lib/api';
 import { useStore } from '../../store';
 import { LibraryNote, setPackVariable, VariableValue } from '../packs-ui';
-import { Button } from '../ui';
+import { Button, cx } from '../ui';
 import { Card } from './Card';
 import { Readouts, useRuntimeField } from './Readouts';
 import { SectionStats } from './SectionStats';
@@ -21,7 +21,7 @@ function Control({ name, label }: { name: string; label: string }) {
   const v = byName(name);
   if (v?.showWhen && byName(v.showWhen.name)?.value !== v.showWhen.value) return null; // 现在用不上
   const row = (
-    <div className="flex min-w-0 items-center gap-2" title={(v?.kind !== 'library' && v?.description) || undefined}>
+    <div className={cx('flex min-w-0 items-center gap-2', v?.percentOf && 'col-span-full')} title={(v?.kind !== 'library' && v?.description) || undefined}>
       <span className="w-24 shrink-0 truncate text-[12.5px] text-slate-400" title={v?.description ? `${label}\n${v.description}` : label}>{label}</span>
       {v ? (
         <VariableValue variable={v} view={view} label={name} value={v.value} onChange={(value) => update((d) => setPackVariable(d, v, value))} />

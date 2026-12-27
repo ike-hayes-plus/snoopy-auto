@@ -93,6 +93,8 @@ export const VariableSchema = z.object({
   kind: z.enum(['text', 'url', 'secret', 'number', 'select', 'library']).default('text'),
   min: z.number().optional(),
   max: z.number().optional(),
+  /** number：同时按另一个变量（如本金）的百分比显示和填写，两边联动；存的始终是数值 */
+  percentOf: z.string().optional(),
   options: z.array(z.string()).optional(),
   multiple: z.boolean().optional(),
   prefix: z.string().optional(),

@@ -1579,6 +1579,9 @@
         "max": {
           "type": "number"
         },
+        "percentOf": {
+          "type": "string"
+        },
         "options": {
           "type": "array",
           "items": {

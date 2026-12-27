@@ -147,6 +147,25 @@ function MultiSelect({ options, value, onChange, label, placeholder }: { options
   );
 }
 
+/** 数值旁边的百分比：改哪边另一边都跟着变，存的是数值。没有基数时不能填 */
+function PercentInput({ base, value, onChange, label }: { base: number; value: string; onChange(v: string): void; label?: string }) {
+  const round = (n: number) => Math.round(n * 100) / 100;
+  const ok = base > 0;
+  return (
+    <span className="flex w-[92px] shrink-0 items-center gap-1 text-[12px] text-slate-500">
+      <NumberInput
+        aria-label={label}
+        min={0}
+        step="any"
+        disabled={!ok}
+        value={ok && value !== '' ? round((Number(value) / base) * 100) : Number.NaN}
+        onValue={(n) => onChange(String(round((base * n) / 100)))}
+      />
+      %
+    </span>
+  );
+}
+
 /** 按变量类型输入取值（值一律是字符串） */
 export function VariableValue({
   variable: v,
@@ -166,7 +185,7 @@ export function VariableValue({
   label?: string;
 }) {
   if (v.kind === 'number') {
-    return (
+    const number = (
       <NumberInput
         aria-label={label}
         min={v.min}
@@ -175,6 +194,14 @@ export function VariableValue({
         placeholder={placeholder}
         onValue={(n) => onChange(Number.isFinite(n) ? String(n) : '')}
       />
+    );
+    if (!v.percentOf) return number;
+    const base = view.variables.find((x) => x.name.trim() === v.percentOf!.trim());
+    return (
+      <div className="flex min-w-0 flex-1 items-center gap-1.5">
+        {number}
+        <PercentInput base={Number(base?.value)} value={value} onChange={onChange} label={t(`${label ?? v.name}，占${v.percentOf}的百分比`, `${label ?? v.name}, % of ${v.percentOf}`)} />
+      </div>
     );
   }
   if (v.kind === 'select' && v.multiple) return <MultiSelect options={v.options ?? []} value={value} onChange={onChange} label={label} placeholder={placeholder} />;

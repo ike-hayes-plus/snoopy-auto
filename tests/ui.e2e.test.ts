@@ -52,6 +52,8 @@ beforeAll(async () => {
         { id: 'avoid', name: '不要的', kind: 'select', multiple: true, options: ['甲', '乙', '丙'] },
         { id: 'deep', name: '深度', value: '3', showWhen: { name: '模式', value: '模式·完整' } },
         { id: 'rare', name: '少用', value: '1' },
+        { id: 'base', name: '本金', kind: 'number', value: '96000' },
+        { id: 'cap', name: '上限', kind: 'number', value: '4800', percentOf: '本金' },
       ],
       datasets: ['订单'],
       panel: {
@@ -62,7 +64,7 @@ beforeAll(async () => {
           groups: [{ label: '按方案', field: 'plan' }],
           columns: [{ label: '方案', field: 'plan' }, { label: '输赢', field: 'net', format: 'signed' }, { label: '理由', field: 'why', missing: '照常' }],
         },
-        sections: [{ title: '设置', controls: ['模式', '深度', '不要的'] }, { title: '高级', controls: ['少用'], collapsed: true }, { title: '细节', area: 'status', collapsed: false, readouts: [{ label: '细节数据', data: '没有的' }] }, ...Array.from({ length: 40 }, (_, i) => ({ title: `占位 ${i}` }))],
+        sections: [{ title: '设置', controls: ['模式', '深度', '不要的', '本金', '上限'] }, { title: '高级', controls: ['少用'], collapsed: true }, { title: '细节', area: 'status', collapsed: false, readouts: [{ label: '细节数据', data: '没有的' }] }, ...Array.from({ length: 40 }, (_, i) => ({ title: `占位 ${i}` }))],
         actions: [{ label: '改回五秒', setVariable: { name: '快速·超时', value: '5' } }],
       },
       glossary: [{ term: '重试', text: '失败后再做一次。', group: '基本概念' }],
@@ -1153,7 +1155,7 @@ it('从库里选的变量：下面的说明默认收起，展开后随所选的�
   const both = (text: string) => expect.poll(() => notes.allInnerTexts()).toEqual([text, text]); // 配置页的变量列表和运行页的操作面板
   await goto('配置');
   expect(await ui.getByLabel('包变量 模式', { exact: true }).count()).toBe(0); // 有面板的包，变量列表里默认收起
-  await ui.getByRole('button', { name: /模式包.*声明的 5 个变量/ }).click();
+  await ui.getByRole('button', { name: /模式包.*声明的 7 个变量/ }).click();
   expect(await notes.count()).toBe(0); // 说明默认收起
   const about = () => ui.getByRole('button', { name: '「快速」的说明' }).filter({ visible: true }).click();
   await about();
@@ -1175,6 +1177,20 @@ it('从库里选的变量：下面的说明默认收起，展开后随所选的�
   await ui.getByLabel('甲', { exact: true }).uncheck();
   await expect.poll(() => ui.getByLabel('包变量 不要的', { exact: true }).innerText()).toContain('丙、丁');
   await multi.click();
+  // 数值和占另一个变量的百分比联动：改哪边另一边都变，存的是数值；改基数时数值不变
+  const cap = ui.getByLabel('上限', { exact: true });
+  const percent = ui.getByLabel('上限，占本金的百分比', { exact: true });
+  expect(await percent.inputValue()).toBe('5');
+  await percent.fill('12.5');
+  await expect.poll(() => cap.inputValue()).toBe('12000');
+  await expect.poll(async () => (await savedConfig()).variables.find((v) => v.name === '上限')?.value).toBe('12000');
+  await cap.fill('9600');
+  await expect.poll(() => percent.inputValue()).toBe('10');
+  await ui.getByLabel('本金', { exact: true }).fill('48000');
+  await expect.poll(() => percent.inputValue()).toBe('20');
+  expect(await cap.inputValue()).toBe('9600');
+  await ui.getByLabel('本金', { exact: true }).fill('0');
+  await expect.poll(() => percent.isDisabled()).toBe(true);
   // 用得上才显示；高级的默认收起
   expect(await ui.getByLabel('深度', { exact: true }).count()).toBe(0);
   await goto('配置');
