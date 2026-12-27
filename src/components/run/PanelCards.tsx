@@ -2,14 +2,16 @@
  * 包的操作面板：按包里的声明用通用控件画出来（变量控件、运行数据、数据集统计、按钮），分到运行页的各部分。
  * 不存任何自己的状态；改的变量值存在方案里，和配置页的变量列表是同一份。
  */
+import { Info } from 'lucide-react';
+import { useState } from 'react';
 import { t } from '../../../shared/i18n';
 import { packOf, prefixed } from '../../../shared/packs';
 import { areaOf, fillText } from '../../../shared/panel';
 import type { Panel, PanelArea, PanelSection } from '../../../shared/types';
 import { api } from '../../lib/api';
 import { useStore } from '../../store';
-import { LibraryNote, setPackVariable, VariableValue } from '../packs-ui';
-import { Button, cx } from '../ui';
+import { LibraryNoteBody, libraryNoteLabel, setPackVariable, VariableValue } from '../packs-ui';
+import { Button, cx, IconButton } from '../ui';
 import { Card } from './Card';
 import { Readouts, useRuntimeField } from './Readouts';
 import { SectionStats } from './SectionStats';
@@ -17,12 +19,21 @@ import { SectionStats } from './SectionStats';
 /** 一个变量的控件；label 为面板上的名称 */
 function Control({ name, label }: { name: string; label: string }) {
   const { view, update } = useStore();
+  const [open, setOpen] = useState(false);
   const byName = (n: string) => view.variables.find((v) => v.name.trim() === n.trim());
   const v = byName(name);
   if (v?.showWhen && byName(v.showWhen.name)?.value !== v.showWhen.value) return null; // 现在用不上
+  const about = v && libraryNoteLabel(v, view);
   const row = (
     <div className={cx('flex min-w-0 items-center gap-2', v?.percentOf && 'col-span-full')} title={(v?.kind !== 'library' && v?.description) || undefined}>
-      <span className="w-24 shrink-0 truncate text-[12.5px] text-slate-400" title={v?.description ? `${label}\n${v.description}` : label}>{label}</span>
+      <span className="flex w-24 shrink-0 items-center gap-0.5 text-[12.5px] text-slate-400">
+        <span className="truncate" title={v?.description ? `${label}\n${v.description}` : label}>{label}</span>
+        {about && (
+          <IconButton className="size-5" title={about} aria-expanded={open} onClick={() => setOpen(!open)}>
+            <Info size={13} />
+          </IconButton>
+        )}
+      </span>
       {v ? (
         <VariableValue variable={v} view={view} label={name} value={v.value} onChange={(value) => update((d) => setPackVariable(d, v, value))} />
       ) : (
@@ -30,12 +41,14 @@ function Control({ name, label }: { name: string; label: string }) {
       )}
     </div>
   );
-  if (v?.kind !== 'library') return row;
+  if (!v || !about || !open) return row;
   return (
-    <div className="col-span-full space-y-1">
+    <>
       {row}
-      <LibraryNote variable={v} view={view} />
-    </div>
+      <div className="col-span-full">
+        <LibraryNoteBody variable={v} view={view} />
+      </div>
+    </>
   );
 }
 
@@ -58,7 +71,7 @@ function Section({ section: s }: { section: PanelSection }) {
   return (
     <Card title={title} aside={summary} collapsed={s.collapsed}>
       {(s.controls.length > 0 || !!chosen?.params.length) && (
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(190px,1fr))] gap-x-4 gap-y-2">
+        <div className="grid grid-flow-row-dense grid-cols-[repeat(auto-fill,minmax(190px,1fr))] gap-x-4 gap-y-2">
           {s.controls.map((name) => (
             <Control key={name} name={name} label={name} />
           ))}

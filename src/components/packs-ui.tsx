@@ -52,41 +52,52 @@ export function libraryNote(config: AppConfig, name: string, prefix = ''): strin
   return lines;
 }
 
-/** 从库里选的变量：控件下面写出所选的库是什么意思，可以展开看全部选项 */
+/** 选项去掉共同的前缀，如「模式·快速」显示成“快速” */
+const shortChoice = (name: string, prefix = '') => (name.startsWith(prefix) ? name.slice(prefix.length) : name);
+
+/** 展开说明的按钮上写什么；不是从库里选的、或都没有写说明时为 null */
+export function libraryNoteLabel(v: Variable, view: AppConfig): string | null {
+  if (v.kind !== 'library' || !libraryChoices(view, v.prefix ?? '').some((name) => libraryNote(view, name, v.prefix).length)) return null;
+  return v.value ? t(`「${shortChoice(v.value, v.prefix)}」的说明`, `About "${shortChoice(v.value, v.prefix)}"`) : t('选项说明', 'About the options');
+}
+
+/** 所选的库是什么意思，可以看全部选项的 */
+export function LibraryNoteBody({ variable: v, view }: { variable: Variable; view: AppConfig }) {
+  const [all, setAll] = useState(false);
+  const choices = libraryChoices(view, v.prefix ?? '').map((name) => ({ name, note: libraryNote(view, name, v.prefix)[0] }));
+  return (
+    <div className="space-y-1 rounded border border-line/70 bg-black/20 px-2 py-1.5 text-[12px] leading-relaxed text-slate-300">
+      {v.value && <p aria-label={t(`${v.name}的说明`, `About ${v.name}`)}>{libraryNote(view, v.value, v.prefix).join(' ') || t('没有写说明', 'No description')}</p>}
+      <button type="button" className="text-[11.5px] text-blue-300 hover:text-blue-200" aria-expanded={all} onClick={() => setAll(!all)}>
+        {all ? t('只看当前的', 'Show current only') : t(`看全部 ${choices.length} 个选项的说明`, `Show all ${choices.length} options`)}
+      </button>
+      {all && (
+        <ul className="space-y-1">
+          {choices.map((c) => (
+            <li key={c.name} className={cx(c.name === v.value ? 'text-slate-200' : 'text-slate-400')}>
+              <b className="font-medium text-slate-200">{shortChoice(c.name, v.prefix)}</b>
+              {t('：', ': ')}
+              {c.note || t('没有写说明', 'No description')}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/** 从库里选的变量：控件下面的一行，点开看说明 */
 export function LibraryNote({ variable: v, view }: { variable: Variable; view: AppConfig }) {
   const [open, setOpen] = useState(false);
-  const [all, setAll] = useState(false);
-  if (v.kind !== 'library') return null;
-  const prefix = v.prefix ?? '';
-  const choices = libraryChoices(view, prefix).map((name) => ({ name, note: libraryNote(view, name, prefix)[0] ?? '' }));
-  if (!choices.some((c) => c.note)) return null;
-  const short = (name: string) => (name.startsWith(prefix) ? name.slice(prefix.length) : name);
-  const current = libraryNote(view, v.value, prefix);
+  const label = libraryNoteLabel(v, view);
+  if (!label) return null;
   return (
-    <div className="text-[12px] leading-relaxed text-slate-300">
-      <button type="button" className="flex cursor-pointer items-center gap-1 text-slate-400 hover:text-slate-200" aria-expanded={open} onClick={() => setOpen(!open)}>
-        {v.value ? t(`「${short(v.value)}」的说明`, `About "${short(v.value)}"`) : t('选项说明', 'About the options')}
+    <div className="space-y-1">
+      <button type="button" className="flex cursor-pointer items-center gap-1 text-[12px] text-slate-400 hover:text-slate-200" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {label}
         <ChevronDown size={13} className={cx('text-slate-500', open && 'rotate-180')} />
       </button>
-      {open && (
-        <div className="mt-1 space-y-1 rounded border border-line/70 bg-black/20 px-2 py-1.5">
-          {v.value && <p aria-label={t(`${v.name}的说明`, `About ${v.name}`)}>{current.join(' ') || t('没有写说明', 'No description')}</p>}
-          <button type="button" className="text-[11.5px] text-blue-300 hover:text-blue-200" aria-expanded={all} onClick={() => setAll(!all)}>
-            {all ? t('只看当前的', 'Show current only') : t(`看全部 ${choices.length} 个选项的说明`, `Show all ${choices.length} options`)}
-          </button>
-          {all && (
-            <ul className="space-y-1">
-              {choices.map((c) => (
-                <li key={c.name} className={cx(c.name === v.value ? 'text-slate-200' : 'text-slate-400')}>
-                  <b className="font-medium text-slate-200">{short(c.name)}</b>
-                  {t('：', ': ')}
-                  {c.note || t('没有写说明', 'No description')}
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      )}
+      {open && <LibraryNoteBody variable={v} view={view} />}
     </div>
   );
 }
@@ -213,7 +224,7 @@ export function VariableValue({
         {value && !choices.includes(value) && <option value={value}>{t(`${value}（不在可选项里）`, `${value} (not among the options)`)}</option>}
         {choices.map((c) => (
           <option key={c} value={c}>
-            {c}
+            {v.kind === 'library' ? shortChoice(c, v.prefix) : c}
           </option>
         ))}
       </Select>
