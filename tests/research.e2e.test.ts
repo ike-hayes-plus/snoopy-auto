@@ -120,7 +120,7 @@ it('收集、评分、在看板里看；进去的流程按观察模式执行；�
   await board.getByRole('button', { name: '分析', exact: true }).click();
   await board.getByText('两个房间的说明').waitFor();
   await board.getByText('甲 一共 2 房间 · 2 组 · 6 条（甲类 1、乙类 1）').waitFor();
-  await board.getByLabel('类型').selectOption({ label: '全部类型' });
+  expect(await board.getByLabel('类型').locator('option:checked').innerText()).toBe('全部类型'); // 默认不筛选，免得看着像少了数据
   const row = () => board.locator('tbody tr').first().innerText();
   await expect.poll(row).toMatch(/^固定一边\s+6\s+50\.0%\s+0\s/);
   await board.getByLabel('类型').selectOption('乙类');
@@ -155,10 +155,11 @@ it('收集、评分、在看板里看；进去的流程按观察模式执行；�
   win = await openBoard();
   board = win.getByRole('main', { name: '看板' });
   await board.getByRole('button', { name: '分析', exact: true }).click();
+  await board.getByLabel('类型').selectOption({ label: '规则一样的' });
   // 刚收的都在一小时内：每个时段都一样
   await expect.poll(() => board.getByRole('region', { name: '各时段对比' }).locator('tbody tr').innerText()).toMatch(/^固定一边(\s+80\.0% 太少 · 5){8}$/);
   await expect.poll(() => board.locator('table').nth(2).locator('tbody tr').first().innerText()).toMatch(/^实盘\s+固定一边\s+1\s+100\.0%\s+\+100\s/);
-  expect(await row()).toMatch(/^固定一边\s+5\s/); // 默认只比规则一样的
+  expect(await row()).toMatch(/^固定一边\s+5\s/); // 只比规则一样的
   await win.screenshot({ path: join(tmpdir(), 'ui-research.png') });
 
   // 训练 / 验证：只有同时开始的两组时分不出前后；房间 b 换了新的一组后，新的那组算验证

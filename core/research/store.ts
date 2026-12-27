@@ -292,7 +292,7 @@ export class ResearchStore {
     const meta = new Map(this.all<{ key: string; value: string }>('SELECT key, value FROM meta').map((m) => [m.key, m.value]));
     if (meta.get('version') === version) return;
     // 划分过的只存训练段的：调参数时不能看到验证段的成绩
-    const old = this.report({ since: null, vendor: '', source: '', kind: '', part: 'train' });
+    const old = this.report({ since: null, vendor: '', source: '', kind: ALL_KINDS, part: 'train' });
     this.tx(() => {
       if (old.rows.length) this.db.prepare('INSERT INTO reports (at, params, report) VALUES (?, ?, ?)').run(Date.now(), meta.get('params') ?? '', JSON.stringify(old));
       this.db.exec('DELETE FROM scores; DELETE FROM slots; DELETE FROM scored');

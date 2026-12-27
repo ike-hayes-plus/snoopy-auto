@@ -63,7 +63,7 @@ export const ResearchSchema = z.object({
   scoreVars: z.array(z.string()).default([]),
   /**
    * 来源的类型，按名称判断：从上往下第一个对得上的算数（match 为正则，不分大小写；留空的什么都对得上，放最后）。
-   * 看板默认只比 base 的：它们的规则相同，合在一起才有意义
+   * 看板默认比全部类型，也可以只比 base 的：它们的规则相同
    */
   kinds: z.array(z.object({ name: z.string().min(1), match: z.string().default('').refine(isRegex, '不是正确的正则'), base: z.boolean().default(false) })).default([]),
   /** base 那些合起来叫什么，如“标准型号” */
@@ -101,7 +101,7 @@ export const ResearchQuerySchema = z.object({
   since: z.number().nullable().default(null),
   vendor: z.string().max(200).default(''),
   source: z.string().max(200).default(''),
-  /** 类型名；空为规则相同、默认一起比的那些，ALL_KINDS 为全部 */
+  /** 类型名；空为规则相同（base）的那些，ALL_KINDS 为全部 */
   kind: z.string().max(200).default(''),
   /** 划分过训练 / 验证的：只看哪一段；没划分过时都是全部 */
   part: z.enum(['all', 'train', 'test']).default('all'),

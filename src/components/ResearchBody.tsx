@@ -70,7 +70,7 @@ function Periods({ periods, rows, item, series }: { periods: { label: string }[]
 export function ResearchBody({ spec, since, periods }: { spec: Research; since: number | null; periods: { label: string; since: number | null }[] }) {
   const { research: state, run } = useStore();
   const [vendor, setVendor] = useState('');
-  const [kind, setKind] = useState('');
+  const [kind, setKind] = useState(ALL_KINDS);
   const [source, setSource] = useState('');
   const [part, setPart] = useState<ResearchQuery['part']>('train');
   const [splits, setSplits] = useState(0);
@@ -118,11 +118,11 @@ export function ResearchBody({ spec, since, periods }: { spec: Research; since: 
         )}
         {r && r.kinds.length > 1 && (
           <Select aria-label={t('类型', 'Type')} className="w-44" value={kind} onChange={(e) => (setKind(e.target.value), setSource(''))}>
+            <option value={ALL_KINDS}>{t('全部类型', 'All types')}</option>
             {spec.kinds.some((k) => k.base) && <option value="">{spec.kindsLabel || t('规则相同的类型', 'Types with the same rules')}</option>}
             {r.kinds.map((k) => (
               <option key={k}>{k}</option>
             ))}
-            <option value={ALL_KINDS}>{t('全部类型', 'All types')}</option>
           </Select>
         )}
         <Select aria-label={u.source} className="w-52" value={source} onChange={(e) => setSource(e.target.value)}>
