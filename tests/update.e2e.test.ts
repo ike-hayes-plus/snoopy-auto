@@ -69,7 +69,8 @@ describe.runIf(process.platform === 'darwin')('自动更新（Mac）', () => {
     dataDir = await mkdtemp(join(tmpdir(), 'test-data-'));
     app = await _electron.launch({
       executablePath: electronPath as unknown as string,
-      args: [join(import.meta.dirname, '..')],
+      // 单独的 Electron 目录：应用同时只开一个，本机正开着应用时测试里的会马上退出
+      args: [join(import.meta.dirname, '..'), `--user-data-dir=${await mkdtemp(join(tmpdir(), 'test-electron-'))}`],
       env: appEnv({ DATA_DIR: dataDir, UPDATE_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, UPDATE_APP: target }),
     });
     ui = await app.firstWindow();

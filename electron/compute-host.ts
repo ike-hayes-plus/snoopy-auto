@@ -31,6 +31,7 @@ export class ComputeHost {
   /** 进行中的任务：id → 脚本名（宿主调用记日志用） */
   private jobs = new Map<string, string>();
   private seq = 0;
+  private disposed = false;
 
   /** 同一时间可有多个宿主（流程用一个、手动试运行用一个），各自一个进程，互不拖累 */
   constructor(private readonly deps: HostCallDeps) {
@@ -50,6 +51,8 @@ export class ComputeHost {
 
   /** 执行计算脚本；timeoutMs = 0 不限时；signal 中止时结束进程 */
   async run(job: Omit<ComputeJob, 'id'>, timeoutMs: number, signal?: AbortSignal): Promise<unknown> {
+    // 用完之后不能再建：留下一个隐藏窗口，应用就退不出去
+    if (this.disposed) throw new Error(t('已停止', 'Stopped'));
     const win = await this.window();
     const id = `${Date.now().toString(36)}-${this.seq++}`;
     this.jobs.set(id, job.script);
@@ -78,6 +81,7 @@ export class ComputeHost {
   }
 
   dispose(): void {
+    this.disposed = true;
     this.kill();
     hosts.delete(this);
   }
@@ -120,6 +124,10 @@ export class ComputeHost {
       });
       await win.loadURL('about:blank');
       await win.webContents.executeJavaScript(RUNTIME_JS, true);
+      if (this.disposed) {
+        win.destroy();
+        throw new Error(t('已停止', 'Stopped'));
+      }
       this.win = win;
       return win;
     })().catch((e) => {

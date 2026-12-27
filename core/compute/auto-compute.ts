@@ -31,6 +31,8 @@ export class AutoCompute {
   private last = new Map<string, string>();
   private queued = 0;
   private tail: Promise<void> = Promise.resolve();
+  private closed = false;
+  private dropped = false;
 
   constructor(
     private readonly data: RuntimeData,
@@ -44,7 +46,15 @@ export class AutoCompute {
     return this.tail;
   }
 
+  /** 退出前收尾：不再接新的，已排队的最多再做 ms 毫秒；还没做完的放弃，不算出错 */
+  async stop(ms: number): Promise<void> {
+    this.closed = true;
+    await Promise.race([this.tail, new Promise((r) => setTimeout(r, ms))]);
+    this.dropped = true;
+  }
+
   private check(key: string): void {
+    if (this.closed) return;
     const config = this.deps.getConfig();
     for (const s of config.scripts) {
       const paths = pathsOf(s);
@@ -52,7 +62,9 @@ export class AutoCompute {
       const now = JSON.stringify(paths.map((p) => getPath(this.data.get(p.split('.')[0]!)?.value, p.split('.').slice(1).join('.')) ?? null));
       if (this.last.get(s.id) === now) continue;
       this.last.set(s.id, now);
-      const fail = (e: unknown) => this.deps.log('warn', t(`自动运行计算脚本「${s.name}」失败：${(e as Error).message}`, `Automatic run of compute script "${s.name}" failed: ${(e as Error).message}`));
+      const fail = (e: unknown) => {
+        if (!this.dropped) this.deps.log('warn', t(`自动运行计算脚本「${s.name}」失败：${(e as Error).message}`, `Automatic run of compute script "${s.name}" failed: ${(e as Error).message}`));
+      };
       if (this.queued >= MAX_QUEUE) {
         fail(new Error(t('排队过多，跳过这一次', 'too many runs queued; skipped this one')));
         continue;
@@ -66,7 +78,7 @@ export class AutoCompute {
       }
       this.queued++;
       this.tail = this.tail
-        .then(() => this.deps.run(job, AUTO_TIMEOUT_MS))
+        .then(() => (this.dropped ? undefined : this.deps.run(job, AUTO_TIMEOUT_MS)))
         .then(() => undefined, fail)
         .finally(() => void this.queued--);
     }

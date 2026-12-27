@@ -121,6 +121,8 @@ async function createWindow(): Promise<void> {
     send(IPC.evBeforeClose, null);
     setTimeout(() => void finish(), 2000);
   });
+  // 主窗口关了就退出：还有隐藏的窗口（计算、收集）没关掉也不等，否则进程一直留着，应用再也打不开
+  win.on('closed', () => app.quit());
   ipcMain.on(IPC.closeReady, (e) => {
     if (isFromUi(win, isAppUrl, e)) void finish();
   });

@@ -55,3 +55,18 @@ it('数据集 list：where 先筛再取最近几条，fields 只取部分字段'
   await auto.idle();
   expect(data.get('out')?.value).toEqual([{ n: 4 }, { n: 6 }]);
 });
+
+it('退出前收尾：已排队的在时限内做完；做不完的放弃、不报错；之后不再接新的', async () => {
+  const { data, auto, rows, logs } = await setup([{ onData: 'x', code: "await new Promise((r) => setTimeout(r, data.x)); await dataset('记录').add({ x: data.x });" }]);
+  data.set('x', 1);
+  data.set('x', 2);
+  data.set('x', 1500);
+  data.set('x', 3);
+  await auto.stop(500);
+  expect(rows().map((r) => r.x)).toEqual([1, 2]);
+  data.set('x', 4);
+  hosts.at(-1)!.dispose(); // 正在做的被强行结束
+  await auto.idle();
+  expect(rows()).toHaveLength(2);
+  expect(logs).toEqual([]);
+});

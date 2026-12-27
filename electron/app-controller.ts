@@ -148,6 +148,7 @@ export class AppController {
   private readonly autoHost = new ComputeHost(this.computeDeps());
   private readonly researchHost = new ComputeHost({ getData: () => null, getDatasets: () => null, log: (...e) => this.log(...e) });
   private researchSync: Promise<void> = Promise.resolve();
+  private autoCompute: AutoCompute | null = null;
   private research: { key: string; store: ResearchStore } | null = null;
   /** 分析模式：在隐藏页面里收集，和流程同时进行 */
   /** 关浏览器时停下分析模式的进度：停完才能再开 */
@@ -1030,7 +1031,7 @@ export class AppController {
     if (!this.runtimeData) {
       this.runtimeData = new RuntimeData(() => this.pushRuntimeData());
       this.runtimeData.onSet((key, { value }) => this.analysis.feed(key, value));
-      new AutoCompute(this.runtimeData, {
+      this.autoCompute = new AutoCompute(this.runtimeData, {
         getConfig: () => this.effectiveConfig(),
         run: (job, timeoutMs) => this.autoHost.run({ ...job, account: this.accountName }, timeoutMs),
         log: (level, message) => this.log(level, message),
@@ -1422,13 +1423,17 @@ export class AppController {
   /** 应用退出：结束计算进程与浏览器 */
   async shutdown(): Promise<void> {
     this.packStore?.close();
-    this.computeHost.dispose();
-    this.tryHost.dispose();
-    this.autoHost.dispose();
+    if (this.runner.getState().status !== 'idle') await this.runner.stop(); // 先停流程，收尾时不能再点击
+    // 页面还开着时把手头的记录做完，再关浏览器；刚写的记录存进研究库后才关库
+    await this.autoCompute?.stop(1000);
     await this.analysis.stop();
-    await this.researchSync;
-    this.researchHost.dispose();
     await this.closeBrowser();
+    if (this.datasetPush) {
+      clearTimeout(this.datasetPush);
+      void this.syncResearch();
+    }
+    await this.researchSync;
+    for (const host of [this.computeHost, this.tryHost, this.autoHost, this.researchHost]) host.dispose();
     this.research?.store.close();
   }
 
