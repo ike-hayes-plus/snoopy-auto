@@ -50,7 +50,7 @@ it('评分：只算新增和变长的；误差按序列算；换版本先存下�
   expect(s.toScore(10)).toEqual([]); // 还不知道名称
   s.setNames('V', { a: '甲', b: '乙', c: '丙', d: '丁' });
   const todo = s.toScore(10);
-  expect(todo[0]).toEqual({ id: 1, name: '甲', vendor: 'V', kind: '', items: [['B', 0], ['P', 1]], at: [1 - MIN, 1] });
+  expect(todo[0]).toEqual({ id: 1, name: '甲', vendor: 'V', kind: '', closed: false, items: [['B', 0], ['P', 1]], at: [1 - MIN, 1] });
   s.saveScores(todo.map((x, i) => ({ id: x.id, count: 2, scores: i === 3 ? [] : [['跟', 2, 1, 1, 100, [10, -20, 4][i]!, -1]] })));
   expect(s.toScore(10)).toEqual([]);
   const r = s.report(ALL);
@@ -217,4 +217,50 @@ it('各厂商各算各的，按类型数来源；没有数据的来源不算', (
     { vendor: 'V', sources: 2, series: 2, items: 3, kinds: [{ name: '快', sources: 1 }, { name: '其他', sources: 1 }] },
     { vendor: 'W', sources: 1, series: 1, items: 3, kinds: [{ name: '', sources: 1 }] },
   ]);
+});
+
+it('补细节：只填已有条目里空着的，不新增条目；还没收集到、刚换新的一条都先不收', () => {
+  const s = new ResearchStore(':memory:', ['result', 'point', 'cards']);
+  const M = 60_000;
+  const d = (road: string, cards: string, at: number, index = road.length) => ({ code: 'a', road: [...road], index, values: [road[index - 1]!, 5, cards], at });
+  const take = (x: string, at: number) => s.take('V', [{ code: 'a', seq: [...x].map((c) => [c, 1]), live: true }], at);
+  const cards = () => [...s.lines()].slice(1).map((r) => r[8]);
+  // 细节先到
+  const early = d('BP', '二', M);
+  expect(s.detail('V', [early])).toEqual([early]);
+  expect(s.totals('V').items).toBe(0);
+  take('B', M);
+  expect(s.detail('V', [early])).toEqual([early]);
+  take('BP', M + 1);
+  expect(s.detail('V', [early])).toEqual([]);
+  // 条目先到；重复来的、已有的都不改
+  take('BPT', 2 * M);
+  expect(s.detail('V', [d('BPT', '三', 2 * M), d('BPT', '别的', 2 * M)])).toEqual([]);
+  expect(cards()).toEqual([null, '二', '三']);
+  expect([...s.lines()][3]![7]).toBe(1);
+  // 细节那边先换了新的一条，开头碰巧一样：不能补到旧的上
+  const next = d('B', '新一', 9 * M);
+  expect(s.detail('V', [next])).toEqual([next]);
+  take('B', 9 * M + 5);
+  expect(s.detail('V', [next])).toEqual([]);
+  // 旧的结束后才到的，照样补到旧的上
+  take('BP', 10 * M);
+  expect(cards()).toEqual([null, '二', '三', '新一', null]);
+  expect(s.totals('V')).toEqual({ sources: 1, series: 2, items: 5 });
+});
+
+it('序列结束后重新评分一次；结束后又补上细节的也重新评分', () => {
+  const s = new ResearchStore(':memory:', ['result', 'cards']);
+  s.take('V', [{ code: 'a', seq: [['B'], ['P']], live: true }], 1);
+  s.setNames('V', { a: '甲' });
+  const score = () => s.toScore(10).map((x) => (s.saveScores([{ id: x.id, count: x.items.length, scores: [] }]), [x.id, x.closed]));
+  const detail = () => s.detail('V', [{ code: 'a', road: ['B', 'P'], index: 2, values: [null, 'x'], at: 2 }]);
+  expect(score()).toEqual([[1, false]]);
+  expect(score()).toEqual([]);
+  s.take('V', [{ code: 'a', seq: [], live: true }], 3);
+  expect(score()).toEqual([[1, true]]);
+  expect(detail()).toEqual([]);
+  expect(score()).toEqual([[1, true]]);
+  detail(); // 已经有了，不用重算
+  expect(score()).toEqual([]);
 });

@@ -22,9 +22,19 @@ export interface SeriesToScore {
   name: string;
   vendor: string;
   kind: string;
+  /** 已经结束，不会再变长 */
+  closed: boolean;
   items: Cell[][];
   /** 各条的时间；补发的一批到得同时，按平常的间隔往前推算 */
   at: number[];
+}
+/** 给一条补的细节：road 为从头到这一条的走势，index 为其中第几条 */
+export interface Detail {
+  code: string;
+  road: Cell[];
+  index: number;
+  values: Cell[];
+  at: number;
 }
 /** [方案, 参与, 赢, 输, 投入, 输赢, 预期输赢] */
 export type Score = [string, number, number, number, number, number, number];
@@ -163,6 +173,12 @@ export class ResearchStore {
     return { id, at, key: [] };
   }
 
+  /** 序列结束：有的方案等结束了才评分，所以重新算 */
+  private end(id: number, gap: 0 | 1): void {
+    this.db.prepare('UPDATE series SET closed = 1, gap = ? WHERE id = ?').run(gap, id);
+    this.db.prepare('DELETE FROM scored WHERE series_id = ?').run(id);
+  }
+
   /** 存下各来源此刻的序列：接得上的只补新增的条目，接不上的算新的一条。返回新增的条数 */
   take(vendor: string, list: readonly Snapshot[], at: number): number {
     return this.tx(() => {
@@ -175,7 +191,7 @@ export class ResearchStore {
         // 别处（自己的记录）刚把最新一条补进来，这份是稍早的：不是换了新的一条
         if (last && key.length && key.length < last.key.length && at - last.at < LATE_MS && agree(key, last.key)) continue;
         if (!last || at - last.at >= STALE_MS || key.length < last.key.length || !agree(last.key, key)) {
-          if (last) this.db.prepare('UPDATE series SET closed = 1, gap = ? WHERE id = ?').run(live ? 0 : 1, last.id);
+          if (last) this.end(last.id, live ? 0 : 1);
           last = this.open(this.sourceId(vendor, code), at, false);
         }
         added += this.extend(last, seq, at);
@@ -210,7 +226,7 @@ export class ResearchStore {
             const newest = whole && (!current || r.at >= current.at);
             hit = this.open(sourceId, r.at, !newest);
             if (newest) {
-              if (current) this.db.prepare('UPDATE series SET closed = 1, gap = 1 WHERE id = ?').run(current.id);
+              if (current) this.end(current.id, 1);
               this.last.set(slot, hit);
             }
           } else if (hit === current) this.last.set(slot, hit);
@@ -230,12 +246,31 @@ export class ResearchStore {
     });
   }
 
-  /** 记录属于哪一条序列；没有为 undefined */
-  private find(sourceId: number, road: (string | null)[], at: number, current: Last | null): Last | undefined {
+  /** 给已有的条目补上空着的字段，不新增条目。返回还没有对应条目的，等收集到了再补 */
+  detail(vendor: string, list: readonly Detail[]): Detail[] {
+    return this.tx(() =>
+      list.filter(({ code, road, index, values, at }) => {
+        const source = this.all<{ id: number }>('SELECT id FROM sources WHERE vendor = ? AND code = ?', vendor, code)[0]?.id;
+        const last = source === undefined ? null : this.last.get(`${vendor}\n${code}`) ?? this.lastOf(source);
+        const empty = this.fields.map((f, k) => [f, values[k] ?? null] as const).filter(([, v]) => v !== null);
+        if (!empty.length) return false;
+        const hit = source === undefined ? undefined : this.find(source, road.map(String), at, last, index);
+        if (!hit) return true;
+        const { changes } = this.db
+          .prepare(`UPDATE items SET ${empty.map(([f]) => `"${f}" = COALESCE("${f}", ?)`).join(', ')} WHERE series_id = ? AND idx = ? AND (${empty.map(([f]) => `"${f}" IS NULL`).join(' OR ')})`)
+          .run(...empty.map(([, v]) => v), hit.id, index);
+        if (changes) this.db.prepare('DELETE FROM scored WHERE series_id IN (SELECT id FROM series WHERE id = ? AND closed = 1)').run(hit.id);
+        return false;
+      }),
+    );
+  }
+
+  /** 走势属于哪一条序列，min 为至少要有几条；没有为 undefined */
+  private find(sourceId: number, road: (string | null)[], at: number, current: Last | null, min = 0): Last | undefined {
     const near = this.all<{ id: number }>('SELECT id FROM series WHERE source_id = ? AND holes = 0 AND started <= ? AND updated >= ? ORDER BY id DESC', sourceId, at + STALE_MS, at - STALE_MS);
     for (const s of near) {
       const last = s.id === current?.id ? current : this.load(s.id);
-      if (!agree(last.key, road)) continue;
+      if (last.key.length < min || !agree(last.key, road)) continue;
       // 那一条早就存下了这个位置：是更早的、开头碰巧一样的另一条
       const seen = this.all<{ at: number }>('SELECT at FROM items WHERE series_id = ? AND idx = ?', s.id, road.length)[0]?.at;
       if (seen !== undefined && seen < at - SAME_MS) continue;
@@ -308,13 +343,13 @@ export class ResearchStore {
 
   /** 还没算、或算完以后又变长了的序列；没从头看起的不算（判断会和实际不同）；不知道来源名称的先不算（评分脚本要靠名称判断适不适用） */
   toScore(limit: number): SeriesToScore[] {
-    const list = this.all<{ id: number; name: string; vendor: string }>(
-      `SELECT s.id, src.name, src.vendor FROM series s JOIN sources src ON src.id = s.source_id LEFT JOIN scored d ON d.series_id = s.id
+    const list = this.all<{ id: number; name: string; vendor: string; closed: number }>(
+      `SELECT s.id, src.name, src.vendor, s.closed FROM series s JOIN sources src ON src.id = s.source_id LEFT JOIN scored d ON d.series_id = s.id
        WHERE s.count > 0 AND s.holes = 0 AND src.name <> '' AND (d.count IS NULL OR d.count <> s.count) ORDER BY s.id LIMIT ?`, limit);
     const items = this.db.prepare(`SELECT at "@at", ${this.fields.map((f) => `"${f}"`).join(', ')} FROM items WHERE series_id = ? ORDER BY idx`);
     return list.map((s) => {
       const rows = items.all(s.id) as Record<string, Cell>[];
-      return { ...s, kind: kindOf(this.kinds, s.name), items: rows.map((r) => this.fields.map((f) => r[f] ?? null)), at: spread(rows.map((r) => Number(r['@at']))) };
+      return { ...s, kind: kindOf(this.kinds, s.name), closed: !!s.closed, items: rows.map((r) => this.fields.map((f) => r[f] ?? null)), at: spread(rows.map((r) => Number(r['@at']))) };
     });
   }
 

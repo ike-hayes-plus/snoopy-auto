@@ -935,6 +935,42 @@
                 "type": "string",
                 "ref": "script"
               },
+              "details": {
+                "type": "object",
+                "properties": {
+                  "read": {
+                    "default": "",
+                    "type": "string",
+                    "ref": "script"
+                  },
+                  "open": {
+                    "default": "",
+                    "type": "string",
+                    "ref": "component"
+                  },
+                  "when": {
+                    "type": "object",
+                    "properties": {
+                      "name": {
+                        "type": "string"
+                      },
+                      "value": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "value"
+                    ]
+                  }
+                }
+              },
+              "renewMs": {
+                "default": 0,
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
               "intervalMs": {
                 "default": 90000,
                 "type": "integer",

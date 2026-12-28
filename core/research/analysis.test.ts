@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { RunStatus } from '../../shared/ipc';
 import { ResearchSchema, type ResearchState } from '../../shared/research';
-import type { UserScript } from '../../shared/types';
+import type { DomComponent, UserScript } from '../../shared/types';
 import { Analysis, type ResearchPlan } from './analysis';
 import { ResearchStore } from './store';
 
@@ -13,23 +13,29 @@ afterEach(async () => {
 });
 
 /** 假的主页面、隐藏页面与流程：运行流程 arriveMs 后主页面进去；kicks 为真时隐藏页面一打开主页面就失效 */
-function setup(opts: { silentMs?: number; arriveMs?: number; intervalMs?: number; kicks?: boolean } = {}) {
-  const w = { in: false, dead: false, sideOk: true, status: 'idle' as RunStatus, starts: 0, stops: 0, sweeps: 0, opened: [] as string[], closed: 0, forced: [] as boolean[], logs: [] as string[], states: [] as ResearchState[], version: '1' };
-  const store = new ResearchStore(':memory:', ['r']);
-  const spec = ResearchSchema.parse({ store: 'x', vendor: 'V', messages: '"hall', feed: '走势', fields: ['r'], intervalMs: opts.intervalMs ?? 1000, silentMs: opts.silentMs ?? 60_000 });
-  const plan = (): ResearchPlan => ({ spec, parse: script('parse'), link: script('link'), ready: script('ready'), sweep: script('sweep'), score: script('score'), vars: { 规则: 'a' }, version: w.version });
+function setup(opts: { silentMs?: number; arriveMs?: number; intervalMs?: number; kicks?: boolean; details?: boolean; renewMs?: number } = {}) {
+  const w = { in: false, dead: false, sideOk: true, status: 'idle' as RunStatus, starts: 0, stops: 0, sweeps: 0, opened: [] as string[], closed: 0, forced: [] as boolean[], logs: [] as string[], states: [] as ResearchState[], version: '1', panel: '' as '' | 'main' | 'side', clicks: 0, hidden: 0, wanted: true, seen: [] as unknown[], problem: '', table: false };
+  const store = new ResearchStore(':memory:', ['r', 'cards']);
+  const spec = ResearchSchema.parse({ store: 'x', vendor: 'V', messages: '"hall', feed: '走势', fields: ['r', 'cards'], renewMs: opts.renewMs, intervalMs: opts.intervalMs ?? 1000, silentMs: opts.silentMs ?? 60_000 });
+  const plan = (): ResearchPlan => ({ spec, parse: script('parse'), link: script('link'), ready: script('ready'), sweep: script('sweep'), details: opts.details && w.wanted ? { read: script('read'), readSide: script('read'), open: { name: 'open' } as DomComponent } : null, score: script('score'), vars: { 规则: 'a' }, version: w.version });
+  /** 细节面板只能开一份：看到的条目各给一次 */
+  const panel = async (at: 'main' | 'side') => ({ on: w.panel === at, problem: w.panel === at ? w.problem : '', list: w.panel === at ? w.seen.splice(0) : [] });
   let endFlow = () => undefined as void;
   let ws = new EventEmitter();
   const analysis: Analysis = new Analysis(
     {
       plan,
       store: () => store,
-      main: () => ({ run: async () => (w.dead ? { url: '', dead: true, reason: '已在别处打开' } : { url: w.in ? 'http://x.test/hall' : '' }), leave: async () => void (w.in = w.dead = false) }),
+      main: () => ({ run: async (s) => (s.name === 'read' ? panel('main') : w.dead ? { url: '', dead: true, reason: '已在别处打开' } : { url: w.in ? 'http://x.test/hall' : '', busy: w.table }), leave: async () => void (w.in = w.dead = false) }),
       openBrowser: async () => undefined,
       openSide: async () => {
         let closed = false;
-        const page = Object.assign(new EventEmitter(), { isClosed: () => closed, goto: async (url: string) => (w.opened.push(url), page.emit('websocket', (ws = new EventEmitter())), void (opts.kicks && (w.dead = true))) });
-        return { page: page as never, run: async (s) => (s.name === 'ready' ? { ok: w.sideOk, reason: '会话已过期' } : (w.sweeps++, { names: { a: '甲' } })), close: async () => void (closed ||= !!++w.closed) };
+        const listen = (page: EventEmitter) => {
+          const next = new EventEmitter();
+          if (page.emit('websocket', next)) ws = next; // 只有收集用的页面有人听
+        };
+        const page = Object.assign(new EventEmitter(), { isClosed: () => closed, evaluate: async () => void w.hidden++, goto: async (url: string) => (w.opened.push(url), listen(page), void (opts.kicks && (w.dead = true))) });
+        return { page: page as never, click: async () => void (w.clicks++, (w.panel = 'side')), run: async (s) => (s.name === 'read' ? panel('side') : s.name === 'ready' ? { ok: w.sideOk, reason: '会话已过期' } : (w.sweeps++, { names: { a: '甲' } })), close: async () => void (closed ||= !!++w.closed) };
       },
       compute: async (s, data: any) =>
         s.name === 'parse'
@@ -54,6 +60,7 @@ function setup(opts: { silentMs?: number; arriveMs?: number; intervalMs?: number
     500,
     500,
     300,
+    50,
   );
   cleanups.push(() => analysis.stop());
   return { w, store, analysis, say: (hall: string) => ws.emit('framereceived', { payload: JSON.stringify({ hall }) }), endFlow: () => endFlow() };
@@ -207,4 +214,91 @@ it('开、关都立刻生效并各写一条日志；还在收尾时又打开，�
   expect(w.closed).toBe(1);
   await analysis.stop();
   expect(w.logs.map((l) => l.slice(0, 7))).toEqual(['分析模式已开启', '分析模式已关闭', '分析模式已开启', '分析模式已关闭']);
+});
+
+it('细节：另开一个隐藏页面点开面板来读，收集的页面照常；条目还没收集到的先留着，到了再补；读不出来写一条日志', async () => {
+  const { w, store, analysis, say } = setup({ details: true });
+  w.in = true;
+  analysis.start();
+  const cards = () => [...store.lines()].slice(1).map((r) => r[7]);
+  w.seen.push({ code: 'a', road: ['B', 'P'], index: 2, values: ['P', '9♥'] });
+  await until(() => w.panel === 'side' && !w.seen.length);
+  await pause(200);
+  expect(store.totals('V').items).toBe(0);
+  say('BP');
+  await until(() => cards()[1] === '9♥');
+  expect(cards()).toEqual([null, '9♥']);
+  w.problem = '改版了';
+  await until(() => w.logs.join().includes('改版了'));
+  await pause(300);
+  expect(w.logs.filter((l) => l.includes('改版了'))).toHaveLength(1);
+  expect(w).toMatchObject({ clicks: 1, closed: 0, hidden: 1 });
+  expect(w.opened).toHaveLength(2);
+});
+
+it('主页面开着面板就读主页面的，不去抢，自己开着的也关掉；主页面关了再自己开', async () => {
+  const { w, analysis } = setup({ details: true });
+  Object.assign(w, { in: true, panel: 'main' });
+  analysis.start();
+  await until(() => w.sweeps);
+  w.seen.push({ code: 'a', road: ['B'], index: 1, values: ['B', 'x'] });
+  await until(() => !w.seen.length);
+  expect(w).toMatchObject({ clicks: 0, closed: 0 });
+  w.panel = '';
+  await until(() => w.panel === 'side');
+  w.panel = 'main'; // 用户又打开了：自己开的被顶掉
+  await until(() => w.closed === 1);
+  await pause(1200);
+  expect(w).toMatchObject({ clicks: 1, closed: 1 });
+  w.panel = '';
+  await until(() => w.clicks === 2);
+  expect(w.closed).toBe(1);
+});
+
+it('细节的开关：关掉就关面板、不再读，收集照常；再打开又开', async () => {
+  const { w, analysis } = setup({ details: true });
+  w.in = true;
+  analysis.start();
+  await until(() => w.panel === 'side');
+  w.wanted = false;
+  await until(() => w.closed === 1);
+  w.panel = 'main';
+  w.seen.push({ code: 'a', road: ['B'], index: 1, values: ['B', 'x'] });
+  const { sweeps } = w;
+  await until(() => w.sweeps > sweeps + 1);
+  expect(w.seen).toHaveLength(1);
+  expect(w).toMatchObject({ clicks: 1, closed: 1 });
+  w.panel = '';
+  w.wanted = true;
+  await until(() => w.clicks === 2);
+});
+
+it('开面板会让流程的页面失效：关掉面板，流程结束前不再开；收集不受影响', async () => {
+  const { w, analysis } = setup({ details: true });
+  Object.assign(w, { in: true, status: 'running' });
+  analysis.start();
+  await until(() => w.clicks === 1);
+  w.dead = true;
+  await until(() => w.closed === 1);
+  Object.assign(w, { dead: false, panel: '' });
+  const { sweeps } = w;
+  await until(() => w.sweeps > sweeps);
+  await pause(1200);
+  expect(w).toMatchObject({ clicks: 1, closed: 1 });
+  expect(w.logs.join()).toContain('打开细节面板后，流程的页面失效了');
+  w.status = 'idle';
+  await until(() => w.clicks === 2);
+});
+
+it('会话快过期：没人用时提前重新进；用户正在里面操作就不进', async () => {
+  const { w, analysis } = setup({ renewMs: 1500 });
+  analysis.start();
+  await until(() => w.starts === 1 && w.sweeps);
+  w.table = true;
+  await pause(2500);
+  expect(w).toMatchObject({ starts: 1, closed: 0 });
+  w.table = false;
+  await until(() => w.starts === 2);
+  expect(w.closed).toBe(1);
+  await until(() => w.opened.length === 2);
 });

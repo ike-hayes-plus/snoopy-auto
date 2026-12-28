@@ -54,7 +54,9 @@ beforeAll(async () => {
         { id: 'rare', name: '少用', value: '1' },
         { id: 'base', name: '本金', kind: 'number', value: '96000' },
         { id: 'cap', name: '上限', kind: 'number', value: '4800', percentOf: '本金' },
+        { id: 'more', name: '补细节', kind: 'select', value: '是', options: ['是', '否'] },
       ],
+      research: { store: 'mode', vendor: 'V', messages: 'x', fields: ['r'], details: { when: { name: '补细节', value: '是' } } },
       datasets: ['订单'],
       panel: {
         dashboard: {
@@ -1155,7 +1157,7 @@ it('从库里选的变量：下面的说明默认收起，展开后随所选的�
   const both = (text: string) => expect.poll(() => notes.allInnerTexts()).toEqual([text, text]); // 配置页的变量列表和运行页的操作面板
   await goto('配置');
   expect(await ui.getByLabel('包变量 模式', { exact: true }).count()).toBe(0); // 有面板的包，变量列表里默认收起
-  await ui.getByRole('button', { name: /模式包.*声明的 7 个变量/ }).click();
+  await ui.getByRole('button', { name: /模式包.*声明的 8 个变量/ }).click();
   expect(await notes.count()).toBe(0); // 说明默认收起
   const about = () => ui.getByRole('button', { name: '「快速」的说明' }).filter({ visible: true }).click();
   await about();
@@ -1247,6 +1249,13 @@ it('看板：成绩里显示今天的概况，点开是独立窗口，可按时�
   expect(await ui.locator('aside:visible').last().getByRole('region').evaluateAll((l) => l.map((e) => e.getAttribute('aria-label')))).toEqual(['设置', '高级', '动态']);
   expect(await ui.locator('aside:visible').first().getByRole('region').first().getAttribute('aria-label')).toBe('成绩');
   await ui.getByRole('heading', { name: '成绩（今天）', exact: true }).waitFor();
+  // 分析模式补不补细节的开关：改的是包的变量，存进方案
+  const more = ui.getByRole('switch', { name: '补细节', exact: true });
+  expect(await more.isChecked()).toBe(true);
+  await more.click();
+  await expect.poll(async () => JSON.stringify((await savedConfig()).variables.concat((await savedConfig()).packs as never))).toContain('"否"');
+  await more.click();
+  await expect.poll(() => more.isChecked()).toBe(true);
   await ui.getByText('下单2单 · 胜率 50.0% · +20').waitFor();
   const open = async () => (await Promise.all([app.waitForEvent('window'), ui.getByRole('button', { name: '查看看板' }).click()]))[0];
   let win = await open();

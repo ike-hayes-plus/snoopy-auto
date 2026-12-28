@@ -6,6 +6,7 @@ import { z } from 'zod';
 
 /** 引用脚本的字段，合成包时据此加前缀（见 types 的 FieldMeta） */
 const script = () => z.string().meta({ ref: 'script' }).default('');
+const component = () => z.string().meta({ ref: 'component' }).default('');
 const Name = z.string().regex(/^[a-z][a-z0-9_]{0,39}$/i);
 
 const isRegex = (s: string) => {
@@ -41,19 +42,29 @@ export const ResearchSchema = z.object({
   parse: script(),
   /**
    * 立即执行的脚本，在主页面（跑流程的那个）里执行：已经登录进去时返回 { url }，为收集页面的地址，在隐藏页面里直接打开（对应主页面上包的入口框架那一层）；
-   * 还没进去返回 { url: '' }；进去过但已失效（会话过期、被别处顶掉）返回 { url: '', dead: true, reason }
+   * 还没进去返回 { url: '' }；进去过但已失效（会话过期、被别处顶掉）返回 { url: '', dead: true, reason }。
+   * 用户正在里面操作、不能替他重新进时另带 busy: true
    */
   link: script(),
   /** 立即执行的脚本，在隐藏页面里执行：能收集时返回 { ok: true }，否则 { ok: false, reason } */
   ready: script(),
   /** 立即执行的脚本，在隐藏页面里执行：把页面走一遍，让它依次订阅各个来源；返回 { names: { 编号: 名称 } } */
   sweep: script(),
+  /**
+   * 可选：给已经收集到的条目补细节，消息里没有的（如另一个面板上才看得到的）。read 为立即执行的脚本，边看边攒，几秒后返回 { on, list, problem }：
+   * on 为面板开着，list 为看到的 [{ code, road, index, values }]（同 records，road 要从头到这一条、没有未知的），problem 为开着却读不出来的原因。
+   * 主页面开着面板就读主页面的；没开才另开一个隐藏页面，真实点击组件 open 打开（面板开着时它所在的页面可能就不再推送消息，不和收集的共用）。只补已有条目里空着的字段，不新增条目。
+   * when 为开关：这个变量是这个值时才补，成绩里会多一个开关，随时生效
+   */
+  details: z.object({ read: script(), open: component(), when: z.object({ name: z.string(), value: z.string() }).optional() }).optional(),
+  /** 会话这么久就会过期：没有流程在跑时提前重新进，少断一会儿；0 为等过期了再进 */
+  renewMs: z.number().int().min(0).default(0),
   /** 走完一遍后隔多久再走 */
   intervalMs: z.number().int().min(1000).default(90_000),
   /** 这么久没有新消息就当作断线，重新进页面 */
   silentMs: z.number().int().min(5000).default(90_000),
   /**
-   * 计算脚本：data.series 为一批序列 [{ id, name, vendor, kind, items }]（kind 为来源的类型），返回 [{ id, scores: [[方案, 参与, 赢, 输, 投入, 输赢, 预期输赢]] }]；
+   * 计算脚本：data.series 为一批序列 [{ id, name, vendor, kind, closed, items }]（kind 为来源的类型，closed 为已经结束、不会再变长），返回 [{ id, scores: [[方案, 参与, 赢, 输, 投入, 输赢, 预期输赢]] }]；
    * 不适用的序列 scores 为空；只知道输赢次数、算不出金额的，投入、输赢、预期都写 0。
    * 要能按近几小时、几天看，还要返回 slots: [[段的开始, 方案, 参与, …同上]]：每条序列另带 at（各条的时间），
    * 时间不早于 data.slotsFrom 的条目按 Math.floor(时间 / data.slotMs) * data.slotMs 分段合计

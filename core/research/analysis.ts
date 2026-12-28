@@ -11,8 +11,8 @@ import { z } from 'zod';
 import type { LogLevel, RunStatus } from '../../shared/ipc';
 import { t } from '../../shared/i18n';
 import { RESEARCH_OFF, type Research, type ResearchState } from '../../shared/research';
-import type { UserScript } from '../../shared/types';
-import { KEEP_MS, SLOT_MS, type ResearchStore } from './store';
+import type { DomComponent, UserScript } from '../../shared/types';
+import { KEEP_MS, SLOT_MS, type Detail, type ResearchStore } from './store';
 
 /** 包声明的分析，以及它用到的脚本 */
 export interface ResearchPlan {
@@ -21,6 +21,8 @@ export interface ResearchPlan {
   link: UserScript;
   ready: UserScript;
   sweep: UserScript;
+  /** 补细节：在主页面、隐藏页面里各怎么读，在隐藏页面里点什么打开 */
+  details: { read: UserScript; readSide: UserScript; open: DomComponent } | null;
   score: UserScript;
   /** 评分脚本能用的变量 */
   vars: Record<string, string>;
@@ -32,6 +34,7 @@ export interface ResearchPlan {
 export interface CollectPage {
   page: Page;
   run(script: UserScript, timeoutMs: number): Promise<unknown>;
+  click(target: DomComponent): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -49,12 +52,13 @@ export interface AnalysisDeps {
   onState(s: ResearchState): void;
 }
 
-const Link = z.object({ url: z.union([z.literal(''), z.url({ protocol: /^https?$/ })]), dead: z.boolean().default(false), reason: z.string().default('') });
+const Link = z.object({ url: z.union([z.literal(''), z.url({ protocol: /^https?$/ })]), dead: z.boolean().default(false), reason: z.string().default(''), busy: z.boolean().default(false) });
 const Ready = z.object({ ok: z.boolean(), reason: z.string().default('') });
 const Sweep = z.object({ names: z.record(z.string(), z.string()).default({}) });
 const Cell = z.union([z.string(), z.number(), z.null()]);
 const Snapshots = z.array(z.object({ code: z.string().min(1), seq: z.array(z.array(Cell)), live: z.boolean() }));
 const Parsed = z.object({ list: Snapshots, state: z.unknown().optional() });
+const Details = z.object({ on: z.boolean(), problem: z.string().default(''), list: z.array(z.object({ code: z.string().min(1), road: z.array(Cell).min(1), index: z.number().int().min(1), values: z.array(Cell) })).default([]) });
 const Fed = z.object({ vendor: z.string().min(1), names: z.record(z.string(), z.string()).default({}), list: Snapshots });
 const n = z.number();
 const Scored = z.array(z.object({ id: z.number().int(), scores: z.array(z.tuple([z.string().min(1), n, n, n, n, n, n])), slots: z.array(z.tuple([n, z.string().min(1), n, n, n, n, n, n])).default([]) }));
@@ -66,6 +70,8 @@ const ENTER_MS = 180_000;
 /** 隐藏页面打开后多久内要能收集 */
 const OPEN_MS = 60_000;
 const MAX_WAIT_MS = 10 * 60_000;
+/** 细节先到、条目还没收集到的，留这么久 */
+const DETAIL_KEEP_MS = 10 * 60_000;
 
 export class Analysis {
   private state: ResearchState = RESEARCH_OFF;
@@ -89,20 +95,34 @@ export class Analysis {
   private enterAbort: AbortController | null = null;
   private enterDone: Promise<unknown> | null = null;
   private side: CollectPage | null = null;
+  private sideUrl = '';
+  /** 开着细节面板的隐藏页面；没显示出来之前 shown 为 false */
+  private panel: { page: CollectPage; at: number; shown: boolean } | null = null;
+  /** 隐藏页面一个一个开 */
+  private opening: Promise<unknown> = Promise.resolve();
   /** 用户的流程最近一次在跑的时间 */
   private busyAt = 0;
   /** 网站不让同时开两个页面：等这次流程结束 */
   private conflict = false;
+  /** 细节先到、条目还没收集到的 */
+  private early: Detail[] = [];
+  /** 主页面最近一次开着细节面板的时间 */
+  private mainDetailAt = 0;
+  /** 开细节面板会让主页面失效：等这次流程结束 */
+  private detailConflict = false;
+  /** 这个会话是什么时候进的；不是自己进的不知道，为 0 */
+  private enteredAt = 0;
 
   /**
    * retryMs：第一次进不去后等多久再试，之后逐次加长；idleMs：用户的流程结束后空闲多久才能自己用主页面进去；
-   * watchMs：有流程在跑时，隐藏页面打开后盯多久，看主页面有没有被顶掉
+   * watchMs：有流程在跑时，隐藏页面打开后盯多久，看主页面有没有被顶掉；detailMs：每次补细节之间隔多久
    */
   constructor(
     private readonly deps: AnalysisDeps,
     private readonly retryMs = 60_000,
     private readonly idleMs = 60_000,
     private readonly watchMs = 15_000,
+    private readonly detailMs = 1000,
   ) {}
 
   /** 可以自己运行流程进页面 */
@@ -152,8 +172,11 @@ export class Analysis {
     this.set('entering', t('正在准备…', 'Preparing…'));
     // 上一次刚关、还在收尾时，等它收完再开始
     this.loop = this.loop
-      .then(() => this.run(abort.signal))
-      .catch((e: Error) => this.deps.log('error', t(`分析模式出错，已关闭：${e.message}`, `Analysis mode failed and was turned off: ${e.message}`)))
+      .then(async () => void (await Promise.all([this.run(abort.signal), this.watchDetails(abort.signal)])))
+      .catch((e: Error) => {
+        this.deps.log('error', t(`分析模式出错，已关闭：${e.message}`, `Analysis mode failed and was turned off: ${e.message}`));
+        abort.abort();
+      })
       .finally(async () => {
         await this.closePage();
         if (this.abort === abort) this.turnedOff(); // 出错停下的
@@ -209,7 +232,7 @@ export class Analysis {
     const side = this.side;
     this.side = null;
     this.heard = 0;
-    await side?.close();
+    await Promise.all([side?.close(), this.closePanel()]);
   }
 
   private async run(signal: AbortSignal): Promise<void> {
@@ -219,9 +242,12 @@ export class Analysis {
     while (!signal.aborted) {
       const { spec, sweep } = this.deps.plan();
       const busy = this.deps.runner.status() !== 'idle';
-      if (busy) this.busyAt = Date.now();
-      else this.conflict = false;
-      const problem = await this.problem();
+      if (busy) {
+        this.busyAt = Date.now();
+        this.enteredAt = 0; // 流程可能重新进过
+      } else this.conflict = this.detailConflict = false;
+      const renew = !busy && (await this.expiring());
+      const problem = renew ? t('会话快过期了，提前重新进', 'the session is about to expire') : await this.problem();
       if (signal.aborted) return;
       const side = this.side;
       if (!problem && side) {
@@ -255,7 +281,7 @@ export class Analysis {
       const link = await this.link();
       if (signal.aborted) return;
       let why = '';
-      if (link.url && !(stale && !busy)) {
+      if (link.url && !renew && !(stale && !busy)) {
         why = await this.open(link.url, signal);
         stale = !!why;
       } else if (this.feeding) {
@@ -274,6 +300,7 @@ export class Analysis {
       } else {
         this.set('entering', t('正在进入…', 'Entering…'));
         why = await this.enter(signal);
+        this.enteredAt = why || signal.aborted ? 0 : Date.now();
         stale = false;
       }
       if (signal.aborted) return;
@@ -283,6 +310,130 @@ export class Analysis {
       this.deps.log('warn', t(`分析模式：${text}`, `Analysis mode: ${text}`));
       this.set('waiting', text);
       await sleep(wait, signal);
+    }
+  }
+
+  /** 自己进的会话快到期了，要提前重新进：用户正用着主页面时不进，等它自己过期 */
+  private async expiring(): Promise<boolean> {
+    const { renewMs } = this.deps.plan().spec;
+    if (!renewMs || !this.enteredAt || Date.now() - this.enteredAt < renewMs || this.feeding || !this.mayEnter || Date.now() - this.busyAt < this.idleMs || Date.now() - this.mainDetailAt < this.idleMs) return false;
+    return !(await this.link()).busy;
+  }
+
+  private openPage(): Promise<CollectPage> {
+    const page = this.opening.then(() => this.deps.openSide());
+    this.opening = page.catch(() => undefined);
+    return page;
+  }
+
+  /**
+   * 一直补细节。网站往往只让开一份面板：主页面开着就读主页面的，不去抢；没开才自己开。
+   * 面板开着时它所在的页面可能就不再推送消息，所以另用一个隐藏页面，不和收集的共用
+   */
+  private async watchDetails(signal: AbortSignal): Promise<void> {
+    let openedAt = 0;
+    let told = '';
+    const tell = (why: string) => {
+      if (why && why !== told) this.deps.log('warn', t(`分析模式：${why}`, `Analysis mode: ${why}`));
+      told = why;
+    };
+    const read = async (from: () => Promise<unknown> | undefined): Promise<boolean> => {
+      let got: z.infer<typeof Details>;
+      try {
+        got = Details.parse(await unlessAborted(Promise.resolve(from()), signal));
+      } catch {
+        return false; // 没打开、正在跳转
+      }
+      if (got.on) tell(got.problem);
+      this.addDetails(got.list);
+      return got.on;
+    };
+    for (; !signal.aborted; await sleep(this.detailMs, signal)) {
+      const { details } = this.deps.plan();
+      if (details && (await read(() => this.deps.main()?.run(details.read, 30_000)))) {
+        this.mainDetailAt = Date.now();
+        await this.closePanel();
+        continue;
+      }
+      if (!details || this.detailConflict) {
+        await this.closePanel();
+        continue;
+      }
+      const { panel } = this;
+      if (panel) {
+        if (await read(() => panel.page.run(details.readSide, 30_000))) {
+          // 没人看这个页面，数据在内存里照样更新：不画出来，省下三四成 CPU
+          if (!panel.shown) await panel.page.page.evaluate(() => void (document.documentElement.style.visibility = 'hidden')).catch(() => undefined);
+          panel.shown = true;
+        } else if (panel.shown) await this.closePanel(); // 在别处又开了一份，或页面断了
+        else if (Date.now() - panel.at > this.retryMs) {
+          tell(t('点了细节面板的按钮，但没有打开', 'the details panel did not open after clicking its button'));
+          await this.closePanel();
+        }
+        continue;
+      }
+      if (signal.aborted || !this.side || this.state.phase !== 'collecting' || Date.now() - openedAt < this.retryMs) continue;
+      openedAt = Date.now();
+      const why = await this.openPanel(details.open, signal);
+      if (why) tell(t(`细节面板没能打开：${why}`, `couldn't open the details panel: ${why}`));
+    }
+  }
+
+  /** 另开一个隐藏页面，点开细节面板；返回没成功的原因 */
+  private async openPanel(target: DomComponent, signal: AbortSignal): Promise<string> {
+    const { side } = this;
+    const gone = () => signal.aborted || this.side !== side;
+    let page: CollectPage | null = null;
+    try {
+      page = await this.openPage();
+      if (gone()) return await page.close(), '';
+      const panel = (this.panel = { page, at: Date.now(), shown: false });
+      await page.page.goto(this.sideUrl, { waitUntil: 'domcontentloaded', timeout: OPEN_MS });
+      for (let why = await this.where(page); why; why = await this.where(page)) {
+        if (this.panel !== panel || signal.aborted) return '';
+        if (Date.now() - panel.at > OPEN_MS) throw new Error(why);
+        await sleep(POLL_MS, signal);
+      }
+      await page.click(target);
+      panel.at = Date.now();
+    } catch (e) {
+      const lost = gone() || (page && this.panel?.page !== page); // 等的时候被关掉的不算出错
+      await this.closePanel();
+      return lost ? '' : (e as Error).message.split('\n')[0]!;
+    }
+    await this.checkMain(signal);
+    return '';
+  }
+
+  /** 有流程在跑时，打开面板后盯一会儿：主页面失效了就关掉，这次流程结束前不再开 */
+  private async checkMain(signal: AbortSignal): Promise<void> {
+    for (const end = Date.now() + this.watchMs; this.deps.runner.status() !== 'idle' && Date.now() < end && !signal.aborted; await sleep(POLL_MS, signal)) {
+      const { dead, reason } = await this.link();
+      if (!dead) continue;
+      this.detailConflict = true;
+      this.deps.log('warn', t(`分析模式：打开细节面板后，流程的页面失效了（${reason}），这次流程结束前不再打开`, `Analysis mode: opening the details panel ended the flow's page (${reason}); not opening it again until this flow ends`));
+      return this.closePanel();
+    }
+  }
+
+  private async closePanel(): Promise<void> {
+    const { panel } = this;
+    this.panel = null;
+    await panel?.page.close();
+  }
+
+  /** 补进已有的条目；条目还没收集到的先留着 */
+  private addDetails(list: z.infer<typeof Details>['list']): void {
+    const at = Date.now();
+    const early = this.early.filter((x) => at - x.at < DETAIL_KEEP_MS);
+    const key = (x: { code: string; road: unknown[] }) => `${x.code}\n${x.road.join()}`;
+    const known = new Set(early.map(key));
+    const all = [...early, ...list.filter((x) => !known.has(key(x))).map((x) => ({ ...x, at }))];
+    if (!all.length) return;
+    try {
+      this.early = this.deps.store().detail(this.deps.plan().spec.vendor, all);
+    } catch (e) {
+      this.deps.log('warn', t(`分析模式：细节没能入库：${(e as Error).message}`, `Analysis mode: details could not be stored: ${(e as Error).message}`));
     }
   }
 
@@ -321,7 +472,7 @@ export class Analysis {
     try {
       return Link.parse(await this.deps.main()!.run(this.deps.plan().link, 10_000));
     } catch {
-      return { url: '', dead: false, reason: '' }; // 浏览器没打开、框架还没出现、正在跳转
+      return { url: '', dead: false, reason: '', busy: false }; // 浏览器没打开、框架还没出现、正在跳转
     }
   }
 
@@ -331,9 +482,10 @@ export class Analysis {
     let side: CollectPage | null = null;
     let why = '';
     try {
-      side = await this.deps.openSide();
+      side = await this.openPage();
       if (signal.aborted) return await side.close(), '';
       this.side = side;
+      this.sideUrl = url;
       this.heard = Date.now();
       this.listen(side, this.deps.plan().spec.messages);
       await side.page.goto(url, { waitUntil: 'domcontentloaded', timeout: OPEN_MS });

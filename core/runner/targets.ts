@@ -161,6 +161,9 @@ export function findRegion(ctx: Pick<RunContext, 'config'>, id: string): CanvasR
 export const domLocator = (ctx: RunContext, c: DomComponent) =>
   scopeFor(ctx.page, c.framePath).locator(c.selector).first();
 
+/** 在流程以外的页面里点一个组件（真实鼠标事件） */
+export const clickInside = (page: Page, c: DomComponent, timeout = 5000) => scopeFor(page, c.framePath).locator(c.selector).first().click({ timeout });
+
 const canvasLocator = (ctx: Env, r: CanvasRegion) =>
   scopeFor(ctx.page, r.framePath).locator(r.canvasSelector).first();
 

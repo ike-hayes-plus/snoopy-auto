@@ -12,6 +12,7 @@ import { researchOf } from '../../shared/packs';
 import { useStore } from '../store';
 import { Curve, Tile } from './DatasetStatsView';
 import { ResearchBody, researchStatus } from './ResearchBody';
+import { setPackVariable } from './packs-ui';
 import { Card } from './run/Card';
 import { Button, cx, Segmented, Select, Toggle } from './ui';
 
@@ -69,6 +70,20 @@ function Today({ spec, split }: { spec: Dashboard; split: string }) {
   );
 }
 
+/** 分析模式补不补细节（research.details.when）的开关：改的是包的变量 */
+function DetailsSwitch({ when }: { when: { name: string; value: string } }) {
+  const { view, update } = useStore();
+  const v = view.variables.find((x) => x.name === when.name);
+  const off = v?.options?.find((o) => o !== when.value);
+  if (!v || off === undefined) return null;
+  return (
+    <div className="flex items-center gap-2 text-[12.5px]" title={v.description}>
+      <span className="min-w-0 flex-1 truncate text-slate-400">{v.name}</span>
+      <Toggle color="blue" label={v.name} checked={v.value === when.value} onChange={(on) => update((d) => setPackVariable(d, v, on ? when.value : off))} />
+    </div>
+  );
+}
+
 const titleOf = (spec: Dashboard) => spec.title || t('看板', 'Dashboard');
 
 /** 成绩：今天的概况、看板入口、分析模式的开关；没有看板也没有分析模式时不显示 */
@@ -110,6 +125,7 @@ export function ResultCard({ packId, spec }: { packId?: string; spec?: Dashboard
           <Toggle color="blue" label={t('分析模式', 'Analysis mode')} checked={state.on} onChange={(v) => void run(() => api().setResearch(v))} />
         </div>
       )}
+      {research?.details?.when && <DetailsSwitch when={research.details.when} />}
     </Card>
   );
 }

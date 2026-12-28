@@ -47,7 +47,7 @@ import { codeInScheme, describeChanges, keepPackSecrets, mergeOverLocal, type Co
 import { setLang, t, type Lang } from '../shared/i18n';
 import { APP_NAME } from '../shared/brand';
 import { dominantColor } from '../core/runner/region-color';
-import { captureTemplate, findRegion, regionShot } from '../core/runner/targets';
+import { captureTemplate, clickInside, findRegion, regionShot } from '../core/runner/targets';
 import { computeJob, describeResult } from '../core/runner/steps';
 
 export interface ControllerEvents {
@@ -422,17 +422,21 @@ export class AppController {
       return s;
     };
     // 隐藏页面打开的就是入口框架里的那一页：去掉合成时加在前面的入口框架
-    const inSide = (id: string) => {
-      const s = script(id);
-      const entry = packs.find((u) => u.pack.id === packOf(id))?.framePath.length ?? 0;
-      return { ...s, framePath: s.framePath.slice(entry) };
+    const inSide = <T extends { id: string; framePath: string[] }>(x: T): T => ({ ...x, framePath: x.framePath.slice(packs.find((u) => u.pack.id === packOf(x.id))?.framePath.length ?? 0) });
+    const component = (id: string) => {
+      const c = cfg.domComponents.find((x) => x.id === id);
+      if (!c) throw new Error(t(`分析模式用的组件不存在（${id || '未填'}）`, `A component used by analysis mode does not exist (${id || 'not set'})`));
+      return c;
     };
+    const { when } = spec.details ?? {};
+    const wantDetails = !when || cfg.variables.find((v) => v.name === when.name)?.value === when.value;
+    const details = spec.details && wantDetails ? { read: script(spec.details.read), readSide: inSide(script(spec.details.read)), open: inSide(component(spec.details.open)) } : null;
     const score = script(spec.score);
     const wanted = (name: string) => spec.scoreVars.some((p) => (p.endsWith('*') ? name.startsWith(p.slice(0, -1)) : name === p));
     const { vars, libs } = computeJob({ config: cfg, data: null, observing: () => true }, score);
     const used = Object.fromEntries(Object.entries(vars).filter(([k]) => wanted(k)));
     const version = createHash('sha1').update(JSON.stringify([score.code, libs, used, spec.fields, spec.kinds])).digest('hex');
-    return { spec, parse: script(spec.parse), link: script(spec.link), ready: inSide(spec.ready), sweep: inSide(spec.sweep), score, vars: used, version };
+    return { spec, parse: script(spec.parse), link: script(spec.link), ready: inSide(script(spec.ready)), sweep: inSide(script(spec.sweep)), details, score, vars: used, version };
   }
 
   private researchStore(): ResearchStore {
@@ -491,7 +495,7 @@ export class AppController {
       const { page } = side;
       const scripts = await ScriptHost.attach(page, await PageBridge.attach(page), (...e) => this.log(...e), null, () => null, this.accountName);
       await side.seal();
-      return { page, run: (script, timeoutMs) => scripts.apply(script, timeoutMs), close: () => side.close() };
+      return { page, run: (script, timeoutMs) => scripts.apply(script, timeoutMs), click: (target) => clickInside(page, target), close: () => side.close() };
     } catch (e) {
       await side.close();
       throw e;
