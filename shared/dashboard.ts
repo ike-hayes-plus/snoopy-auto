@@ -31,6 +31,8 @@ export const DashboardSchema = z.object({
   reason: z.string().default(''),
   /** 必须分开看的字段（如模拟与实盘）；第一个值为默认。字段为空的记录算“没有决定” */
   split: z.object({ field: z.string(), values: z.array(z.string()).min(1) }),
+  /** 记着账号的字段（内容为 auto.account）：默认只统计当前账号的；空为不分账号 */
+  account: z.string().default(''),
   filters: z.array(z.object({ field: z.string(), label: z.string() })).default([]),
   /** 同一个东西前后叫法可能不同的字段（如名称随界面语言变）：by 这些字段都相同的算同一个，统一用最近一次的叫法 */
   latestNames: z.array(z.object({ field: z.string(), by: z.array(z.string()).min(1) })).default([]),
@@ -60,6 +62,8 @@ export const DashboardQuerySchema = z.object({
   split: z.string().max(200),
   /** 只看这个时间（毫秒）及以后的；null 为全部 */
   since: z.number().nullable().default(null),
+  /** 只看这个账号的（没记账号的记录照算）；空为全部账号 */
+  account: z.string().max(2000).default(''),
   filters: z.record(z.string().max(200), z.string().max(2000)).default({}),
   /** 明细列哪些：参与了的、没参与的（含没做决定的）、全部 */
   show: z.enum(['acted', 'skipped', 'all']).default('acted'),
@@ -113,6 +117,8 @@ export interface DashboardStats {
   recent: unknown[][];
   /** 各筛选字段在时间范围内的取值 */
   options: Record<string, string[]>;
+  /** 时间范围内有记录的账号 */
+  accounts: string[];
 }
 
 const MAX_CURVE = 400;
@@ -173,7 +179,9 @@ export function dashboardStats(records: Row[], spec: Dashboard, q: DashboardQuer
   const settledOf = (list: Row[]) => list.filter((r) => num(r, spec.amount) > 0 && isNum(r[spec.value]));
 
   const since = q.since ?? null;
-  const ranged = spec.time && since !== null ? rows.filter((r) => num(r, spec.time) >= since) : rows;
+  const inRange = spec.time && since !== null ? rows.filter((r) => num(r, spec.time) >= since) : rows;
+  const accountOf = (r: Row) => (spec.account ? valueKey(r[spec.account]) : '');
+  const ranged = q.account ? inRange.filter((r) => ['', q.account].includes(accountOf(r))) : inRange;
   const options = Object.fromEntries(spec.filters.map((f) => [f.field, [...new Set(ranged.map((r) => valueKey(r[f.field])))].filter(Boolean).sort()]));
   const scope = ranged.filter((r) => spec.filters.every((f) => !q.filters?.[f.field] || valueKey(r[f.field]) === q.filters[f.field]));
   const mine = scope.filter((r) => valueKey(r[spec.split.field]) === q.split);
@@ -266,5 +274,6 @@ export function dashboardStats(records: Row[], spec: Dashboard, q: DashboardQuer
       .reverse()
       .map((r) => spec.columns.map((c) => columnValue(r, c) ?? (c.missing || null))),
     options,
+    accounts: [...new Set(inRange.map(accountOf))].filter(Boolean).sort(),
   };
 }

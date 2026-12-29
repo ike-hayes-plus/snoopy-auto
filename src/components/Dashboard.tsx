@@ -8,6 +8,7 @@ import type { Dashboard, DashboardGroupRow, DashboardQuery, DashboardStats } fro
 import type { Research } from '../../shared/research';
 import { lang, t } from '../../shared/i18n';
 import { api } from '../lib/api';
+import { useCurrentAccount } from '../lib/use-account';
 import { researchOf } from '../../shared/packs';
 import { useStore } from '../store';
 import { Curve, Tile } from './DatasetStatsView';
@@ -36,7 +37,7 @@ export const sinceOf = (r: Range) => {
 };
 
 /** 数据集有更新时重新计算；过了零点，“今天”在下一次更新时跟着变 */
-function useDashboard(spec: Dashboard, split: string, range: Range, filters: Record<string, string>, show: DashboardQuery['show'] = 'acted') {
+function useDashboard(spec: Dashboard, split: string, range: Range, account: string, filters: Record<string, string>, show: DashboardQuery['show'] = 'acted') {
   const { datasets } = useStore();
   const info = datasets.find((d) => d.name === spec.dataset && !d.shadowedBy);
   const [stats, setStats] = useState<DashboardStats | null>(null);
@@ -45,18 +46,19 @@ function useDashboard(spec: Dashboard, split: string, range: Range, filters: Rec
   useEffect(() => {
     let live = true;
     api()
-      .dashboardStats(spec, { split, since: sinceOf(range), filters, show })
+      .dashboardStats(spec, { split, since: sinceOf(range), account, filters, show })
       .then((s) => live && (setStats(s), setError('')))
       .catch((e: Error) => live && setError(e.message));
     return () => void (live = false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [spec, split, range, show, filterKey, info?.rows, info?.updatedAt]);
+  }, [spec, split, range, account, show, filterKey, info?.rows, info?.updatedAt]);
   return { stats, error };
 }
 
-/** 今天的概况：每种一行，和表头对齐 */
+/** 当前账号今天的概况：每种一行，和表头对齐 */
 function Today({ spec, split }: { spec: Dashboard; split: string }) {
-  const { stats, error } = useDashboard(spec, split, spec.time ? 'today' : 'all', {});
+  const { name } = useCurrentAccount();
+  const { stats, error } = useDashboard(spec, split, spec.time ? 'today' : 'all', name, {});
   return (
     <div role="row" className="contents">
       <span role="rowheader" className="text-slate-400">{split}</span>
@@ -154,10 +156,13 @@ function DashboardView({ spec, research }: { spec: Dashboard; research: Research
   const [split, setSplit] = useState(spec.split.values[0]!);
   const [range, setRange] = useState<Range>('all');
   const [filters, setFilters] = useState<Record<string, string>>({});
+  const { name: current } = useCurrentAccount();
+  const [picked, setPicked] = useState<string | null>(null); // 没选过就跟着当前账号
+  const account = picked ?? current;
   const tabs = [...(spec.time ? [t('按天', 'By day')] : []), ...spec.groups.map((g) => g.label)];
   const [tab, setTab] = useState(0);
   const [show, setShow] = useState<NonNullable<DashboardQuery['show']>>('all');
-  const { stats: s, error } = useDashboard(spec, split || spec.split.values[0]!, range, filters, show);
+  const { stats: s, error } = useDashboard(spec, split || spec.split.values[0]!, range, account, filters, show);
 
   const acted = spec.acted || t('参与', 'Acted');
   const unit = spec.unit || t('条', ' records');
@@ -171,6 +176,14 @@ function DashboardView({ spec, research }: { spec: Dashboard; research: Research
           <Select aria-label={t('时间范围', 'Time range')} className="w-28" value={range} onChange={(e) => setRange(e.target.value as Range)}>
             {RANGES.map((r) => (
               <option key={r} value={r}>{rangeLabel(r)}</option>
+            ))}
+          </Select>
+        )}
+        {split !== RESEARCH && spec.account && (
+          <Select aria-label={t('账号', 'Account')} className="w-40" value={account} onChange={(e) => setPicked(e.target.value)}>
+            <option value="">{t('全部账号', 'All accounts')}</option>
+            {[...new Set([current, account, ...(s?.accounts ?? [])])].filter(Boolean).map((v) => (
+              <option key={v}>{v}</option>
             ))}
           </Select>
         )}

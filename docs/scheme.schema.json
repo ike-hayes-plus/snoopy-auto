@@ -502,6 +502,10 @@
                       "values"
                     ]
                   },
+                  "account": {
+                    "default": "",
+                    "type": "string"
+                  },
                   "filters": {
                     "default": [],
                     "type": "array",

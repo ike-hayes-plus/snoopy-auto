@@ -340,7 +340,7 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
 
 ```
 Panel = { title,
-          dashboard?: { dataset, value, amount, decided?（分出输赢的投入合计的叫法）, expected?, variance?, time?, bonus?, reason?, split, filters?, latestNames?（按编号统一前后不同的叫法）, groups?（可按两边相差的倍数分段）, columns?（field 可为点分路径，items 取子字段连成一格，missing 为取不到值时的文字）, title?, note?, unit?, acted? },
+          dashboard?: { dataset, value, amount, account?（记着账号的字段，默认只统计当前账号）, decided?（分出输赢的投入合计的叫法）, expected?, variance?, time?, bonus?, reason?, split, filters?, latestNames?（按编号统一前后不同的叫法）, groups?（可按两边相差的倍数分段）, columns?（field 可为点分路径，items 取子字段连成一格，missing 为取不到值时的文字）, title?, note?, unit?, acted? },
           sections: [{ title, area?: status | params | result | advanced, summary?: { data, text: '{字段} · {字段}', empty? }, collapsed?, controls?: [变量名],
                        readouts?: [{ label, data: 运行数据名, fields: [字段路径], big?: 大字显示, grid?: 多列显示, tile?: 短值排成一行, signed?: 输赢上色, bare?: 不带字段名, when?: 这个字段为真才显示 }],
                        paramsOf?: 选库变量名,

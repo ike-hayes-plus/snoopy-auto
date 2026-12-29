@@ -25,6 +25,15 @@ const rows = [
 const run = (q: object = {}) => dashboardStats(rows, spec, DashboardQuerySchema.parse({ split: '模拟', ...q }));
 
 describe('看板', () => {
+  it('按账号隔离：只算所选账号的，没记账号的照算；空为全部；没声明账号字段的不分', () => {
+    const all = [row(day(1), 10, { who: '甲' }), row(day(1), -10, { who: '乙', plan: 'b' }), row(day(1), 5)];
+    const of = (account: string, s = { ...spec, account: 'who' }) => dashboardStats(all, s, DashboardQuerySchema.parse({ split: '模拟', account }));
+    expect(of('甲')).toMatchObject({ total: 2, acted: 2, wins: 2, losses: 0, value: 15, accounts: ['乙', '甲'].sort(), options: { plan: ['a'] } });
+    expect(of('')).toMatchObject({ total: 3, value: 5 });
+    expect(of('新账号')).toMatchObject({ acted: 1, value: 5 });
+    expect(of('甲', spec)).toMatchObject({ total: 3, accounts: [] });
+  });
+
   it('条数、赢输、合计、连赢连输、与预期之差；不同的 split 不混在一起', () => {
     const s = run();
     expect(s).toMatchObject({ total: 9, undecided: 1, acted: 6, skipped: 1, unsettled: 1, wins: 2, losses: 2, ties: 1, amount: 50, decided: 40, bonus: 2, value: 10, expected: -5, maxDrawdown: 20, longestWin: 2, longestLoss: 2 });

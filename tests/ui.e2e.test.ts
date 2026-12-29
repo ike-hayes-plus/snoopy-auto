@@ -60,7 +60,7 @@ beforeAll(async () => {
       datasets: ['订单'],
       panel: {
         dashboard: {
-          title: '订单看板', dataset: '订单', unit: '单', acted: '下单', time: 'at', value: 'net', amount: 'cost', expected: 'ev', variance: 'var', reason: 'why',
+          title: '订单看板', dataset: '订单', account: 'who', unit: '单', acted: '下单', time: 'at', value: 'net', amount: 'cost', expected: 'ev', variance: 'var', reason: 'why',
           split: { field: 'mode', values: ['模拟', '实盘'] },
           filters: [{ field: 'plan', label: '方案' }],
           groups: [{ label: '按方案', field: 'plan' }],
@@ -80,8 +80,9 @@ beforeAll(async () => {
     { at: at - 3, mode: '模拟', plan: '甲', cost: 10, net: 30, ev: -1, var: 100 },
     { at: at - 2, mode: '模拟', plan: '乙', cost: 10, net: -10, ev: -1, var: 100 },
     { at: at - 1, mode: '模拟', plan: '乙', cost: 0, why: '没有信号' },
+    { at: at - 50 * 86_400_000, mode: '模拟', plan: '丙', cost: 10, net: -1000, ev: -1, var: 100, who: '别的账号' },
   ];
-  await writeFile(join(dataDir, 'datasets', 'pack-mode01', '订单.jsonl'), orders.map((row, i) => JSON.stringify({ id: `o${i}`, at: row.at, up: row.at, src: 'subf01', row: { id: `o${i}`, ...row } })).join('\n') + '\n');
+  await writeFile(join(dataDir, 'datasets', 'pack-mode01', '订单.jsonl'), orders.map((row, i) => JSON.stringify({ id: `o${i}`, at: row.at, up: row.at, src: 'subf01', row: { id: `o${i}`, who: '我的账号', ...row } })).join('\n') + '\n');
   // 带脚本的包（脚本列表里包的脚本只读、可试运行的用例用）
   await writeFile(
     join(dataDir, 'packs', 'lib01', 'pack.json'),
@@ -98,6 +99,7 @@ beforeAll(async () => {
     join(dataDir, 'schemes', 'subf01.json'),
     JSON.stringify({
       packs: [{ id: 'sub01' }, { id: 'mode01' }],
+      accounts: [{ id: 'mine', name: '我的账号' }, { id: 'other', name: '别的账号' }],
       activeFlowId: 'main',
       flows: [
         {
@@ -1256,7 +1258,8 @@ it('看板：成绩里显示今天的概况，点开是独立窗口，可按时�
   await expect.poll(async () => JSON.stringify((await savedConfig()).variables.concat((await savedConfig()).packs as never))).toContain('"否"');
   await more.click();
   await expect.poll(() => more.isChecked()).toBe(true);
-  await expect.poll(() => ui.getByRole('table').first().getByRole('row').allInnerTexts().then((l) => l.map((x) => x.split(/\s*\n\s*/).join('|')))).toContainEqual(expect.stringContaining('1 / 1 / 2'));
+  const today = () => ui.getByRole('table').first().getByRole('row').nth(1).innerText();
+  await expect.poll(today).toContain('1 / 1 / 2');
   const open = async () => (await Promise.all([app.waitForEvent('window'), ui.getByRole('button', { name: '查看看板' }).click()]))[0];
   let win = await open();
   const board = win.getByRole('main', { name: '订单看板' });
@@ -1273,6 +1276,24 @@ it('看板：成绩里显示今天的概况，点开是独立窗口，可按时�
   await board.getByRole('button', { name: '只看下单的' }).click();
   await expect.poll(latest).toEqual(['乙 -10 照常', '甲 +30 照常', '甲 +100 照常']);
   await win.screenshot({ path: shot('ui-dashboard.png') });
+  const who = board.getByLabel('账号', { exact: true });
+  const chosen = () => who.locator('option:checked').textContent();
+  expect(await chosen()).toBe('我的账号');
+  // 只算当前账号的：换账号，成绩和看板跟着换
+  const user = ui.getByLabel('当前账号', { exact: true });
+  await user.selectOption({ label: '别的账号' });
+  await expect.poll(today, { timeout: 15_000 }).toContain('还没有');
+  await expect.poll(chosen).toBe('别的账号');
+  await expect.poll(() => tile('净输赢')).toBe('-1,000');
+  await user.selectOption({ label: '我的账号' });
+  await expect.poll(today, { timeout: 15_000 }).toContain('1 / 1 / 2');
+  await expect.poll(() => tile('净输赢')).toBe('+120');
+  await who.selectOption({ label: '全部账号' });
+  await expect.poll(() => tile('净输赢')).toBe('-880');
+  await who.selectOption({ label: '别的账号' });
+  await expect.poll(() => tile('净输赢')).toBe('-1,000');
+  await who.selectOption({ label: '我的账号' });
+  await expect.poll(() => tile('净输赢')).toBe('+120');
   // 样式也带过去了；窗口能移动、能缩放，页面照常显示
   expect(await board.evaluate((el) => getComputedStyle(el).display)).toBe('flex');
   const native = await app.browserWindow(win);
