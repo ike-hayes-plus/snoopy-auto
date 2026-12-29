@@ -9,8 +9,8 @@ const r = (p: string) => resolve(import.meta.dirname, p);
 export default defineConfig({
   main: {
     plugins: [injectScriptPlugin(import.meta.dirname)],
-    // cli：命令行入口，用 Node 直接运行 out/main/cli.js
-    build: { lib: { entry: { main: r('electron/main.ts'), cli: r('core/cli.ts') } } },
+    // cli：命令行入口，用 Node 直接运行 out/main/cli.js；report：看板「分析」统计用的单独进程
+    build: { lib: { entry: { main: r('electron/main.ts'), cli: r('core/cli.ts'), report: r('electron/report-process.ts') } } },
   },
   preload: {
     build: { lib: { entry: { preload: r('electron/preload.ts'), compute: r('electron/compute-preload.ts') }, formats: ['cjs'] } },

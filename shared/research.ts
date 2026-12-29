@@ -152,6 +152,9 @@ export interface ResearchRow {
   secondHalf: number | null;
 }
 
+/** 一个方案在一个时段里的输赢次数 */
+export type ResearchPeriodRow = Pick<ResearchRow, 'name' | 'wins' | 'losses'>;
+
 /** 胜率（平的不算）；没分出过输赢的为 null */
 const winShare = (r: Pick<ResearchRow, 'wins' | 'losses'>) => (r.wins + r.losses ? r.wins / (r.wins + r.losses) : null);
 
@@ -241,7 +244,7 @@ export interface ResearchView {
   report: ResearchReport;
   stock: ResearchStock[];
   /** 按查询里的 periods 依次 */
-  periods: ResearchRow[][];
+  periods: ResearchPeriodRow[][];
   params: string;
   saved: SavedReport[];
 }

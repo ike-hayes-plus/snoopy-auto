@@ -4,11 +4,13 @@
 import { Download } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { t } from '../../shared/i18n';
-import { ALL_KINDS, sortRows, stillNeeded, type Research, type ResearchQuery, type ResearchRow, type ResearchSort, type ResearchState, type ResearchView } from '../../shared/research';
+import { ALL_KINDS, sortRows, stillNeeded, type Research, type ResearchPeriodRow, type ResearchQuery, type ResearchRow, type ResearchSort, type ResearchState, type ResearchView } from '../../shared/research';
+import { periodTrend } from '../../shared/trend';
 import { api, errorText } from '../lib/api';
 import { useStore } from '../store';
 import { num, signed, Table, winRate, type TableHead } from './Dashboard';
 import { Tile } from './DatasetStatsView';
+import { TrendMark } from './TrendMark';
 import { Button, Select } from './ui';
 
 const units = (u: Research['units']) => ({ source: u.source || t('来源', ' sources'), series: u.series || t('组', ' series'), item: u.item || t('条', ' items') });
@@ -38,15 +40,23 @@ function checked(r: ResearchRow, trained: ResearchRow | undefined): string {
 
 /** 分出输赢的不到这么多次时，胜率的误差超过 ±10 个百分点 */
 const ENOUGH = 100;
-const periodCell = (r: ResearchRow | undefined) => {
+const periodCell = (r: ResearchPeriodRow | undefined) => {
   const n = r ? r.wins + r.losses : 0;
   if (!r || !n) return '—';
   const p = r.wins / n;
   return `${winRate(r)} ${n < ENOUGH ? t('太少', 'too few') : `±${(196 * Math.sqrt((p * (1 - p)) / n)).toFixed(1)}`} · ${num(n)}`;
 };
 
-/** 每个方案一行、每个时段一列；次数按所在范围最长的那一列排 */
-function Periods({ periods, rows, item, series }: { periods: { label: string }[]; rows: ResearchRow[][]; item: string; series: string }) {
+/** 最短的时段比它前面那段涨了还是跌了 */
+function PeriodTrend({ spans }: { spans: (ResearchPeriodRow | undefined)[] }) {
+  const trend = periodTrend(spans);
+  if (!trend) return null;
+  const [now, ...before] = trend.rates.map((x) => `${x.toFixed(1)}%`);
+  return <TrendMark level={trend.level} title={t(`这一段 ${now}，往前依次是 ${before.join('、')}`, `${now} now; before that ${before.join(', ')}`)} />;
+}
+
+/** 每个方案一行、每个时段一列；先后和上面的表一致 */
+function Periods({ periods, rows, item, series }: { periods: { label: string }[]; rows: ResearchPeriodRow[][]; item: string; series: string }) {
   const longest = rows.at(-1) ?? [];
   if (!longest.length) return null;
   const of = rows.map((l) => new Map(l.map((r) => [r.name, r])));
@@ -55,7 +65,10 @@ function Periods({ periods, rows, item, series }: { periods: { label: string }[]
       <h3 className="mb-1.5 text-[13px] font-medium text-slate-200">{t('各时段对比（胜率 ± 误差 · 分出输赢的次数）', 'By period (win rate ± margin · decided count)')}</h3>
       <Table
         head={[{ label: t('方案', 'Plan'), right: false }, ...periods.map((p) => ({ label: p.label, right: true }))]}
-        rows={longest.map((r) => [r.name, ...of.map((m) => periodCell(m.get(r.name)))])}
+        rows={longest.map((r) => {
+          const cells = of.map((m) => m.get(r.name));
+          return [r.name, ...cells.map((c, i) => (i ? periodCell(c) : <>{periodCell(c)}<PeriodTrend spans={cells.slice(0, 3)} /></>))];
+        })}
       />
       <p className="mt-1.5 text-slate-500">
         {t(
@@ -67,6 +80,11 @@ function Periods({ periods, rows, item, series }: { periods: { label: string }[]
   );
 }
 
+/** 自动刷新至少隔这么久 */
+const REFRESH_MS = 10_000;
+/** 最近一次的结果 */
+let kept: { query: string; view: ResearchView } | null = null;
+
 export function ResearchBody({ spec, since, periods }: { spec: Research; since: number | null; periods: { label: string; since: number | null }[] }) {
   const { research: state, run } = useStore();
   const [vendor, setVendor] = useState('');
@@ -74,26 +92,40 @@ export function ResearchBody({ spec, since, periods }: { spec: Research; since: 
   const [source, setSource] = useState('');
   const [part, setPart] = useState<ResearchQuery['part']>('train');
   const [splits, setSplits] = useState(0);
-  const [view, setView] = useState<ResearchView | null>(null);
-  const [error, setError] = useState('');
-  // 每走完一遍、评分算完都会推送一次状态，都要重新取。推送比取得快时不能丢掉在路上的结果，否则永远刷新不了：条件没变、比显示着的新，就用
   const query = JSON.stringify([since, vendor, source, kind, part, splits]);
-  const wanted = useRef(query);
-  wanted.current = query;
-  const asked = useRef(0);
-  const shown = useRef(0);
-  useEffect(() => {
-    const n = ++asked.current;
-    const use = (fn: () => void) => {
-      if (wanted.current !== query || n < shown.current) return;
-      shown.current = n;
-      fn();
-    };
+  // 同一个查询关掉再打开：先显示上次的，再换成新的
+  const [view, setView] = useState<ResearchView | null>(kept?.query === query ? kept.view : null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(true);
+  const load = useRef<{ wanted: string; running: boolean; again: ReturnType<typeof setTimeout> | null }>({ wanted: query, running: false, again: null });
+  const refresh = useRef(() => {});
+  refresh.current = () => {
+    const l = load.current;
+    if (l.again) clearTimeout(l.again);
+    l.again = null;
+    l.running = true;
+    setBusy(true);
+    const current = () => l.wanted === query;
     api()
       .researchView({ since, vendor, source, kind, part, periods: periods.map((p) => p.since) })
-      .then((v) => use(() => (setView(v), setError(''))))
-      .catch((e: unknown) => use(() => setError(errorText(e))));
-  }, [query, state]);
+      .then((v) => current() && ((kept = { query, view: v }), setView(v), setError('')))
+      .catch((e: unknown) => current() && setError(errorText(e)))
+      .finally(() => current() && ((l.running = false), setBusy(false)));
+  };
+  // 换了条件立刻取
+  useEffect(() => {
+    load.current.wanted = query;
+    refresh.current();
+  }, [query]);
+  // 收集、评分一有进展就会推送状态：隔一会儿合起来取一次，不排队
+  useEffect(() => {
+    const l = load.current;
+    const later = () => setTimeout(() => (l.running ? (l.again = later()) : refresh.current()), REFRESH_MS);
+    l.again ??= later();
+  }, [state]);
+  useEffect(() => () => {
+    if (load.current.again) clearTimeout(load.current.again);
+  }, []);
 
   const split = async (on: boolean, win: Window) => {
     if (!on && !win.confirm(t('要把训练和验证两段合回一份吗？\n\n点“OK”：不再分段，数据一条都不会删。以后可以重新划分，分界会按那时的数据重新算。\n点“Cancel”：保持现在的分段。\n\n如果已经看过验证段的成绩，建议不要取消：重新划分后，看过的数据可能又被拿来当验证，结果就不可信了。', 'Merge training and validation back into one?\n\nOK: no more split. No data is deleted. You can split again later; the cut-off is then worked out from the data at that time.\nCancel: keep the current split.\n\nIf you have already looked at the validation results, it is better not to: after splitting again, data you have seen may be used for validation, and the result would not be reliable.'))) return;
@@ -143,6 +175,7 @@ export function ResearchBody({ spec, since, periods }: { spec: Research; since: 
             {r.split ? t('取消划分', 'Remove split') : t('划分训练 / 验证', 'Split training / validation')}
           </Button>
         )}
+        {busy && r && <span className="text-slate-500">{t('正在更新…', 'Updating…')}</span>}
         <span className="text-slate-400">{state.on ? state.message : t('分析模式没有开启，下面是已经收集的数据', 'Analysis mode is off; showing data collected so far')}</span>
         <Button className="ml-auto h-7 px-2.5 text-[12px]" onClick={() => void run(() => api().exportResearch())}>
           <Download size={13} />
@@ -150,6 +183,7 @@ export function ResearchBody({ spec, since, periods }: { spec: Research; since: 
         </Button>
       </div>
       {error && <p className="text-red-400">{error}</p>}
+      {busy && !error && !r && <p className="text-slate-400">{t('正在统计…', 'Working out the results…')}</p>}
       {r && (
         <>
           <div className="grid grid-cols-[repeat(auto-fill,minmax(132px,1fr))] gap-2">

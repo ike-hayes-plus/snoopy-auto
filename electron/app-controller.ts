@@ -32,6 +32,7 @@ import { EmbeddedSession, launchChrome, WEBRTC_PROXY_ONLY, type BrowserSession, 
 import { checkExit } from '../core/browser/exit-check';
 import { OcrEngine } from '../core/ocr';
 import { ComputeHost } from './compute-host';
+import { ReportHost } from './report-host';
 import { AutoCompute } from '../core/compute/auto-compute';
 import type { HighlightItem } from '../core/compute/host-calls';
 import { DatasetRouter, MAX_DATASET_ROWS, toCsv, type Datasets } from '../core/datasets';
@@ -147,6 +148,7 @@ export class AppController {
   private readonly tryHost = new ComputeHost(this.computeDeps());
   private readonly autoHost = new ComputeHost(this.computeDeps());
   private readonly researchHost = new ComputeHost({ getData: () => null, getDatasets: () => null, log: (...e) => this.log(...e) });
+  private readonly reportHost = new ReportHost();
   private researchSync: Promise<void> = Promise.resolve();
   private autoCompute: AutoCompute | null = null;
   private research: { key: string; store: ResearchStore } | null = null;
@@ -439,12 +441,16 @@ export class AppController {
     return { spec, parse: script(spec.parse), link: script(spec.link), ready: inSide(script(spec.ready)), sweep: inSide(script(spec.sweep)), details, score, vars: used, version };
   }
 
+  private researchFile(store: string): string {
+    return join(this.dataDir, 'research', `${store}.db`);
+  }
+
   private researchStore(): ResearchStore {
     const { store, fields, kinds } = this.researchPlan().spec;
     const key = JSON.stringify([store, fields, kinds]);
     if (this.research?.key !== key) {
       this.research?.store.close();
-      this.research = { key, store: new ResearchStore(join(this.dataDir, 'research', `${store}.db`), fields, kinds) };
+      this.research = { key, store: new ResearchStore(this.researchFile(store), fields, kinds) };
     }
     return this.research.store;
   }
@@ -515,14 +521,16 @@ export class AppController {
 
   async researchView(query: ResearchQuery): Promise<ResearchView> {
     await this.syncResearch();
-    const { vars } = this.researchPlan();
-    const store = this.researchStore();
-    const scoring = this.analysis.score();
-    const view: ResearchView = { report: store.report(query), stock: store.stock(), periods: query.periods.map((since) => store.rows({ ...query, since })), params: Object.entries(vars).map(([k, v]) => `${k}=${v}`).join('，'), saved: store.saved() };
-    void scoring.then(
-      () => view.report.pending > 0 && this.events.research(this.analysis.view()),
-      (e: Error) => this.log('warn', t(`策略评分出错：${e.message}`, `Scoring failed: ${e.message}`)),
+    const { spec, vars } = this.researchPlan();
+    this.researchStore(); // 库和表先建好
+    const scored = this.analysis.score().then(
+      () => true,
+      (e: Error) => (this.log('warn', t(`策略评分出错：${e.message}`, `Scoring failed: ${e.message}`)), false),
     );
+    const stored = await this.reportHost.view({ file: this.researchFile(spec.store), fields: spec.fields, kinds: spec.kinds, query });
+    const view: ResearchView = { ...stored, params: Object.entries(vars).map(([k, v]) => `${k}=${v}`).join('，') };
+    // 先给出已经评过的，评完再让看板重新取
+    void scored.then((ok) => ok && view.report.pending > 0 && this.events.research(this.analysis.view()));
     return view;
   }
 
@@ -1437,7 +1445,7 @@ export class AppController {
       void this.syncResearch();
     }
     await this.researchSync;
-    for (const host of [this.computeHost, this.tryHost, this.autoHost, this.researchHost]) host.dispose();
+    for (const host of [this.computeHost, this.tryHost, this.autoHost, this.researchHost, this.reportHost]) host.dispose();
     this.research?.store.close();
   }
 

@@ -201,7 +201,10 @@ it('近几天按每一条的时间算：长序列只算范围里的那一段；�
   expect(r(4)).toMatchObject({ items: 2, rows: [{ acted: 2, wins: 2, losses: 0 }] });
   expect(r(24)).toMatchObject({ items: 7, rows: [{ acted: 7, wins: 3, losses: 4 }] });
   expect(r(null)).toMatchObject({ items: 7, rows: [{ acted: 7 }] });
-  expect(s.rows({ ...ALL, since: at(60) }, NOW)).toEqual(r(1).rows);
+  // 几个时段一起算的，和一段段单独算的一样
+  const starts = [at(60), at(240), at(24 * 60), at(24 * 60 * 7), null];
+  expect(s.periods(ALL, starts, NOW)).toEqual(starts.map((since) => s.report({ ...ALL, since }, NOW).rows.map(({ name, wins, losses }) => ({ name, wins, losses }))));
+  expect(s.view({ ...ALL, periods: starts }, NOW).periods).toEqual(s.periods(ALL, starts, NOW));
   expect(s.report({ ...ALL, since: at(24 * 60 * 7) }, NOW).rows).toEqual(r(null).rows);
   s.useVersion('2', '');
   expect(r(1).rows).toEqual([]);

@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { getPath } from './data-match';
 import { valueKey } from './dataset-stats';
 import { t } from './i18n';
+import { trendOf, type Trend } from './trend';
 
 export const DashboardSchema = z.object({
   title: z.string().default(''),
@@ -81,6 +82,8 @@ export interface DashboardGroupRow {
   expected: number | null;
   /** 没声明、或统计的是数组里的每一项时为 null */
   bonus: number | null;
+  /** 胜率近来是涨是跌 */
+  trend: Trend;
 }
 
 export interface DashboardStats {
@@ -102,6 +105,7 @@ export interface DashboardStats {
   value: number;
   expected: number | null;
   bonus: number | null;
+  trend: Trend;
   /** 实际比预期差几个标准差 */
   z: number | null;
   maxDrawdown: number;
@@ -201,6 +205,7 @@ export function dashboardStats(records: Row[], spec: Dashboard, q: DashboardQuer
       value: sum(done, spec.value),
       expected: whole && spec.expected ? sum(done, spec.expected) : null,
       bonus: whole && spec.bonus ? sum(done, spec.bonus.field) : null,
+      trend: trendOf(done.map((r) => num(r, spec.value))),
     };
   };
   const groupBy = (list: Row[], keyOf: (r: Row) => string, whole: boolean) => {
@@ -251,6 +256,7 @@ export function dashboardStats(records: Row[], spec: Dashboard, q: DashboardQuer
     value: total.value,
     expected: total.expected,
     bonus: total.bonus,
+    trend: total.trend,
     z: total.expected !== null && variance > 0 ? (total.value - total.expected) / Math.sqrt(variance) : null,
     maxDrawdown,
     longestWin,

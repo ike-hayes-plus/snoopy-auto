@@ -119,6 +119,8 @@ it('收集、评分、在看板里看；进去的流程按观察模式执行；�
   let board = win.getByRole('main', { name: '看板' });
   await board.getByRole('button', { name: '分析', exact: true }).click();
   await board.getByText('两个房间的说明').waitFor();
+  // 统计在单独的进程里算，不占主进程
+  await expect.poll(() => app.evaluate(({ app: a }) => a.getAppMetrics().some((m) => m.name === 'research-report' || m.serviceName === 'research-report'))).toBe(true);
   await board.getByText('甲 一共 2 房间 · 2 组 · 6 条（甲类 1、乙类 1）').waitFor();
   expect(await board.getByLabel('类型').locator('option:checked').innerText()).toBe('全部类型'); // 默认不筛选，免得看着像少了数据
   const row = () => board.locator('tbody tr').first().innerText();

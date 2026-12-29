@@ -51,6 +51,13 @@ describe('看板', () => {
     expect(s.groups[1]!.map((g) => [g.key, g.acted, g.wins, g.losses, g.value, g.expected])).toEqual([['x', 6, 2, 2, 20, null], ['y', 1, 0, 1, -10, null]]);
   });
 
+  it('涨跌按时间先后算，和记录存的先后无关；每个分组各算各的', () => {
+    const list = Array.from({ length: 20 }, (_, i) => row(day(1) + i, i % 10 < (i < 10 ? 3 : 7) ? 10 : -10, { plan: i < 10 ? 'a' : 'b' }));
+    const s = dashboardStats([...list].reverse(), spec, DashboardQuerySchema.parse({ split: '模拟' }));
+    expect(s.trend).toEqual({ level: 2, wins: { recent: 7, before: 3 }, run: -3 });
+    expect(Object.fromEntries(s.groups[0]!.map((g) => [g.key, g.trend]))).toEqual({ a: { level: -2, wins: null, run: -7 }, b: { level: 0, wins: null, run: -3 } });
+  });
+
   it('时间与字段筛选；明细新的在前；没有记录时都是 0', () => {
     expect(run({ since: day(2, 0) })).toMatchObject({ total: 6, acted: 3, value: -20, options: { plan: ['a'] } });
     const b = run({ filters: { plan: 'b' } });

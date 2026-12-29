@@ -2,7 +2,7 @@
  * 看板：包在面板里声明字段，这里画出来。运行页的「成绩」显示今天的概况，点开是独立窗口：筛选、汇总、累计曲线、分组对比、明细。
  */
 import { ChartLine } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { Dashboard, DashboardGroupRow, DashboardQuery, DashboardStats } from '../../shared/dashboard';
 import type { Research } from '../../shared/research';
@@ -15,6 +15,7 @@ import { Curve, Tile } from './DatasetStatsView';
 import { ResearchBody, researchStatus } from './ResearchBody';
 import { setPackVariable } from './packs-ui';
 import { Card } from './run/Card';
+import { RecentTrend } from './TrendMark';
 import { Button, cx, Segmented, Select, Toggle } from './ui';
 
 const locale = () => (lang() === 'en' ? 'en-US' : 'zh-CN');
@@ -67,7 +68,7 @@ function Today({ spec, split }: { spec: Dashboard; split: string }) {
           <span role="cell" className={cx('text-right', stats.value > 0 && 'text-emerald-400', stats.value < 0 && 'text-red-400')}>{signed(stats.value)}</span>
           <span role="cell" className="text-right">{num(stats.decided)}</span>
           <span role="cell" className="text-right">{`${stats.wins} / ${stats.losses} / ${stats.acted}`}</span>
-          <span role="cell" className="text-right">{winRate(stats)}</span>
+          <span role="cell" className="text-right">{winRate(stats)}<RecentTrend trend={stats.trend} /></span>
         </>
       ) : (
         <span role="cell" className={cx('col-span-4', error ? 'text-red-400' : 'text-slate-500')}>{error || (stats ? t('还没有', 'None yet') : '')}</span>
@@ -210,7 +211,7 @@ function DashboardView({ spec, research }: { spec: Dashboard; research: Research
               <Tile title={t(`总${unit}数`, 'Total')} value={num(s.total)} />
               <Tile title={t(`${acted}${unit}数`, acted)} value={num(s.acted)} />
               <Tile title={t('赢 / 输 / 平', 'Won / lost / even')} value={`${num(s.wins)} / ${num(s.losses)} / ${num(s.ties)}`} />
-              <Tile title={t('胜率（不含平）', 'Win rate (excl. even)')} value={winRate(s)} />
+              <Tile title={t('胜率（不含平）', 'Win rate (excl. even)')} value={<>{winRate(s)}<RecentTrend trend={s.trend} /></>} />
               <Tile title={t('净输赢', 'Net')} value={signed(s.value)} />
               <Tile title={t(`${acted}额`, 'Amount')} value={num(s.amount)} />
               <Tile title={spec.decided || t(`${acted}额（不含平）`, 'Amount (excl. even)')} value={num(s.decided)} />
@@ -240,7 +241,7 @@ function DashboardView({ spec, research }: { spec: Dashboard; research: Research
                     </Button>
                   ))}
                 </div>
-                <GroupTable bonus={spec.bonus?.label} rows={groupRows ?? []} name={tabs[tab]!} acted={`${acted}${t(unit, '')}`} />
+                <GroupTable bonus={spec.bonus?.label} rows={groupRows ?? []} name={tabs[tab]!} acted={`${acted}${t(unit, '')}`} trends={!(spec.time && tab === 0)} />
               </section>
             )}
 
@@ -287,7 +288,8 @@ const cell = (v: unknown, format: Dashboard['columns'][number]['format']) => {
   return format === 'signed' ? signed(v) : format === 'number' ? num(v) : String(v);
 };
 
-function GroupTable({ rows, name, acted, bonus }: { bonus?: string; rows: DashboardGroupRow[]; name: string; acted: string }) {
+/** trends：胜率旁边标涨跌 */
+function GroupTable({ rows, name, acted, bonus, trends }: { bonus?: string; rows: DashboardGroupRow[]; name: string; acted: string; trends: boolean }) {
   if (!rows.length) return <p className="text-slate-500">{t('这个范围内还没有。', 'None in this range yet.')}</p>;
   const expected = rows.some((r) => r.expected !== null);
   const extra = !!bonus && rows.some((r) => r.bonus !== null);
@@ -301,7 +303,7 @@ function GroupTable({ rows, name, acted, bonus }: { bonus?: string; rows: Dashbo
         num(r.wins),
         num(r.losses),
         num(r.ties),
-        winRate(r),
+        trends ? <>{winRate(r)}<RecentTrend trend={r.trend} /></> : winRate(r),
         num(r.amount),
         signed(r.value),
         ...(extra ? [r.bonus === null ? '—' : signed(r.value + r.bonus)] : []),
@@ -320,7 +322,7 @@ export interface TableHead {
   onSort?: () => void;
 }
 
-export function Table({ head, rows }: { head: TableHead[]; rows: string[][] }) {
+export function Table({ head, rows }: { head: TableHead[]; rows: ReactNode[][] }) {
   return (
     <div className="max-h-[320px] overflow-auto rounded-md border border-line">
       <table className="w-full border-collapse whitespace-nowrap">

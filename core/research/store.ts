@@ -8,7 +8,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { t } from '../../shared/i18n';
-import { ALL_KINDS, byCautious, kindOf, type Research, type ResearchAct, type ResearchQuery, type ResearchRecord, type ResearchReport, type ResearchRow, type ResearchStock, type SavedReport } from '../../shared/research';
+import { ALL_KINDS, byCautious, kindOf, type Research, type ResearchAct, type ResearchPeriodRow, type ResearchQuery, type ResearchRecord, type ResearchReport, type ResearchStock, type ResearchView, type SavedReport } from '../../shared/research';
 
 export type Cell = string | number | null;
 /** 一个来源此刻的整条序列；live 为实时推送的（不是订阅时补发的） */
@@ -41,6 +41,8 @@ export type Score = [string, number, number, number, number, number, number];
 /** [段的开始, ...同 Score] */
 export type SlotScore = [number, ...Score];
 type Query = Omit<ResearchQuery, 'periods'>;
+/** 看板「分析」要的、能直接从库里算出来的 */
+export type StoredView = Omit<ResearchView, 'params'>;
 
 /** 近几天的成绩按这么长一段分开存；更早的只按整条序列存 */
 export const SLOT_MS = 10 * 60_000;
@@ -390,10 +392,33 @@ export class ResearchStore {
     this.db.prepare("INSERT INTO meta VALUES ('split', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").run(String(at));
   }
 
-  /** 只要各方案的成绩 */
-  rows(query: Query, now = Date.now()): ResearchRow[] {
-    const { scores, args } = this.select(query, now);
-    return this.compare(scores, args);
+  /** 看板「分析」一次要的全部；数据多时要算大半秒，放在单独的进程里跑 */
+  view({ periods, ...query }: ResearchQuery, now = Date.now()): StoredView {
+    const report = this.report(query, now);
+    const place = new Map(report.rows.map((r, i) => [r.name, i]));
+    const at = (r: ResearchPeriodRow) => place.get(r.name) ?? place.size;
+    return { report, stock: this.stock(), periods: this.periods(query, periods, now).map((l) => l.sort((a, b) => at(a) - at(b))), saved: this.saved() };
+  }
+
+  /** 各方案在几个时段（都到现在为止）的输赢次数。近几天的和更早的存在两张表里，各扫一遍，不按时段一遍遍查 */
+  periods(query: Query, starts: readonly (number | null)[], now = Date.now()): ResearchPeriodRow[][] {
+    const out: ResearchPeriodRow[][] = starts.map(() => []);
+    const list = starts.map((since, i) => ({ i, since: since ?? 0, sql: this.select({ ...query, since }, now) }));
+    for (const same of [list.filter((p) => p.sql.fine), list.filter((p) => !p.sql.fine)]) {
+      if (!same.length) continue;
+      // 最长的那段包含其余的，用它的条件扫
+      const { fine, slots, whole, args } = same.reduce((a, b) => (b.since < a.since ? b : a)).sql;
+      const sum = same.map((p, k) => {
+        const inside = fine ? `c.at >= ${slotOf(p.since)}` : `s.started >= ${p.since}`;
+        return `SUM(CASE WHEN ${inside} THEN c.wins ELSE 0 END) w${k}, SUM(CASE WHEN ${inside} THEN c.losses ELSE 0 END) l${k}`;
+      });
+      for (const r of this.all<Record<string, number> & { name: string }>(`SELECT c.name, ${sum.join(', ')} ${fine ? `${slots} AND c.name <> ''` : whole} GROUP BY c.name`, ...args))
+        same.forEach((p, k) => {
+          const [wins, losses] = [r[`w${k}`]!, r[`l${k}`]!];
+          if (wins || losses) out[p.i]!.push({ name: r.name, wins, losses });
+        });
+    }
+    return out;
   }
 
   /** 查询条件换成 SQL */
@@ -416,10 +441,11 @@ export class ResearchStore {
     const args: SQLInputValue[] = [...(since === null ? [] : [since]), ...(until === null ? [] : [until]), ...(vendor ? [vendor] : []), ...(source ? [source] : [])];
     const from = 'series s JOIN sources src ON src.id = s.source_id';
     const slots = `FROM slots c JOIN series s ON s.id = c.series_id JOIN sources src ON src.id = s.source_id WHERE c.at >= ${slotFrom} AND ${where}`;
+    const whole = `FROM scores c JOIN series s ON s.id = c.series_id JOIN sources src ON src.id = s.source_id WHERE ${where}`;
     const scores = fine
       ? `SELECT c.name, '' mode, s.id grp, MIN(c.at) at, SUM(c.acted) acted, SUM(c.wins) wins, SUM(c.losses) losses, SUM(c.amount) amount, SUM(c.value) value, SUM(c.expected) expected ${slots} AND c.name <> '' GROUP BY c.name, s.id`
-      : `SELECT c.name, '' mode, s.id grp, s.started at, c.acted, c.wins, c.losses, c.amount, c.value, c.expected FROM scores c JOIN series s ON s.id = c.series_id JOIN sources src ON src.id = s.source_id WHERE ${where}`;
-    return { fine, split, part, sources, ofKind, chosen, where, recordWhere, args, from, slots, scores };
+      : `SELECT c.name, '' mode, s.id grp, s.started at, c.acted, c.wins, c.losses, c.amount, c.value, c.expected ${whole}`;
+    return { fine, split, part, sources, ofKind, chosen, where, recordWhere, args, from, slots, whole, scores };
   }
 
   report(query: Query, now = Date.now()): ResearchReport {

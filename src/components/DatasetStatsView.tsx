@@ -1,7 +1,7 @@
 /**
  * 数据集统计视图（通用）：选筛选字段、分组字段、数值字段，显示汇总、分组表与累计曲线。
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { DatasetStats, StatsQuery } from '../../shared/dataset-stats';
 import { api } from '../lib/api';
 import { Select } from './ui';
@@ -145,7 +145,7 @@ export function DatasetStatsView({ name, version }: { name: string; version: str
   );
 }
 
-export function Tile({ title, value }: { title: string; value: string }) {
+export function Tile({ title, value }: { title: string; value: ReactNode }) {
   return (
     <div className="min-w-[96px] rounded-md border border-line bg-field px-3 py-2">
       <div className="text-[11px] text-slate-500">{title}</div>
