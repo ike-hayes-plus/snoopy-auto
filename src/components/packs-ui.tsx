@@ -102,17 +102,12 @@ export function LibraryNote({ variable: v, view }: { variable: Variable; view: A
   );
 }
 
-/** 多选：收起时显示选了哪些，点开勾选；选项里没有的可以自己填 */
+/** 多选：收起时显示选了哪些，点开勾选；可以反选、清空 */
 function MultiSelect({ options, value, onChange, label, placeholder }: { options: string[]; value: string; onChange(v: string): void; label?: string; placeholder?: string }) {
   const [open, setOpen] = useState(false);
-  const [extra, setExtra] = useState('');
-  const split = (s: string) => [...new Set(s.split(/[,，]/).map((x) => x.trim()).filter(Boolean))];
-  const picked = split(value);
+  const picked = [...new Set(value.split(/[,，]/).map((x) => x.trim()).filter(Boolean))];
+  const all = [...new Set([...options, ...picked])]; // 存着的值可能不在选项里，也列出来
   const save = (list: string[]) => onChange(list.join(', '));
-  const add = () => {
-    save([...new Set([...picked, ...split(extra)])]);
-    setExtra('');
-  };
   return (
     <div className="min-w-0 flex-1 space-y-1">
       <button
@@ -130,23 +125,13 @@ function MultiSelect({ options, value, onChange, label, placeholder }: { options
       {open && (
         <div className="space-y-1.5 rounded-md border border-line/70 bg-black/20 p-2">
           <div className="flex max-h-44 flex-col gap-1 overflow-y-auto">
-            {[...new Set([...options, ...picked])].map((o) => (
+            {all.map((o) => (
               <Check key={o} label={o} checked={picked.includes(o)} onChange={(on) => save(on ? [...picked, o] : picked.filter((x) => x !== o))} />
             ))}
           </div>
           <div className="flex gap-1.5">
-            <Input
-              className="h-6 text-[12px]"
-              aria-label={t('添加其他选项', 'Add another option')}
-              placeholder={t('其他，填名称', 'Other: type a name')}
-              value={extra}
-              onChange={(e) => setExtra(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.nativeEvent.isComposing) add();
-              }}
-            />
-            <Button className="h-6 shrink-0 px-2" disabled={!split(extra).length} onClick={add}>
-              {t('添加', 'Add')}
+            <Button className="h-6 shrink-0 px-2" onClick={() => save(all.filter((o) => !picked.includes(o)))}>
+              {t('反选', 'Invert')}
             </Button>
             <Button className="h-6 shrink-0 px-2" disabled={!picked.length} onClick={() => save([])}>
               {t('清空', 'Clear')}

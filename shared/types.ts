@@ -87,7 +87,7 @@ export const VariableSchema = z.object({
   value: z.string().default(''),
   /**
    * url 类变量会出现在“从配置网址选择”下拉中；secret 界面掩码、加密存盘（见 core/secrets.ts）；
-   * number：数字输入（min / max）；select：从 options 中选，multiple 时可选几个（值用逗号连起来，也可以填不在选项里的）；library：从名称以 prefix 开头的库中选。
+   * number：数字输入（min / max）；select：从 options 中选，multiple 时可选几个（值用逗号连起来）；library：从名称以 prefix 开头的库中选。
    * 值一律是字符串，脚本自己转换
    */
   kind: z.enum(['text', 'url', 'secret', 'number', 'select', 'library']).default('text'),

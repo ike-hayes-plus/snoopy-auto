@@ -1169,17 +1169,18 @@ it('从库里选的变量：下面的说明默认收起，展开后随所选的�
   await goto('配置');
   await ui.getByLabel('包变量 快速·超时', { exact: true }).fill('8');
   await both('最多等 8 秒。');
-  // 多选：勾选几个、自己填一个、取消一个，值用逗号连起来存进方案；面板和变量列表是同一个值
+  // 多选：勾选几个、反选，值用逗号连起来存进方案；面板和变量列表是同一个值
   await goto('运行');
   const multi = ui.getByLabel('不要的', { exact: true });
   await multi.click();
   await ui.getByLabel('甲', { exact: true }).check();
   await ui.getByLabel('丙', { exact: true }).check();
-  await ui.getByLabel('添加其他选项').fill('丁，甲');
-  await ui.getByLabel('添加其他选项').press('Enter');
-  await expect.poll(async () => (await savedConfig()).variables.find((v) => v.name === '不要的')?.value).toBe('甲, 丙, 丁');
+  await expect.poll(async () => (await savedConfig()).variables.find((v) => v.name === '不要的')?.value).toBe('甲, 丙');
+  await ui.getByRole('button', { name: '反选', exact: true }).click();
+  await expect.poll(async () => (await savedConfig()).variables.find((v) => v.name === '不要的')?.value).toBe('乙');
+  await ui.getByRole('button', { name: '反选', exact: true }).click();
   await ui.getByLabel('甲', { exact: true }).uncheck();
-  await expect.poll(() => ui.getByLabel('包变量 不要的', { exact: true }).innerText()).toContain('丙、丁');
+  await expect.poll(() => ui.getByLabel('包变量 不要的', { exact: true }).innerText()).toContain('丙');
   await multi.click();
   // 数值和占另一个变量的百分比联动：改哪边另一边都变，存的是数值；改基数时数值不变
   const cap = ui.getByLabel('上限', { exact: true });
