@@ -21,6 +21,8 @@ export const DashboardSchema = z.object({
   /** 输赢（正为赢、负为输、0 为平；为空的是还没结算）、投入、预期输赢、方差。后两个可以不填 */
   value: z.string(),
   amount: z.string(),
+  /** 分出输赢的投入合计的叫法，如“流水”；空为用默认的叫法 */
+  decided: z.string().default(''),
   expected: z.string().default(''),
   variance: z.string().default(''),
   /** 输赢以外的所得（如返利）：单独列出，也列出合计 */

@@ -452,6 +452,10 @@
                   "amount": {
                     "type": "string"
                   },
+                  "decided": {
+                    "default": "",
+                    "type": "string"
+                  },
                   "expected": {
                     "default": "",
                     "type": "string"

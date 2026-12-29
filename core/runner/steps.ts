@@ -8,13 +8,16 @@ import { getPath, preview } from '../../shared/data-match';
 import { uploadFiles } from '../../shared/describe';
 import type { DomComponent, Step, Target } from '../../shared/types';
 import type { DataEntry } from '../runtime-data';
-import { fail, ObserveStop, ok, poll, sleep, type Probe, type RunContext, type StepComputeJob } from './context';
+import type { HitPoint } from '../../inject-script/hit-test';
+import { fail, ObserveStop, ok, poll, sleep, StopError, type Probe, type RunContext, type StepComputeJob } from './context';
 import { PopupGuard, popupEnabled } from './popup-guard';
 import { humanized, humanMove, humanPress, humanScroll, humanType } from './humanize';
-import { checkBinding, checkCondition, checkDataValue, clickAt, ConfigError, domLocator, findDom, findRegion, locateTarget, readRegionText, resolveFrame, resolveText, scrollPoint } from './targets';
+import { checkBinding, checkCondition, checkDataValue, clickAt, ConfigError, domLocator, findDom, findRegion, locateTarget, readRegionText, resolveFrame, resolveText, sameSpot, scrollPoint } from './targets';
 import { t } from '../../shared/i18n';
 
 const ACTION_POLL_MS = 200;
+/** 点一下超过这么久，日志里写明等在哪 */
+const SLOW_CLICK_MS = 1000;
 /** 等待数据更新：匹配由写入事件触发，这里只决定发现匹配后的响应延迟 */
 const DATA_POLL_MS = 50;
 
@@ -125,6 +128,36 @@ export function readPlan(ctx: Pick<RunContext, 'config' | 'data'>, step: { key: 
   return items;
 }
 
+/** 一次点击花的时间：定位期间各种原因等了多久、页面最慢一次多久才应答，写日志用 */
+class ClickTrace {
+  private readonly began = Date.now();
+  private readonly waits = new Map<string, number>();
+  private slowest = 0;
+  private ms = 0;
+
+  async probe<T>(fn: () => Promise<Probe<T>>): Promise<Probe<T>> {
+    const at = Date.now();
+    const r = await fn();
+    const took = Date.now() - at;
+    this.slowest = Math.max(this.slowest, took);
+    if (!r.ok) this.waits.set(r.reason, (this.waits.get(r.reason) ?? 0) + took + ACTION_POLL_MS);
+    return r;
+  }
+
+  end(): this {
+    this.ms = Date.now() - this.began;
+    return this;
+  }
+
+  /** 如「0.3」；超过 1 秒的带上原因 */
+  toString(): string {
+    const s = (ms: number) => (ms / 1000).toFixed(1);
+    if (this.ms < SLOW_CLICK_MS) return s(this.ms);
+    const why = [...this.waits].map(([reason, ms]) => t(`${reason} ${s(ms)} 秒`, `${reason} ${s(ms)}s`));
+    return `${s(this.ms)}${t('（', ' (')}${[...why, t(`页面最慢 ${s(this.slowest)} 秒应答`, `slowest page reply ${s(this.slowest)}s`)].join(t('；', '; '))}${t('）', ')')}`;
+  }
+}
+
 /** 拟人滚动没生效、改用脚本滚动的提示：每次运行只写一次 */
 const scrollFallbackWarned = new WeakSet<RunContext>();
 
@@ -147,26 +180,40 @@ export async function executeStep(ctx: RunContext, step: Step, guard: PopupGuard
   const sweep = async () => {
     if (guardOn) await guard.sweep();
   };
-  const locate = (target: Target, when: DomComponent | null = null) =>
-    poll(ctx, step.timeoutMs, ACTION_POLL_MS, async () => {
+  const shows = (when: DomComponent | null) => !when || domLocator(ctx, when).isVisible().catch(() => false);
+  const locate = (target: Target, when: DomComponent | null = null, trace?: ClickTrace) => {
+    const probe = async () => {
       await sweep();
-      if (when && !(await domLocator(ctx, when).isVisible().catch(() => false))) return fail(t(`「${when.name}」没有出现，不点击`, `"${when.name}" isn't visible, so nothing is clicked`));
+      if (!(await shows(when))) return fail(t(`「${when!.name}」没有出现，不点击`, `"${when!.name}" isn't visible, so nothing is clicked`));
       return locateTarget(ctx, target);
-    });
+    };
+    return poll(ctx, step.timeoutMs, ACTION_POLL_MS, () => (trace ? trace.probe(probe) : probe()));
+  };
   /** 定位要花时间，期间可能开启了观察模式：受它控制的步骤在真正点下去之前再查一次 */
   const checkObserve = (detail = '') => {
     if (step.observed && ctx.observing()) throw new ObserveStop(t(`已开启观察模式，不再点击${detail}`, `observe mode was turned on; no more clicks${detail}`));
   };
   /** 定位后点击。拟人的鼠标移动要几百毫秒，期间可能弹出遮挡：先移过去，再重新定位（重查遮挡、关弹窗）后点 */
-  const locateAndClick = async (target: Target, detail?: string, when: DomComponent | null = null) => {
-    let point = await locate(target, when);
+  const locateAndClick = async (target: Target, detail?: string, when: DomComponent | null = null, trace?: ClickTrace): Promise<HitPoint> => {
+    let point = await locate(target, when, trace);
     if (humanized(ctx.config) && ctx.config.browser.pageMode !== 'h5') {
       const k = ctx.pointerScale();
       await humanMove(ctx, point.x * k, point.y * k);
-      point = await locate(target, when);
+      point = await locate(target, when, trace);
     }
     checkObserve(detail);
     await clickAt(ctx, point);
+    return point;
+  };
+  /** 连着点同一个目标：第一下之后只确认前提还在、落点没被挡住就点；确认不了的照常重新定位 */
+  const clickAgain = async (target: Target, detail: string, when: DomComponent | null, last: HitPoint, trace: ClickTrace): Promise<HitPoint> => {
+    await ctx.waitIfPaused();
+    if (ctx.signal.aborted) throw new StopError();
+    const [ready, point] = await Promise.all([shows(when), sameSpot(ctx, target, last)]);
+    if (!ready || !point) return locateAndClick(target, detail, when, trace);
+    checkObserve(detail);
+    await clickAt(ctx, point);
+    return point;
   };
 
   switch (step.type) {
@@ -388,6 +435,8 @@ export async function executeStep(ctx: RunContext, step: Step, guard: PopupGuard
       const total = plan.reduce((n, p) => n + p.times, 0);
       let clicked = 0;
       const done: PlanItem[] = [];
+      const traces: ClickTrace[] = [];
+      const logTraces = () => ctx.log('debug', t(`每次点击用时（秒）：${traces.join('、')}`, `Seconds per click: ${traces.join(', ')}`));
       ctx.log('debug', t(`准备点击：${describePlan(plan)}`, `About to click: ${describePlan(plan)}`));
       // 看门狗按进展看守本步骤：等待切成小段并报告进展
       const pause = async (ms: number) => {
@@ -401,14 +450,26 @@ export async function executeStep(ctx: RunContext, step: Step, guard: PopupGuard
         if (item.delayMs) await pause(item.delayMs);
         if (item.unless && (await domLocator(ctx, item.unless).isVisible().catch(() => false))) continue;
         done.push(item);
+        let last: HitPoint | null = null;
         for (let n = 0; n < item.times; n++) {
           if (!first) await pause(step.intervalMs);
           first = false;
-          await locateAndClick(item.target, t(`（共 ${total} 次，已点 ${clicked} 次）`, ` (${clicked} of ${total} done)`), item.when);
+          const detail = t(`（共 ${total} 次，已点 ${clicked} 次）`, ` (${clicked} of ${total} done)`);
+          const trace = new ClickTrace();
+          traces.push(trace);
+          try {
+            last = last ? await clickAgain(item.target, detail, item.when, last, trace) : await locateAndClick(item.target, detail, item.when, trace);
+          } catch (e) {
+            trace.end();
+            logTraces();
+            throw e;
+          }
+          trace.end();
           clicked++;
           ctx.progress?.();
         }
       }
+      if (traces.length) logTraces();
       return done.length ? t(`已点击 ${describePlan(done)}`, `clicked ${describePlan(done)}`) : t('都不用点', 'nothing needed clicking');
     }
 

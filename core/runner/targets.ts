@@ -78,6 +78,16 @@ async function findOccluder(page: Page, framePath: readonly string[], target: Lo
   return r.hit ? null : occluderText(r);
 }
 
+/** 接着点同一个元素：只确认上次的落点附近仍是它、没被挡住；不是就返回 null，由调用方重新定位 */
+export async function sameSpot(ctx: RunContext, target: Target, last: HitPoint): Promise<HitPoint | null> {
+  if (target.kind !== 'dom') return null;
+  const c = findDom(ctx, target.componentId);
+  const near = (v: number) => v + (humanized(ctx.config) ? Math.random() * 6 - 3 : 0);
+  const point = { x: near(last.x), y: near(last.y) };
+  const occluder = await findOccluder(ctx.page, c.framePath, domLocator(ctx, c), point).catch(() => 'unknown');
+  return occluder ? null : point;
+}
+
 /** 遮挡物描述（hitTestElement 在页面里运行、用不了 t()，说明文字在这里给出） */
 function occluderText(r: HitResult): string {
   if (r.outside) return t('（不在可视区域内）', '(outside the viewport)');

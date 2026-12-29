@@ -1256,7 +1256,7 @@ it('看板：成绩里显示今天的概况，点开是独立窗口，可按时�
   await expect.poll(async () => JSON.stringify((await savedConfig()).variables.concat((await savedConfig()).packs as never))).toContain('"否"');
   await more.click();
   await expect.poll(() => more.isChecked()).toBe(true);
-  await ui.getByText('下单2单 · 胜率 50.0% · +20').waitFor();
+  await expect.poll(() => ui.getByRole('table').first().getByRole('row').allInnerTexts().then((l) => l.map((x) => x.split(/\s*\n\s*/).join('|')))).toContainEqual(expect.stringContaining('1 / 1 / 2'));
   const open = async () => (await Promise.all([app.waitForEvent('window'), ui.getByRole('button', { name: '查看看板' }).click()]))[0];
   let win = await open();
   const board = win.getByRole('main', { name: '订单看板' });

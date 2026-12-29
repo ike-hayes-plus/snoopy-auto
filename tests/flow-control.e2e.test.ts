@@ -211,6 +211,7 @@ return decide({ plan: [{ click: '账号框', times: lib('工具').times(data.rou
     expect(await clicks()).toBe(3);
     expect(h.text()).toMatch(/步骤 1「.*」：第 9 局/);
     expect(h.text()).toMatch(/步骤 2「下单」：已点击 账号框 ×3/);
+    expect(h.text()).toMatch(/每次点击用时（秒）：[\d.]+、[\d.]+、[\d.]+/);
 
     h.setConfig((c) => void (c.observeMode = true));
     await h.runner.start('f');
@@ -254,6 +255,36 @@ it('点击计划的 when / unless：前提组件可见才点，等不到就失�
     h.data.set('plan', [{ click: '账号框' }, { click: '账号框', when: '没有' }]);
     await expect(h.runner.start('f')).rejects.toThrow(/when 应为一个不重名的 DOM 组件/);
     expect(await clicks()).toBe(2);
+  } finally {
+    await h.close();
+  }
+}, 30_000);
+
+it('连着点同一个元素：中途被挡住、前提不见了就不点，等恢复再点；元素挪了位置照样点中；等得久的写明原因', async () => {
+  const h = await harness({
+    browser: { humanize: false },
+    domComponents: [{ id: 'user', name: '账号框', selector: '#user' }, { id: 'ready', name: '已选好', selector: '#ready' }],
+    flows: [{ id: 'f', steps: [{ id: 'p', type: 'clickPlan', key: 'plan', path: '', intervalMs: 50, timeoutMs: 5000 }] }],
+  });
+  try {
+    // 点第 1 下后盖住 1.5 秒；点第 2 下后前提消失 0.5 秒；点第 3 下后挪位置
+    await h.session.page.evaluate(`(() => {
+      const user = document.querySelector('#user');
+      document.body.insertAdjacentHTML('beforeend', '<i id="ready">1</i>');
+      const ready = document.querySelector('#ready');
+      window.bad = 0; window.hit = 0;
+      user.addEventListener('click', () => {
+        if (!ready.isConnected) window.bad++;
+        window.hit++;
+        if (window.hit === 1) { const cover = Object.assign(document.createElement('div'), { id: 'cover' }); cover.style.cssText = 'position:fixed;inset:0;z-index:99999'; cover.onclick = () => window.bad++; document.body.append(cover); setTimeout(() => cover.remove(), 1500); }
+        if (window.hit === 2) { ready.remove(); setTimeout(() => document.body.append(ready), 500); }
+        if (window.hit === 3) user.style.cssText = 'position:fixed;left:200px;top:300px';
+      });
+    })()`);
+    h.data.set('plan', [{ click: '账号框', times: 4, when: '已选好' }]);
+    await h.runner.start('f');
+    expect(await h.session.page.evaluate('[window.hit, window.bad]')).toEqual([4, 0]);
+    expect(h.text()).toMatch(/每次点击用时（秒）：.*被遮挡：.* 秒；页面最慢 [\d.]+ 秒应答/);
   } finally {
     await h.close();
   }

@@ -54,17 +54,21 @@ function useDashboard(spec: Dashboard, split: string, range: Range, filters: Rec
   return { stats, error };
 }
 
+/** 今天的概况：每种一行，和表头对齐 */
 function Today({ spec, split }: { spec: Dashboard; split: string }) {
   const { stats, error } = useDashboard(spec, split, spec.time ? 'today' : 'all', {});
   return (
-    <div className="flex gap-2 text-[12.5px] text-slate-300">
-      <span className="w-12 shrink-0 text-slate-400">{split}</span>
-      {error ? (
-        <span className="text-red-400">{error}</span>
-      ) : stats?.acted ? (
-        <span className="tabular-nums">{t(`${spec.acted}${stats.acted}${spec.unit} · 胜率 ${winRate(stats)} · ${signed(stats.value)}`, `${stats.acted} · win rate ${winRate(stats)} · ${signed(stats.value)}`)}</span>
+    <div role="row" className="contents">
+      <span role="rowheader" className="text-slate-400">{split}</span>
+      {stats?.acted && !error ? (
+        <>
+          <span role="cell" className={cx('text-right', stats.value > 0 && 'text-emerald-400', stats.value < 0 && 'text-red-400')}>{signed(stats.value)}</span>
+          <span role="cell" className="text-right">{num(stats.decided)}</span>
+          <span role="cell" className="text-right">{`${stats.wins} / ${stats.losses} / ${stats.acted}`}</span>
+          <span role="cell" className="text-right">{winRate(stats)}</span>
+        </>
       ) : (
-        <span className="text-slate-500">{stats ? t('还没有', 'None yet') : ''}</span>
+        <span role="cell" className={cx('col-span-4', error ? 'text-red-400' : 'text-slate-500')}>{error || (stats ? t('还没有', 'None yet') : '')}</span>
       )}
     </div>
   );
@@ -106,7 +110,13 @@ export function ResultCard({ packId, spec }: { packId?: string; spec?: Dashboard
       }
     >
       {spec && (
-        <div className="space-y-1">
+        <div role="table" className="grid grid-cols-[auto_repeat(4,auto)] gap-x-2.5 gap-y-1 whitespace-nowrap text-[12.5px] tabular-nums text-slate-300">
+          <div role="row" className="contents text-[11.5px] text-slate-500">
+            <span role="columnheader" />
+            {[t('输赢', 'Net'), spec.decided || t('投入', 'Amount'), t(`胜 / 负 / 总${spec.unit}`, 'Won / lost / all'), t('胜率', 'Win rate')].map((x) => (
+              <span key={x} role="columnheader" className="text-right">{x}</span>
+            ))}
+          </div>
           {spec.split.values.map((v) => (
             <Today key={v} spec={spec} split={v} />
           ))}
@@ -190,7 +200,7 @@ function DashboardView({ spec, research }: { spec: Dashboard; research: Research
               <Tile title={t('胜率（不含平）', 'Win rate (excl. even)')} value={winRate(s)} />
               <Tile title={t('净输赢', 'Net')} value={signed(s.value)} />
               <Tile title={t(`${acted}额`, 'Amount')} value={num(s.amount)} />
-              <Tile title={t(`${acted}额（不含平）`, 'Amount (excl. even)')} value={num(s.decided)} />
+              <Tile title={spec.decided || t(`${acted}额（不含平）`, 'Amount (excl. even)')} value={num(s.decided)} />
               {spec.bonus && s.bonus !== null && <Tile title={spec.bonus.label} value={num(s.bonus)} />}
               {spec.bonus && s.bonus !== null && <Tile title={t(`净输赢（含${spec.bonus.label}）`, `Net (incl. ${spec.bonus.label})`)} value={signed(s.value + s.bonus)} />}
               <Tile title={t('回报率', 'Return')} value={s.amount ? `${signed((s.value / s.amount) * 100)}%` : '—'} />
