@@ -112,9 +112,7 @@ export function registerIpc(win: BrowserWindow, layer: Layer, ctl: AppController
   ipcMain.on(IPC.setMinSize, (e, size: unknown) => {
     if (!fromUi(e)) return;
     const min = z.object({ width: z.number().int().min(300).max(2000), height: z.number().int().min(300).max(2000) }).parse(size);
-    win.setMinimumSize(min.width, min.height);
-    const [width, height] = win.getSize() as [number, number];
-    if (width < min.width || height < min.height) win.setSize(Math.max(width, min.width), Math.max(height, min.height));
+    ctl.setMinSize(min);
   });
   ipcMain.on(IPC.setViewZoom, (e, zoom: unknown) => {
     if (fromUi(e)) ctl.setViewZoom(z.union([z.literal('fit'), z.number().min(0.1).max(4)]).parse(zoom));

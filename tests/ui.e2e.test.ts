@@ -129,6 +129,11 @@ beforeAll(async () => {
   });
   ui = await app.firstWindow();
   await ui.getByText('环境与变量配置').waitFor();
+  // GitHub 的机器屏幕只有 1024×768，窗口会被压窄、顶栏的文字和按钮收起来；宽度可以超出屏幕，统一成 1440
+  await app.evaluate(({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().startsWith('about:'))!;
+    win.setContentSize(1440, win.getContentSize()[1]!);
+  });
   // 操作找不到目标时报错指出是哪个控件，而不是一直等到用例超时
   ui.setDefaultTimeout(15_000);
 }, 60_000);

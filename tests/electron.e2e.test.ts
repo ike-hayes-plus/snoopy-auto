@@ -459,7 +459,7 @@ it('内置浏览器指纹（Android 机型）：页面与各类 Worker 身份一
 it.each([
   ['iPhone', 'h5', { width: 390, height: 844 }],
   ['Android', 'h5', { width: 360, height: 800 }],
-  ['Web 模式', 'web', { width: 1280, height: 720 }],
+  ['Web 模式', 'web', { width: 1000, height: 700 }], // 不能比屏幕大（GitHub 的机器是 1024×768），不然自检会指出来
 ] as const)('内置浏览器开反检测（%s）：自检全部通过，跨站框架里也一样', async (_label, pageMode, viewport) => {
   const cross = await startCrossFrame();
   const inPage = (code: string) =>

@@ -1596,11 +1596,27 @@ export class AppController {
 
   /** 换回内置浏览器：并排后没再挪过的，窗口放回原来的位置 */
   private untile(): void {
-    const { tiled, win } = this;
+    const before = this.unmoved() && this.tiled!.before;
     this.tiled = null;
-    if (!tiled || win.isDestroyed()) return;
+    if (before) this.win.setBounds(before);
+  }
+
+  /** 并排后没再挪过窗口 */
+  private unmoved(): boolean {
+    const { tiled, win } = this;
+    if (!tiled || win.isDestroyed()) return false;
     const now = win.getBounds();
-    if ((['x', 'y', 'width', 'height'] as const).every((k) => Math.abs(now[k] - tiled.after[k]) <= 2)) win.setBounds(tiled.before);
+    return (['x', 'y', 'width', 'height'] as const).every((k) => Math.abs(now[k] - tiled.after[k]) <= 2);
+  }
+
+  /** 窗口最小多大，比它小时放大。屏幕小时，换回内置浏览器会先走到这里放大窗口：不算用户挪过，还能放回原位 */
+  setMinSize(min: { width: number; height: number }): void {
+    const { win } = this;
+    const unmoved = this.unmoved();
+    win.setMinimumSize(min.width, min.height);
+    const [width, height] = win.getSize() as [number, number];
+    if (width < min.width || height < min.height) win.setSize(Math.max(width, min.width), Math.max(height, min.height));
+    if (unmoved) this.tiled!.after = win.getBounds();
   }
 
   /**

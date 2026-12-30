@@ -211,7 +211,7 @@ return decide({ plan: [{ click: '账号框', times: lib('工具').times(data.rou
     expect(await clicks()).toBe(3);
     expect(h.text()).toMatch(/步骤 1「.*」：第 9 局/);
     expect(h.text()).toMatch(/步骤 2「下单」：已点击 账号框 ×3/);
-    expect(h.text()).toMatch(/每次点击用时（秒）：[\d.]+、[\d.]+、[\d.]+/);
+    expect(h.text()).toMatch(/每次点击用时（秒）：[\d.]+(（.+?）)?、[\d.]+(（.+?）)?、[\d.]+/);
 
     h.setConfig((c) => void (c.observeMode = true));
     await h.runner.start('f');
