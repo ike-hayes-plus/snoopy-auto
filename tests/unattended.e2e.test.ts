@@ -260,11 +260,8 @@ describe('等人工处理', () => {
 });
 
 describe('滚动', () => {
-  // 拟人滚动（反检测）要先把滚到屏幕外的容器滚进来，页面位置会变；手势的距离有误差，机器慢时有十来像素
-  it.each<[boolean, [number, number]]>([
-    [false, [1600, 120]],
-    [true, [0, 120]],
-  ])('滚动页面直到条件成立；滚动指定容器（反检测 %s）', async (antiDetect, position) => {
+  // 拟人滚动（反检测）要先把滚到屏幕外的容器滚进来，页面位置会变；手势的距离有误差，机器慢时能差出一半，只看滚了没有、方向对不对
+  it.each([false, true])('滚动页面直到条件成立；滚动指定容器（反检测 %s）', async (antiDetect) => {
     const h = await harness({
       browser: { antiDetect },
       domComponents: [{ id: 'box', name: '列表', selector: '#box' }],
@@ -283,8 +280,11 @@ describe('滚动', () => {
       await h.session.page.setContent('<div id="box" style="height:100px;overflow:auto"><div style="height:1000px"></div></div><div style="height:5000px"></div>');
       await h.runner.start('f');
       const [y, top] = (await h.session.page.evaluate('[window.scrollY, document.getElementById("box").scrollTop]')) as [number, number];
-      expect(y).toBe(position[0]);
-      expect(Math.abs(top - position[1])).toBeLessThanOrEqual(antiDetect ? 15 : 0);
+      expect(y).toBe(antiDetect ? 0 : 1600);
+      if (antiDetect) {
+        expect(top).toBeGreaterThan(20);
+        expect(top).toBeLessThan(240);
+      } else expect(top).toBe(120);
       expect(h.text()).toMatch(antiDetect ? /滚动了 [45] 次/ : /滚动了 4 次/); // 拟人滚动有动画，机器慢时检查得早，会多滚一次
       await expect(h.runner.start('never')).rejects.toThrow(/滚动 2 次后条件仍未满足/);
     } finally {

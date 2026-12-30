@@ -1681,7 +1681,8 @@ async function readDevToolsEndpoint(): Promise<string> {
   const file = join(app.getPath('userData'), 'DevToolsActivePort');
   // 忽略上次运行残留的文件
   const startedAt = Date.now() - process.uptime() * 1000 - 2000;
-  for (let i = 0; i < 50; i++) {
+  // 电脑慢时，启动后要好几秒才写入
+  for (const deadline = Date.now() + 15_000; Date.now() < deadline; ) {
     try {
       if ((await stat(file)).mtimeMs < startedAt) throw new Error('stale');
       const port = (await readFile(file, 'utf8')).split('\n')[0]?.trim();

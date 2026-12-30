@@ -2,6 +2,7 @@
  * 反检测自检端到端：本机 Chrome（无头）挂上与主进程相同的页面级功能（页面通道、标记层、对话框处理、用户脚本）
  * 后跑自检页。开了反检测时自动化痕迹与身份检查全部通过，挂着的功能照常可用；没开时能查出 webdriver 等痕迹。
  */
+import { isDeepStrictEqual } from 'node:util';
 import { afterEach, describe, expect, it } from 'vitest';
 import { DialogGuard } from '../core/browser/dialogs';
 import { OverlayController } from '../core/browser/overlay';
@@ -44,8 +45,18 @@ describe('反检测自检', () => {
     const { session, scripts, logs } = await attach(viewport, true, pageMode);
     const cross = await startCrossFrame();
     try {
-      await session.page.goto(cross.url);
-      const { page, frame } = await session.page.evaluate<{ page: object; frame: object }>('window.both');
+      const both = async () => {
+        await session.page.goto(cross.url);
+        return session.page.evaluate<{ page: object; frame: object }>('window.both');
+      };
+      // Chrome 刚启动、还在加载自带扩展时，会把去掉的 window.chrome 又装回来：不一致就重新打开再比
+      await expect
+        .poll(async () => {
+          const { page, frame } = await both();
+          return isDeepStrictEqual(page, frame);
+        })
+        .toBe(true);
+      const { page, frame } = await both();
       expect(frame).toEqual(page);
       expect(frame).toMatchObject({ webdriver: false, leaks: [] });
     } finally {
