@@ -45,7 +45,7 @@ describe('看板', () => {
 
   it('分组：按天（新的在前）、按字段、按数组里的每一项', () => {
     const s = run();
-    expect(s.days.map((d) => [d.key, d.acted, d.value, d.expected, d.bonus])).toEqual([['2026-01-02', 3, -20, -2, 1], ['2026-01-01', 3, 30, -3, 1]]);
+    expect(s.days.map((d) => [d.key, d.acted, d.decided, d.value, d.expected, d.bonus])).toEqual([['2026-01-02', 3, 20, -20, -2, 1], ['2026-01-01', 3, 20, 30, -3, 1]]);
     expect(s.groups[1]![0]!.bonus).toBeNull();
     expect(s.groups[0]!.map((g) => [g.key, g.acted, g.value])).toEqual([['a', 5, -10], ['b', 1, 20]]);
     expect(s.groups[1]!.map((g) => [g.key, g.acted, g.wins, g.losses, g.value, g.expected])).toEqual([['x', 6, 2, 2, 20, null], ['y', 1, 0, 1, -10, null]]);
@@ -60,6 +60,8 @@ describe('看板', () => {
 
   it('时间与字段筛选；明细新的在前；没有记录时都是 0', () => {
     expect(run({ since: day(2, 0) })).toMatchObject({ total: 6, acted: 3, value: -20, options: { plan: ['a'] } });
+    expect(run({ until: day(2, 0) })).toMatchObject({ total: 3, acted: 3, value: 30 });
+    expect(run({ since: day(1, 13), until: day(1, 14) })).toMatchObject({ total: 1, ties: 1 }); // 含起点，不含终点
     const b = run({ filters: { plan: 'b' } });
     expect(b).toMatchObject({ total: 1, value: 20, options: { plan: ['a', 'b'] }, recent: [[day(1, 14), 'x 5、y 5']] });
     const all = [...rows.map((r) => ({ ...r })), { time: day(9), why: null }];

@@ -161,7 +161,7 @@ export function TopBar({ zoom, setZoom }: { zoom: ViewZoom; setZoom(zoom: ViewZo
 function PageTabs() {
   const { page, setPage } = useStore();
   const pages = [
-    ['run', t('运行', 'Run'), t('平时盯着跑：成绩、状态、参数和动态', 'For everyday runs: results, status, parameters and activity')],
+    ['run', t('运行', 'Run'), t('平时盯着跑：计分板、状态、参数和动态', 'For everyday runs: scoreboard, status, parameters and activity')],
     ['config', t('配置', 'Setup'), t('改变量、账号、组件和流程，看执行日志、运行数据和数据集', 'Edit variables, accounts, components and flows; see the run log, runtime data and datasets')],
   ] as const;
   return (

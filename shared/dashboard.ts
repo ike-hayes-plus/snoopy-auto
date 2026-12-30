@@ -63,6 +63,8 @@ export const DashboardQuerySchema = z.object({
   split: z.string().max(200),
   /** 只看这个时间（毫秒）及以后的；null 为全部 */
   since: z.number().nullable().default(null),
+  /** 只看这个时间以前的（不含）；null 为到现在 */
+  until: z.number().nullable().default(null),
   /** 只看这个账号的（没记账号的记录照算）；空为全部账号 */
   account: z.string().max(2000).default(''),
   filters: z.record(z.string().max(200), z.string().max(2000)).default({}),
@@ -78,6 +80,8 @@ export interface DashboardGroupRow {
   losses: number;
   ties: number;
   amount: number;
+  /** 其中分出输赢的 */
+  decided: number;
   value: number;
   expected: number | null;
   /** 没声明、或统计的是数组里的每一项时为 null */
@@ -183,7 +187,8 @@ export function dashboardStats(records: Row[], spec: Dashboard, q: DashboardQuer
   const settledOf = (list: Row[]) => list.filter((r) => num(r, spec.amount) > 0 && isNum(r[spec.value]));
 
   const since = q.since ?? null;
-  const inRange = spec.time && since !== null ? rows.filter((r) => num(r, spec.time) >= since) : rows;
+  const until = q.until ?? null;
+  const inRange = spec.time ? rows.filter((r) => (since === null || num(r, spec.time) >= since) && (until === null || num(r, spec.time) < until)) : rows;
   const accountOf = (r: Row) => (spec.account ? valueKey(r[spec.account]) : '');
   const ranged = q.account ? inRange.filter((r) => ['', q.account].includes(accountOf(r))) : inRange;
   const options = Object.fromEntries(spec.filters.map((f) => [f.field, [...new Set(ranged.map((r) => valueKey(r[f.field])))].filter(Boolean).sort()]));
@@ -202,6 +207,7 @@ export function dashboardStats(records: Row[], spec: Dashboard, q: DashboardQuer
       losses: done.filter((r) => num(r, spec.value) < 0).length,
       ties: done.filter((r) => num(r, spec.value) === 0).length,
       amount: sum(done, spec.amount),
+      decided: sum(done.filter((r) => num(r, spec.value) !== 0), spec.amount),
       value: sum(done, spec.value),
       expected: whole && spec.expected ? sum(done, spec.expected) : null,
       bonus: whole && spec.bonus ? sum(done, spec.bonus.field) : null,
@@ -252,7 +258,7 @@ export function dashboardStats(records: Row[], spec: Dashboard, q: DashboardQuer
     losses: total.losses,
     ties: total.ties,
     amount: total.amount,
-    decided: sum(settled.filter((r) => num(r, spec.value) !== 0), spec.amount),
+    decided: total.decided,
     value: total.value,
     expected: total.expected,
     bonus: total.bonus,

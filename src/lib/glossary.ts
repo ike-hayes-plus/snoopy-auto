@@ -29,6 +29,6 @@ export const appGlossary = (): [string, string][] => [
   [t('运行数据', 'Runtime data'), t('运行时的最新数据，比如当前页面的状态。只在内存里，关掉浏览器、换账号或切换方案就清空。', 'The latest data while running, such as the current page state. Memory only; cleared when the browser closes, or the account or scheme changes.')],
   [t('数据集', 'Dataset'), t('长期保存的记录，存在硬盘上，关掉应用也在，可以统计和导出。', 'Records kept on disk. They survive closing the app and can be summarized and exported.')],
   [t('操作面板', 'Panel'), t('包提供的控制台，在「运行」页：改参数，看状态和成绩。', 'A console provided by a pack, on the Run page: change parameters, watch status and results.')],
-  [t('看板', 'Dashboard'), t('单独的窗口，按时间和各种条件统计以前的记录。从「运行」页的“成绩”里打开。', 'A separate window that summarizes past records by time and other conditions. Open it from "Results" on the Run page.')],
+  [t('看板', 'Dashboard'), t('单独的窗口，按时间和各种条件统计以前的记录。从「运行」页的“计分板”里打开。', 'A separate window that summarizes past records by time and other conditions. Open it from "Scoreboard" on the Run page.')],
   [t('分析', 'Analysis'), t('在后台另开一个页面，只读地收集数据，用来比较各种方案。不点击、不下单，流程运行时也可以开着。', 'Collects data read-only in a background page to compare approaches. It never clicks or places orders, and can stay on while flows run.')],
 ];

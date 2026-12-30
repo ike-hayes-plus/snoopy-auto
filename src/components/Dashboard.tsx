@@ -1,7 +1,6 @@
 /**
- * 看板：包在面板里声明字段，这里画出来。运行页的「成绩」显示今天的概况，点开是独立窗口：筛选、汇总、累计曲线、分组对比、明细。
+ * 看板：包在面板里声明字段，这里画出来。从运行页的「计分板」（Scoreboard.tsx）打开，是独立窗口：筛选、汇总、累计曲线、分组对比、明细。
  */
-import { ChartLine } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { Dashboard, DashboardGroupRow, DashboardQuery, DashboardStats } from '../../shared/dashboard';
@@ -12,13 +11,11 @@ import { useCurrentAccount } from '../lib/use-account';
 import { researchOf } from '../../shared/packs';
 import { useStore } from '../store';
 import { Curve, Tile } from './DatasetStatsView';
-import { ResearchBody, researchStatus } from './ResearchBody';
-import { setPackVariable } from './packs-ui';
-import { Card } from './run/Card';
+import { ResearchBody } from './ResearchBody';
 import { RecentTrend } from './TrendMark';
-import { Button, cx, Segmented, Select, Toggle } from './ui';
+import { Button, cx, Segmented, Select } from './ui';
 
-const locale = () => (lang() === 'en' ? 'en-US' : 'zh-CN');
+export const locale = () => (lang() === 'en' ? 'en-US' : 'zh-CN');
 export const num = (v: number) => v.toLocaleString(locale(), { maximumFractionDigits: 2 });
 export const signed = (v: number) => (v > 0 ? `+${num(v)}` : num(v));
 const percent = (a: number, b: number) => (b ? `${((a / b) * 100).toFixed(1)}%` : '—');
@@ -37,111 +34,33 @@ export const sinceOf = (r: Range) => {
   return d.setSeconds(0, 0) - SPAN[r]!;
 };
 
+/** 从什么时候到什么时候（不含），毫秒；null 为不限 */
+export interface Span {
+  since: number | null;
+  until: number | null;
+}
+
 /** 数据集有更新时重新计算；过了零点，“今天”在下一次更新时跟着变 */
-function useDashboard(spec: Dashboard, split: string, range: Range, account: string, filters: Record<string, string>, show: DashboardQuery['show'] = 'acted') {
+export function useDashboard(spec: Dashboard, split: string, range: Range | Span, account: string, filters: Record<string, string>, show: DashboardQuery['show'] = 'acted') {
   const { datasets } = useStore();
   const info = datasets.find((d) => d.name === spec.dataset && !d.shadowedBy);
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [error, setError] = useState('');
   const filterKey = JSON.stringify(filters);
+  const rangeKey = JSON.stringify(range);
   useEffect(() => {
     let live = true;
     api()
-      .dashboardStats(spec, { split, since: sinceOf(range), account, filters, show })
+      .dashboardStats(spec, { split, ...(typeof range === 'string' ? { since: sinceOf(range) } : range), account, filters, show })
       .then((s) => live && (setStats(s), setError('')))
       .catch((e: Error) => live && setError(e.message));
     return () => void (live = false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [spec, split, range, account, show, filterKey, info?.rows, info?.updatedAt]);
+  }, [spec, split, rangeKey, account, show, filterKey, info?.rows, info?.updatedAt]);
   return { stats, error };
 }
 
-/** 当前账号今天的概况：每种一行，和表头对齐 */
-function Today({ spec, split }: { spec: Dashboard; split: string }) {
-  const { name } = useCurrentAccount();
-  const { stats, error } = useDashboard(spec, split, spec.time ? 'today' : 'all', name, {});
-  return (
-    <div role="row" className="contents">
-      <span role="rowheader" className="text-slate-400">{split}</span>
-      {stats?.acted && !error ? (
-        <>
-          <span role="cell" className={cx('text-right', stats.value > 0 && 'text-emerald-400', stats.value < 0 && 'text-red-400')}>{signed(stats.value)}</span>
-          <span role="cell" className="text-right">{num(stats.decided)}</span>
-          <span role="cell" className="text-right">{`${stats.wins} / ${stats.losses} / ${stats.acted}`}</span>
-          <span role="cell" className="text-right">{winRate(stats)}<RecentTrend trend={stats.trend} /></span>
-        </>
-      ) : (
-        <span role="cell" className={cx('col-span-4', error ? 'text-red-400' : 'text-slate-500')}>{error || (stats ? t('还没有', 'None yet') : '')}</span>
-      )}
-    </div>
-  );
-}
-
-/** 分析模式补不补细节（research.details.when）的开关：改的是包的变量 */
-function DetailsSwitch({ when }: { when: { name: string; value: string } }) {
-  const { view, update } = useStore();
-  const v = view.variables.find((x) => x.name === when.name);
-  const off = v?.options?.find((o) => o !== when.value);
-  if (!v || off === undefined) return null;
-  return (
-    <div className="flex items-center gap-2 text-[12.5px]" title={v.description}>
-      <span className="min-w-0 flex-1 truncate text-slate-400">{v.name}</span>
-      <Toggle color="blue" label={v.name} checked={v.value === when.value} onChange={(on) => update((d) => setPackVariable(d, v, on ? when.value : off))} />
-    </div>
-  );
-}
-
-const titleOf = (spec: Dashboard) => spec.title || t('看板', 'Dashboard');
-
-/** 成绩：今天的概况、看板入口、分析模式的开关；没有看板也没有分析模式时不显示 */
-export function ResultCard({ packId, spec }: { packId?: string; spec?: Dashboard }) {
-  const { composition, research: state, openDashboard, run } = useStore();
-  const research = researchOf(composition.packs);
-  if (!spec && !research && !state.on) return null;
-  const now = research ? researchStatus(state, research) : state.message;
-  return (
-    <Card
-      title={t('成绩', 'Results')}
-      note={spec?.time && t('（今天）', ' (today)')}
-      aside={
-        packId && spec && (
-          <Button className="h-6 px-2 text-[12px]" onClick={() => openDashboard(packId, titleOf(spec))}>
-            <ChartLine size={13} />
-            {t('查看看板', 'Open dashboard')}
-          </Button>
-        )
-      }
-    >
-      {spec && (
-        <div role="table" className="grid grid-cols-[auto_repeat(4,auto)] gap-x-2.5 gap-y-1 whitespace-nowrap text-[12.5px] tabular-nums text-slate-300">
-          <div role="row" className="contents text-[11.5px] text-slate-500">
-            <span role="columnheader" />
-            {[t('输赢', 'Net'), spec.decided || t('投入', 'Amount'), t(`胜 / 负 / 总${spec.unit}`, 'Won / lost / all'), t('胜率', 'Win rate')].map((x) => (
-              <span key={x} role="columnheader" className="text-right">{x}</span>
-            ))}
-          </div>
-          {spec.split.values.map((v) => (
-            <Today key={v} spec={spec} split={v} />
-          ))}
-        </div>
-      )}
-      {(research || state.on) && (
-        <div
-          className="flex items-center gap-2 text-[12.5px]"
-          title={t(
-            '分析模式：开启后在后台的隐藏页面里收集数据，用来比较各个方案；只看不操作，可以同时运行流程。还没登录进去时，会先用当前流程进去一次（这一段不会真的执行观察步骤）。结果在看板里看',
-            'Analysis mode: when on, a hidden background page collects data for comparing plans; it only watches, and you can run flows at the same time. If you are not signed in yet, it first uses the current flow to get in (observed steps are never carried out then). See the results in the dashboard',
-          )}
-        >
-          <span className="shrink-0 text-slate-400">{t('分析', 'Analysis')}</span>
-          <span className={cx('min-w-0 flex-1 truncate', state.on ? 'text-slate-300 tabular-nums' : 'text-slate-500')} title={state.on ? now : undefined}>{state.on ? now : t('没有开启', 'Off')}</span>
-          <Toggle color="blue" label={t('分析模式', 'Analysis mode')} checked={state.on} onChange={(v) => void run(() => api().setResearch(v))} />
-        </div>
-      )}
-      {research?.details?.when && <DetailsSwitch when={research.details.when} />}
-    </Card>
-  );
-}
+export const titleOf = (spec: Dashboard) => spec.title || t('看板', 'Dashboard');
 
 /** 分析数据的来源选项（不是记录里的分栏值，用空串区分） */
 const RESEARCH = '';

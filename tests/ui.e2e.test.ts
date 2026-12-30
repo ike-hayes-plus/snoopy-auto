@@ -1237,7 +1237,7 @@ it('从库里选的变量：下面的说明默认收起，展开后随所选的�
   await expect.poll(() => scheme.inputValue()).toBe(before); // 浏览器开着时要等它重开完才算切换好
 });
 
-it('看板：成绩里显示今天的概况，点开是独立窗口，可按时间和字段筛选、切换分组；不挡页面，可拖动，切页面不关、换方案关掉', async () => {
+it('计分板和看板：计分板从启动算起，清零不删记录，历史弹窗按时间段看；看板点开是独立窗口，可按时间和字段筛选、切换分组；不挡页面，可拖动，切页面不关、换方案关掉', async () => {
   const scheme = ui.getByLabel('当前方案', { exact: true });
   const before = await scheme.inputValue();
   await scheme.selectOption({ label: '子流程' });
@@ -1250,8 +1250,11 @@ it('看板：成绩里显示今天的概况，点开是独立窗口，可按时�
   }).toBe(true);
   // 四部分：没写放哪的按内容定，默认收起的排在最后
   expect(await ui.locator('aside:visible').last().getByRole('region').evaluateAll((l) => l.map((e) => e.getAttribute('aria-label')))).toEqual(['设置', '高级', '动态']);
-  expect(await ui.locator('aside:visible').first().getByRole('region').first().getAttribute('aria-label')).toBe('成绩');
-  await ui.getByRole('heading', { name: '成绩（今天）', exact: true }).waitFor();
+  expect(await ui.locator('aside:visible').first().getByRole('region').first().getAttribute('aria-label')).toBe('计分板');
+  // 启动前的记录不算进计分板
+  const score = () => ui.getByRole('table').first().getByRole('row').nth(1).getByRole('cell').allInnerTexts();
+  await expect.poll(score).toEqual(['0', '—', '0 / 0 / 0', '0']);
+  await ui.getByText(/启动开始/).waitFor();
   // 分析模式补不补细节的开关：改的是包的变量，存进方案
   const more = ui.getByRole('switch', { name: '补细节', exact: true });
   expect(await more.isChecked()).toBe(true);
@@ -1259,8 +1262,37 @@ it('看板：成绩里显示今天的概况，点开是独立窗口，可按时�
   await expect.poll(async () => JSON.stringify((await savedConfig()).variables.concat((await savedConfig()).packs as never))).toContain('"否"');
   await more.click();
   await expect.poll(() => more.isChecked()).toBe(true);
-  const today = () => ui.getByRole('table').first().getByRole('row').nth(1).innerText();
-  await expect.poll(today).toContain('1 / 1 / 2');
+  // 起点往前挪，看算进来的；重新载入界面起点不变，清零后从头算
+  await ui.evaluate(() => sessionStorage.setItem('scoreboard', JSON.stringify({ launched: Date.now() - 3600_000, cleared: {} })));
+  await ui.reload();
+  await goto('运行');
+  await expect.poll(score, { timeout: 15_000 }).toEqual(['+20', '50.0%', '1 / 1 / 0', '20']);
+  await ui.locator('aside:visible').first().screenshot({ path: shot('ui-scoreboard.png') });
+  await ui.getByRole('button', { name: '清零', exact: true }).click();
+  await expect.poll(score).toEqual(['0', '—', '0 / 0 / 0', '0']);
+  await ui.getByText(/清零开始/).waitFor();
+  // 历史弹窗不受清零影响：默认今天，可以换时间段、自己选起止
+  const layer = await layerPage(app);
+  await ui.getByRole('button', { name: '历史', exact: true }).click();
+  const past = layer.getByRole('dialog', { name: '历史成绩' });
+  const line = (table: number) => past.getByRole('table').nth(table).getByRole('row').nth(1).getByRole('cell').allInnerTexts();
+  await expect.poll(() => line(0)).toEqual(['+20', '50.0%', '1 / 1 / 0', '20']);
+  expect(await line(1)).toEqual(['+20', '50.0%', '1 / 1 / 0', '20']);
+  await past.getByRole('button', { name: '全部', exact: true }).click();
+  await expect.poll(() => line(0)).toEqual(['+120', '66.7%', '2 / 1 / 0', '30']);
+  expect(await past.getByRole('table').nth(1).getByRole('row').count()).toBe(3);
+  await layer.screenshot({ path: shot('ui-history.png') });
+  await past.getByRole('button', { name: '昨天', exact: true }).click();
+  await expect.poll(() => line(0)).toEqual(['0', '—', '0 / 0 / 0', '0']);
+  await past.getByRole('button', { name: '自定义', exact: true }).click();
+  await past.getByLabel('结束时间').fill('2020-01-01T00:00');
+  await past.getByText('结束时间要晚于开始时间').waitFor();
+  await past.getByLabel('开始时间').fill('2019-01-01T00:00');
+  await past.getByText('这段时间还没有。').waitFor();
+  await past.getByLabel('结束时间').fill('2099-01-01T00:00');
+  await expect.poll(() => line(0)).toEqual(['+120', '66.7%', '2 / 1 / 0', '30']);
+  await past.getByRole('button', { name: '关闭' }).click();
+  await expect.poll(() => past.count()).toBe(0);
   const open = async () => (await Promise.all([app.waitForEvent('window'), ui.getByRole('button', { name: '查看看板' }).click()]))[0];
   let win = await open();
   const board = win.getByRole('main', { name: '订单看板' });
@@ -1280,15 +1312,15 @@ it('看板：成绩里显示今天的概况，点开是独立窗口，可按时�
   const who = board.getByLabel('账号', { exact: true });
   const chosen = () => who.locator('option:checked').textContent();
   expect(await chosen()).toBe('我的账号');
-  // 只算当前账号的：换账号，成绩和看板跟着换
+  // 只算当前账号的：换账号，计分板和看板跟着换；清零也只清自己的
   const user = ui.getByLabel('当前账号', { exact: true });
   await user.selectOption({ label: '别的账号' });
-  await expect.poll(today, { timeout: 15_000 }).toContain('还没有');
-  await expect.poll(chosen).toBe('别的账号');
+  await expect.poll(chosen, { timeout: 15_000 }).toBe('别的账号');
   await expect.poll(() => tile('净输赢')).toBe('-1,000');
+  await ui.getByText(/启动开始/).waitFor();
   await user.selectOption({ label: '我的账号' });
-  await expect.poll(today, { timeout: 15_000 }).toContain('1 / 1 / 2');
-  await expect.poll(() => tile('净输赢')).toBe('+120');
+  await ui.getByText(/清零开始/).waitFor();
+  await expect.poll(() => tile('净输赢'), { timeout: 15_000 }).toBe('+120');
   await who.selectOption({ label: '全部账号' });
   await expect.poll(() => tile('净输赢')).toBe('-880');
   await who.selectOption({ label: '别的账号' });
