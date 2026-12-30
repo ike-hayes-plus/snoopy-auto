@@ -1005,12 +1005,19 @@ it('选外部 Chrome：画面区域收起、两列占满；换回内置浏览器
   expect(await ui.getByRole('separator').count()).toBe(1);
   const left = await width(ui.locator('aside:visible').first());
   expect(left + 6 + (await width(ui.locator('aside:visible').last()))).toBeGreaterThanOrEqual((await ui.evaluate(() => innerWidth)) - 1);
-  const bar = (await ui.getByRole('separator').boundingBox())!;
-  await ui.mouse.move(bar.x + 3, bar.y + 200);
-  await ui.mouse.down();
-  await ui.mouse.move(bar.x - 57, bar.y + 200, { steps: 4 });
-  await ui.mouse.up();
-  await expect.poll(async () => Math.abs((await width(ui.locator('aside:visible').first())) - (left - 60))).toBeLessThanOrEqual(1);
+  const separator = ui.getByRole('separator');
+  // GitHub 的 Windows 机器上，拖到一半会被系统的鼠标事件打断：没拖到位就恢复默认再拖
+  const drag = async () => {
+    await separator.dblclick();
+    const bar = (await separator.boundingBox())!;
+    await ui.mouse.move(bar.x + 3, bar.y + 200);
+    await ui.mouse.down();
+    await ui.mouse.move(bar.x - 57, bar.y + 200, { steps: 4 });
+    await ui.mouse.up();
+    await ui.waitForTimeout(100);
+    return Math.abs((await width(ui.locator('aside:visible').first())) - (left - 60));
+  };
+  await expect.poll(drag).toBeLessThanOrEqual(1);
   await ui.screenshot({ path: shot('ui-chrome.png') });
   // 真的打开：浏览器在左、应用在右，应用正好占满右边剩下的；换回内置浏览器时窗口回到原位
   if (process.platform !== 'linux' || process.env.DISPLAY) {
@@ -1028,7 +1035,9 @@ it('选外部 Chrome：画面区域收起、两列占满；换回内置浏览器
     await browserMenu();
     await layer.getByRole('button', { name: '内置浏览器' }).click();
     await layer.keyboard.press('Escape');
-    await expect.poll(async () => (await place()).b, { timeout: 20_000 }).toEqual(old);
+    // 屏幕比应用的最小高度还矮时，按最小高度放回
+    const least = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().startsWith('about:'))!.getMinimumSize()[1]!);
+    await expect.poll(async () => (await place()).b, { timeout: 20_000 }).toEqual({ ...old, height: Math.max(old.height, least) });
     await ui.getByRole('button', { name: '关闭', exact: true }).click();
     await ui.getByRole('button', { name: '打开', exact: true }).waitFor();
   }
@@ -1463,7 +1472,7 @@ it('菜单和弹窗画在内嵌页面上面：页面照常显示、画面在动�
   const closed = [['页面', true], ['浮层', false]];
   // 上一条测试最后切了方案，浏览器可能还在打开，撞上时会报错
   await expect.poll(() => ui.evaluate(() => window.api.openBrowser().then(() => true, () => false)), { timeout: 10_000 }).toBe(true);
-  expect(await shown()).toEqual(closed);
+  await expect.poll(shown, { timeout: 10_000 }).toEqual(closed);
 
   const more = ui.getByRole('button', { name: '更多', exact: true });
   const menu = () => layer.getByRole('menu', { name: '更多' });

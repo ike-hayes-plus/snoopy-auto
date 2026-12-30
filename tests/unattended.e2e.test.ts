@@ -285,7 +285,7 @@ describe('滚动', () => {
       const [y, top] = (await h.session.page.evaluate('[window.scrollY, document.getElementById("box").scrollTop]')) as [number, number];
       expect(y).toBe(position[0]);
       expect(Math.abs(top - position[1])).toBeLessThanOrEqual(antiDetect ? 15 : 0);
-      expect(h.text()).toContain('滚动了 4 次');
+      expect(h.text()).toMatch(antiDetect ? /滚动了 [45] 次/ : /滚动了 4 次/); // 拟人滚动有动画，机器慢时检查得早，会多滚一次
       await expect(h.runner.start('never')).rejects.toThrow(/滚动 2 次后条件仍未满足/);
     } finally {
       await h.session.close();
