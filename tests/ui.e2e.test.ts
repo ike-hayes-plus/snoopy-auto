@@ -1358,8 +1358,8 @@ it('计分板和看板：计分板从启动算起，清零不删记录，历史�
   await rank.getByText('乙桌：哪个方法高').waitFor();
   await rank.getByText('正在用').waitFor();
   await board.getByRole('button', { name: '快速', exact: true }).click();
-  // 表格每一行和排名里都有按钮
-  await rank.getByRole('button', { name: '去这桌 甲桌' }).waitFor();
+  // 按钮只在桌台表格里，排名只用来看
+  expect(await rank.getByRole('button').count()).toBe(0);
   await board.getByRole('table', { name: '桌台对照' }).getByRole('button', { name: '去这桌 甲桌' }).click();
   await board.getByText('刚离开甲桌，还去吗？').waitFor();
   await win.screenshot({ path: shot('ui-compare.png') });

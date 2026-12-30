@@ -73,15 +73,14 @@ const tone = (spec: Compare, c: CompareCell) => {
 };
 
 /** 排名：名称、胜率、最近的胜率、次数 */
-function Ranking({ spec, unit, list, mark, extra }: { spec: Compare; unit: string; list: Ranked[]; mark?: (r: Ranked) => string; extra?: (r: Ranked) => React.ReactNode }) {
+function Ranking({ spec, unit, list, mark }: { spec: Compare; unit: string; list: Ranked[]; mark?: (r: Ranked) => string }) {
   return (
-    <div role="table" className={cx('grid items-center gap-x-3 gap-y-1 whitespace-nowrap text-[12.5px] tabular-nums text-slate-300', extra ? 'grid-cols-[1fr_repeat(4,auto)]' : 'grid-cols-[1fr_repeat(3,auto)]')}>
+    <div role="table" className="grid grid-cols-[1fr_repeat(3,auto)] items-center gap-x-3 gap-y-1 whitespace-nowrap text-[12.5px] tabular-nums text-slate-300">
       <div role="row" className="contents text-[11.5px] text-slate-500">
         <span role="columnheader" />
         {[t('胜率', 'Win rate'), t(`最近 ${RECENT}`, `Last ${RECENT}`), t(`${unit}数`, 'Count')].map((x) => (
           <span key={x} role="columnheader" className="text-right">{x}</span>
         ))}
-        {extra && <span role="columnheader" />}
       </div>
       {list.map((r) => {
         const few = countOf(r.cell) < spec.few;
@@ -95,7 +94,6 @@ function Ranking({ spec, unit, list, mark, extra }: { spec: Compare; unit: strin
             <span role="cell" className={cx('text-right', tone(spec, r.cell))}>{rate(r.cell)}</span>
             <span role="cell" className={cx('text-right', few && 'text-slate-500')}>{countOf(r.cell) > RECENT ? rate(r.cell.recent) : '—'}</span>
             <span role="cell" className="text-right text-slate-500">{num(countOf(r.cell))}{few && t(' 太少', ' (few)')}</span>
-            {extra && <span role="cell">{extra(r)}</span>}
           </div>
         );
       })}
@@ -232,7 +230,7 @@ export function CompareBody({ packId, spec }: { packId: string; spec: Dashboard 
             spec={c}
             unit={spec.unit}
             list={sourcesOf(view, shown.key, c.few)}
-            {...(c.go && { extra: goTo })}
+            mark={(r) => (r.key === here?.key ? t('现在在这', 'You are here') : '')}
           />
         )}
       </section>
