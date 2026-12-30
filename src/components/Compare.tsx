@@ -157,6 +157,17 @@ export function CompareBody({ packId, spec }: { packId: string; spec: Dashboard 
       {text}
     </button>
   );
+  /** 去这个来源的按钮；已经在那的标出来 */
+  const goTo = (s: { key: string; name: string }) =>
+    s.key === here?.key ? (
+      <span className="text-[11px] text-blue-300">{t('现在在这', 'You are here')}</span>
+    ) : (
+      s.key.startsWith(c.go!.only) && (
+        <Button className="h-6 px-2 text-[12px]" disabled={busy} aria-label={`${c.go!.label} ${s.name}`} onClick={() => void go(s, false)}>
+          {c.go!.label}
+        </Button>
+      )
+    );
   return (
     <div className="min-h-0 flex-1 space-y-4 overflow-auto p-4 text-[12px]">
       {c.note && <p className="text-slate-400">{c.note}</p>}
@@ -168,6 +179,7 @@ export function CompareBody({ packId, spec }: { packId: string; spec: Dashboard 
               {view.plans.map((p) => (
                 <th key={p} scope="col" className="px-1 py-1.5 text-right font-normal">{name('plan', p, p)}</th>
               ))}
+              {c.go && <td />}
             </tr>
           </thead>
           <tbody>
@@ -189,10 +201,22 @@ export function CompareBody({ packId, spec }: { packId: string; spec: Dashboard 
                     </td>
                   );
                 })}
+                {c.go && <td className="px-2 py-1 text-right">{goTo(s)}</td>}
               </tr>
             ))}
           </tbody>
         </table>
+      </div>
+      <div aria-live="polite" className="text-[12.5px]">
+        {said?.confirm ? (
+          <div className="flex flex-wrap items-center gap-2 text-amber-300">
+            {said.confirm}
+            <Button className="h-6 px-2 text-[12px]" disabled={busy} onClick={() => void go(said.source, true)}>{t('还是去', 'Go anyway')}</Button>
+            <Button className="h-6 px-2 text-[12px]" onClick={() => setSaid(null)}>{t('不去了', 'Cancel')}</Button>
+          </div>
+        ) : (
+          said?.message && <p className={said.failed ? 'text-red-400' : 'text-blue-300'}>{said.message}</p>
+        )}
       </div>
       <p className="text-slate-500">
         {c.above !== undefined && t(`绿色：高于 ${c.above}%。`, `Green: above ${c.above}%. `)}
@@ -201,17 +225,6 @@ export function CompareBody({ packId, spec }: { packId: string; spec: Dashboard 
       </p>
       <section aria-label={t('排名', 'Ranking')} className="max-w-[560px] space-y-2">
         <h3 className="text-[13px] font-medium text-slate-200">{source ? t(`${source.name}：哪个${c.plan}高`, `${source.name}: best ${c.plan}`) : t(`${shown.key}：哪个${c.source}高`, `${shown.key}: best ${c.source}`)}</h3>
-        <div aria-live="polite" className="text-[12.5px]">
-          {said?.confirm ? (
-            <div className="flex flex-wrap items-center gap-2 text-amber-300">
-              {said.confirm}
-              <Button className="h-6 px-2 text-[12px]" disabled={busy} onClick={() => void go(said.source, true)}>{t('还是去', 'Go anyway')}</Button>
-              <Button className="h-6 px-2 text-[12px]" onClick={() => setSaid(null)}>{t('不去了', 'Cancel')}</Button>
-            </div>
-          ) : (
-            said?.message && <p className={said.failed ? 'text-red-400' : 'text-blue-300'}>{said.message}</p>
-          )}
-        </div>
         {source ? (
           <Ranking spec={c} unit={spec.unit} list={plansOf(source, c.few)} mark={(r) => (r.key === using ? t('正在用', 'In use') : '')} />
         ) : (
@@ -219,15 +232,7 @@ export function CompareBody({ packId, spec }: { packId: string; spec: Dashboard 
             spec={c}
             unit={spec.unit}
             list={sourcesOf(view, shown.key, c.few)}
-            mark={(r) => (r.key === here?.key ? t('现在在这', 'You are here') : '')}
-            {...(c.go && {
-              extra: (r: Ranked) =>
-                r.key !== here?.key && r.key.startsWith(c.go!.only) && (
-                  <Button className="h-6 px-2 text-[12px]" disabled={busy} aria-label={`${c.go!.label} ${r.name}`} onClick={() => void go(r, false)}>
-                    {c.go!.label}
-                  </Button>
-                ),
-            })}
+            {...(c.go && { extra: goTo })}
           />
         )}
       </section>

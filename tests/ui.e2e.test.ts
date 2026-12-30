@@ -1348,7 +1348,7 @@ it('计分板和看板：计分板从启动算起，清零不删记录，历史�
   // 对照表：没在桌上先看正在用的方法；点桌名、方法名换方向；去这桌先问再去
   await board.getByRole('button', { name: '桌台对照', exact: true }).click();
   const cells = (name: string | RegExp) => board.getByRole('table', { name }).getByRole('row').evaluateAll((l) => l.map((r) => [...r.querySelectorAll('th,td')].map((c) => c.textContent).join(' ')));
-  await expect.poll(() => cells('桌台对照')).toEqual(['桌台 快速 完整', '甲桌 100.0%2 0.0%2', '丙桌 0.0%1 100.0%1', '乙桌 0.0%1 100.0%1']);
+  await expect.poll(() => cells('桌台对照')).toEqual(['桌台 快速 完整 ', '甲桌 100.0%2 0.0%2 去这桌', '丙桌 0.0%1 100.0%1 去这桌', '乙桌 0.0%1 100.0%1 去这桌']);
   const rank = board.getByRole('region', { name: '排名' });
   await rank.getByText(/^(快速|完整)：哪个桌台高$/).waitFor(); // 正在用哪种，看前面的用例改成了什么
   await board.getByRole('button', { name: '快速', exact: true }).click();
@@ -1358,11 +1358,13 @@ it('计分板和看板：计分板从启动算起，清零不删记录，历史�
   await rank.getByText('乙桌：哪个方法高').waitFor();
   await rank.getByText('正在用').waitFor();
   await board.getByRole('button', { name: '快速', exact: true }).click();
-  await rank.getByRole('button', { name: '去这桌 甲桌' }).click();
-  await rank.getByText('刚离开甲桌，还去吗？').waitFor();
+  // 表格每一行和排名里都有按钮
+  await rank.getByRole('button', { name: '去这桌 甲桌' }).waitFor();
+  await board.getByRole('table', { name: '桌台对照' }).getByRole('button', { name: '去这桌 甲桌' }).click();
+  await board.getByText('刚离开甲桌，还去吗？').waitFor();
   await win.screenshot({ path: shot('ui-compare.png') });
-  await rank.getByRole('button', { name: '还是去' }).click();
-  await rank.getByText('去甲桌，流程没在跑').waitFor();
+  await board.getByRole('button', { name: '还是去' }).click();
+  await board.getByText('去甲桌，流程没在跑').waitFor();
   await board.getByRole('button', { name: '模拟', exact: true }).click();
   await expect.poll(() => tile('净输赢')).toBe('+120');
   await ui.getByRole('region', { name: '这桌的胜率' }).getByText('进了以后显示').waitFor();
