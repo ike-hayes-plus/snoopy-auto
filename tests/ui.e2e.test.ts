@@ -45,6 +45,9 @@ beforeAll(async () => {
       scripts: [
         { id: 'fast', name: '模式·快速', timing: 'library', code: '// 库「模式·快速」：最多等 {超时} 秒。\n// 参数：快速·超时\nexports.x = 1;' },
         { id: 'full', name: '模式·完整', timing: 'library', code: '// 库「模式·完整」：每一步都核对。\nexports.x = 1;' },
+        // 每一单两种方法都算：快速看输赢，完整反着来
+        { id: 'tables', name: '读对照', timing: 'compute', code: 'return data.rows.filter((r) => r.net).map((r) => ({ id: r.id, source: r.plan, name: r.plan + "桌", at: r.at, won: { 快速: r.net > 0, 完整: r.net < 0 } }))' },
+        { id: 'go', name: '去', timing: 'compute', code: 'const i = data.input; return i.confirmed ? { message: "去" + i.name + (i.running ? "" : "，流程没在跑") } : { confirm: "刚离开" + i.name + "，还去吗？" }' },
       ],
       variables: [
         { id: 'mode', name: '模式', kind: 'library', prefix: '模式·', value: '模式·快速', description: '选一个模式' },
@@ -65,6 +68,7 @@ beforeAll(async () => {
           filters: [{ field: 'plan', label: '方案' }],
           groups: [{ label: '按方案', field: 'plan' }],
           columns: [{ label: '方案', field: 'plan' }, { label: '输赢', field: 'net', format: 'signed' }, { label: '理由', field: 'why', missing: '照常' }],
+          compare: { label: '桌台对照', source: '桌台', plan: '方法', read: 'tables', fields: ['plan', 'at', 'net'], few: 2, above: 60, using: '模式', current: { title: '这桌的胜率', data: '桌', key: ['id'], name: 'name' }, go: { label: '去这桌', run: 'go' } },
         },
         sections: [{ title: '设置', controls: ['模式', '深度', '不要的', '本金', '上限'] }, { title: '高级', controls: ['少用'], collapsed: true }, { title: '细节', area: 'status', collapsed: false, readouts: [{ label: '细节数据', data: '没有的' }] }, ...Array.from({ length: 40 }, (_, i) => ({ title: `占位 ${i}` }))],
         actions: [{ label: '改回五秒', setVariable: { name: '快速·超时', value: '5' } }],
@@ -1341,6 +1345,27 @@ it('计分板和看板：计分板从启动算起，清零不删记录，历史�
   await expect.poll(() => tile('净输赢')).toBe('-1,000');
   await who.selectOption({ label: '我的账号' });
   await expect.poll(() => tile('净输赢')).toBe('+120');
+  // 对照表：没在桌上先看正在用的方法；点桌名、方法名换方向；去这桌先问再去
+  await board.getByRole('button', { name: '桌台对照', exact: true }).click();
+  const cells = (name: string | RegExp) => board.getByRole('table', { name }).getByRole('row').evaluateAll((l) => l.map((r) => [...r.querySelectorAll('th,td')].map((c) => c.textContent).join(' ')));
+  await expect.poll(() => cells('桌台对照')).toEqual(['桌台 快速 完整', '甲桌 100.0%2 0.0%2', '丙桌 0.0%1 100.0%1', '乙桌 0.0%1 100.0%1']);
+  const rank = board.getByRole('region', { name: '排名' });
+  await rank.getByText(/^(快速|完整)：哪个桌台高$/).waitFor(); // 正在用哪种，看前面的用例改成了什么
+  await board.getByRole('button', { name: '快速', exact: true }).click();
+  await rank.getByText('快速：哪个桌台高').waitFor();
+  expect((await rank.getByRole('rowheader').allInnerTexts())[0]).toBe('甲桌');
+  await board.getByRole('button', { name: '乙桌', exact: true }).click();
+  await rank.getByText('乙桌：哪个方法高').waitFor();
+  await rank.getByText('正在用').waitFor();
+  await board.getByRole('button', { name: '快速', exact: true }).click();
+  await rank.getByRole('button', { name: '去这桌 甲桌' }).click();
+  await rank.getByText('刚离开甲桌，还去吗？').waitFor();
+  await win.screenshot({ path: shot('ui-compare.png') });
+  await rank.getByRole('button', { name: '还是去' }).click();
+  await rank.getByText('去甲桌，流程没在跑').waitFor();
+  await board.getByRole('button', { name: '模拟', exact: true }).click();
+  await expect.poll(() => tile('净输赢')).toBe('+120');
+  await ui.getByRole('region', { name: '这桌的胜率' }).getByText('进了以后显示').waitFor();
   // 样式也带过去了；窗口能移动、能缩放，页面照常显示
   expect(await board.evaluate((el) => getComputedStyle(el).display)).toBe('flex');
   const native = await app.browserWindow(win);
@@ -1373,7 +1398,7 @@ it('计分板和看板：计分板从启动算起，清零不删记录，历史�
   await scheme.selectOption(before);
   await expect.poll(() => win.isClosed()).toBe(true);
   await expect.poll(() => scheme.inputValue()).toBe(before);
-});
+}, 60_000);
 
 it('菜单和弹窗画在内嵌页面上面：页面照常显示、画面在动，开关马上看到效果；按 Esc、点外面关闭；窗口变大小、界面重新载入后也一样', async () => {
   let layer = await layerPage(app);

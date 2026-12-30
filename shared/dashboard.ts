@@ -3,6 +3,7 @@
  * 参与与没参与的条数、赢输、累计曲线、实际与预期之差、分组对比和最近明细。在主进程计算。
  */
 import { z } from 'zod';
+import { CompareSchema } from './compare';
 import { getPath } from './data-match';
 import { valueKey } from './dataset-stats';
 import { t } from './i18n';
@@ -56,6 +57,8 @@ export const DashboardSchema = z.object({
     .default([]),
   /** 明细的列；field 可以是点分路径。items 不为空时取这些子字段连起来：字段是数组时取每一项的，是对象时如「88 / 42」（format 为 number 时取整、加千分位）。missing 为取不到值时显示的文字 */
   columns: z.array(z.object({ label: z.string(), field: z.string(), items: z.array(z.string()).default([]), format: z.enum(['text', 'time', 'number', 'signed']).default('text'), missing: z.string().default('') })).default([]),
+  /** 对照表：每个来源上每个方案押中多少，见 shared/compare.ts */
+  compare: CompareSchema.optional(),
 });
 export type Dashboard = z.infer<typeof DashboardSchema>;
 

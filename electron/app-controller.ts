@@ -10,11 +10,13 @@ import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { basename, join, relative, isAbsolute } from 'node:path';
 import { app, dialog, Notification, powerSaveBlocker, screen, session, shell, WebContentsView, BrowserWindow } from 'electron';
 import { DATASET_SRC_FIELD, type BrowserState, type DataEntryView, type DatasetInfo, type LoadConfigResult, type LogEntry, type LogLevel, type RunnerState, type ViewArea, type ViewZoom, type WorkspaceState } from '../shared/ipc';
+import { CompareItemSchema, compareView, GoResultSchema, hereOf, type Compare, type CompareItem, type CompareView, type GoInput, type GoResult, type Here } from '../shared/compare';
 import { dashboardStats, type Dashboard, type DashboardQuery, type DashboardStats } from '../shared/dashboard';
 import type { ResearchQuery, ResearchState, ResearchView } from '../shared/research';
 import { datasetStats, type DatasetStats, type StatsQuery } from '../shared/dataset-stats';
 import { fitPage } from '../shared/page-fit';
-import { blockingIssues, callTree, composeConfig, datasetOwners, packOf, researchOf, retargetPack, type Composition } from '../shared/packs';
+import { z } from 'zod';
+import { blockingIssues, callTree, composeConfig, datasetOwners, packOf, prefixed, researchOf, retargetPack, type Composition } from '../shared/packs';
 import type { ComponentStatuses, OverlayEvent, PickMode } from '../shared/overlay';
 import { acceptedClientHints, clientHintHeaders, sendsClientHints, type BrowserIdentity } from '../shared/devices';
 import { activeProxy, proxyLabel, regionOf, resolveNetwork, type ExitInfo, type NetworkPlan, type ProxyConfig, type Region } from '../shared/network';
@@ -66,6 +68,8 @@ export interface ControllerEvents {
 }
 
 const DATA_PUSH_MS = 200;
+/** 对照表一次读多少条记录 */
+const COMPARE_BATCH = 2000;
 /** 包的更新检查：启动后稍等一次，之后每 6 小时 */
 const FIRST_PACK_CHECK_MS = 20_000;
 const PACK_CHECK_EVERY_MS = 6 * 3600_000;
@@ -150,6 +154,9 @@ export class AppController {
   private readonly researchHost = new ComputeHost({ getData: () => null, getDatasets: () => null, log: (...e) => this.log(...e) });
   private readonly reportHost = new ReportHost();
   private researchSync: Promise<void> = Promise.resolve();
+  /** 对照表：读过的记录留着，下次只读新增和改过的；version 为脚本与变量，变了全部重读 */
+  private compared: { version: string; items: Map<string, { up: number; item: CompareItem | null }> } = { version: '', items: new Map() };
+  private comparing: Promise<unknown> = Promise.resolve();
   private autoCompute: AutoCompute | null = null;
   private research: { key: string; store: ResearchStore } | null = null;
   /** 分析模式：在隐藏页面里收集，和流程同时进行 */
@@ -386,6 +393,59 @@ export class AppController {
 
   dashboardStats(spec: Dashboard, query: DashboardQuery): DashboardStats {
     return dashboardStats(this.datasets.rows(spec.dataset, MAX_DATASET_ROWS).map((r) => r.row), spec, query);
+  }
+
+  private compareSpec(packId: string): { dataset: string; compare: Compare; script(id: string): UserScript } {
+    const spec = this.composition().packs.find((u) => u.pack.id === packId)?.pack.panel?.dashboard;
+    if (!spec?.compare) throw new Error(t('这个包没有声明对照表', 'This pack does not declare a comparison'));
+    const scripts = this.effectiveConfig().scripts;
+    return {
+      dataset: spec.dataset,
+      compare: spec.compare,
+      script: (id) => {
+        const s = scripts.find((x) => x.id === (packOf(id) ? id : prefixed(packId, id)));
+        if (!s) throw new Error(t(`对照表用的脚本不存在（${id}）`, `A script used by the comparison does not exist (${id})`));
+        return s;
+      },
+    };
+  }
+
+  /** 对照表。一次一个：同时来的等前一个读完，就不用重复读 */
+  compare(packId: string): Promise<CompareView> {
+    const next = this.comparing.catch(() => undefined).then(async () => {
+      const { dataset, compare, script } = this.compareSpec(packId);
+      const job = computeJob({ config: this.effectiveConfig(), data: null, observing: () => true }, script(compare.read));
+      const version = createHash('sha1').update(JSON.stringify([packId, dataset, compare.fields, job.code, job.libs, job.vars])).digest('hex');
+      if (this.compared.version !== version) this.compared = { version, items: new Map() };
+      const { items } = this.compared;
+      const rows = this.datasets.rows(dataset, MAX_DATASET_ROWS);
+      const todo = rows.filter((r) => items.get(r.id)?.up !== r.up);
+      for (let i = 0; i < todo.length; i += COMPARE_BATCH) {
+        const batch = todo.slice(i, i + COMPARE_BATCH);
+        const given = batch.map((r) => ({ ...Object.fromEntries(compare.fields.map((f) => [f, r.row[f]])), id: r.id }));
+        const read = z.array(CompareItemSchema.extend({ id: z.string() })).parse(await this.researchHost.run({ ...job, data: { rows: given }, account: '' }, 60_000));
+        const by = new Map(read.map(({ id, ...item }) => [id, item]));
+        for (const r of batch) items.set(r.id, { up: r.up, item: by.get(r.id) ?? null });
+      }
+      return compareView(rows.flatMap((r) => items.get(r.id)?.item ?? []));
+    });
+    this.comparing = next;
+    return next;
+  }
+
+  compareHere(packId: string): Here | null {
+    const { compare } = this.compareSpec(packId);
+    return compare.current ? hereOf(compare, this.runtimeData?.get(compare.current.data)?.value) : null;
+  }
+
+  /** 对照表里去某个来源：由包的脚本记下要去哪，流程照着走；这里不启动流程 */
+  async compareGo(packId: string, input: GoInput): Promise<GoResult> {
+    const { compare, script } = this.compareSpec(packId);
+    if (!compare.go) throw new Error(t('这个包没有声明这个按钮', 'This pack does not declare this button'));
+    const cfg = this.effectiveConfig();
+    const job = computeJob({ config: cfg, data: this.runtimeData, observing: () => cfg.observeMode }, script(compare.go.run));
+    const running = this.runner.getState().status !== 'idle';
+    return GoResultSchema.parse(await this.computeHost.run({ ...job, data: { ...job.data, input: { ...input, running } }, account: this.accountName }, 20_000));
   }
 
   /** 合并推送数据集变化到界面 */

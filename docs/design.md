@@ -340,7 +340,9 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
 
 ```
 Panel = { title,
-          dashboard?: { dataset, value, amount, account?（记着账号的字段，默认只统计当前账号）, decided?（分出输赢的投入合计的叫法）, expected?, variance?, time?, bonus?, reason?, split, filters?, latestNames?（按编号统一前后不同的叫法）, groups?（可按两边相差的倍数分段）, columns?（field 可为点分路径，items 取子字段连成一格，missing 为取不到值时的文字）, title?, note?, unit?, acted? },
+          dashboard?: { dataset, value, amount, account?（记着账号的字段，默认只统计当前账号）, decided?（分出输赢的投入合计的叫法）, expected?, variance?, time?, bonus?, reason?, split, filters?, latestNames?（按编号统一前后不同的叫法）, groups?（可按两边相差的倍数分段）, columns?（field 可为点分路径，items 取子字段连成一格，missing 为取不到值时的文字）, title?, note?, unit?, acted?,
+                        compare?: { label, source, plan（来源、方案的叫法，如桌台、策略）, note?, read: 计算脚本, fields: [记录里要给脚本的字段], few?, above?, below?,
+                                    current?: { title, data: 运行数据名, key: [字段], name, gone?: { field, value } }, using?: 选库变量名, go?: { label, run: 计算脚本, only?: 来源编号的开头 } } },
           sections: [{ title, area?: status | params | result | advanced, summary?: { data, text: '{字段} · {字段}', empty? }, collapsed?, controls?: [变量名],
                        readouts?: [{ label, data: 运行数据名, fields: [字段路径], big?: 大字显示, grid?: 多列显示, tile?: 短值排成一行, signed?: 输赢上色, bare?: 不带字段名, when?: 这个字段为真才显示 }],
                        paramsOf?: 选库变量名,
@@ -350,6 +352,7 @@ Panel = { title,
 
 - 看板和计分板（`shared/dashboard.ts`、`Dashboard.tsx`、`Scoreboard.tsx`）：包只声明数据集的哪些字段是输赢、投入、预期、时间，统计由工具在主进程对全部记录算。运行页的「计分板」是当前账号从程序启动或上次清零到现在的，不另外计数，只记起点（每个账号各一个，存在 sessionStorage，退出就没了），清零就是把起点改成现在；一条记录按它的时间归属，清零时还没结算的那条不算进来。「历史」弹窗看某一段时间的合计和按天的，可以自己选起止，按住标题能拖开。点「查看看板」是独立窗口（可拖动、缩放，开着时内嵌页面照常显示，换方案时关掉）：筛选、汇总、实际与预期的累计曲线、分组对比、没参与的理由、最近明细（可只看参与的或没参与的）。`split` 的各个值（如模拟与实盘）永远分开统计。`bonus` 是输赢以外的所得（如返利），单独列出，也列出合计。
   - 胜率旁边的涨跌箭头（`shared/trend.ts`、`TrendMark.tsx`）：自己的记录比最近 10 次和再前 10 次，连赢连输 5 次也算大涨大跌；「分析」比近 1 小时和它前面那段，由各时段的成绩相减得出，不另外查库。只说明刚过去的变化，不当作预测。
+  - 对照表（`shared/compare.ts`、`Compare.tsx`）：每个来源（如一张桌）上每个方案（如一种策略）押中多少。包的 `read` 脚本把记录变成 `{ id, source, name, at, won: { 方案: 押中没有 } }`，计数、最近 200 次、排名由工具做；主进程记着读过的记录，只读新增和改过的，脚本或变量变了全部重读。看板里点来源名、方案名看两个方向的排名，运行页只看现在这个来源的。`go` 脚本收到 `data.input = { source, name, confirmed, running }`，返回 `{ message }` 或 `{ confirm }`（先问用户，确认后再来一次）；工具不启动流程，去哪、怎么去由包决定。
 - 分析模式（`shared/research.ts`、`core/research/`、`ResearchBody.tsx`）：包用 `research` 声明从哪些 WebSocket 消息取数据、怎么解析、怎么判断在不在收集的页面、怎么走一遍页面、怎么评分。只读旁听（Playwright 的 `websocket` 事件，不包页面的 WebSocket、不发消息）。
   - 在单独的隐藏页面里收集，和流程同时进行。地址由包的 `link` 脚本从主页面取，用同一个登录会话直接打开（`BrowserSession.openSide`，与主页面共用一条调试连接，身份一致）；不注入包的页面脚本，免得它们改写运行数据。主页面还没进去时：流程在跑就等，没有流程在跑就运行方案当前的流程，一进去立刻停，这一段一律按观察模式执行（`forceObserve`）。隐藏页面一打开主页面就失效的，关掉它，流程结束前不再收集。主页面换账号、崩溃恢复、关闭时隐藏页面一起关，开关还开着就重新打开。
   - 消息里没有的细节可以另由 `research.details` 补：`read` 脚本每次看十几秒，`detailMs` 后再看；面板没开时另开一个隐藏页面真实点击 `open`（页面不认脚本的 click()；面板开着时它所在的页面不再推送大厅消息，不能和收集的共用）。打开后整页隐藏、不画出来（实测总 CPU 从约 120% 降到约 70%，内存里的数据照样更新）。主页面开着面板就读主页面的，不抢，自己开的关掉。`ResearchStore.detail` 只填已有条目空着的字段，不新增条目；没对上的留 10 分钟等条目到。`details.when` 指定的变量做开关，显示在「成绩」里，随时生效。

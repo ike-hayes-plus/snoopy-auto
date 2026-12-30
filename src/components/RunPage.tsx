@@ -4,6 +4,7 @@ import { t } from '../../shared/i18n';
 import type { ColumnLayout } from '../lib/column-widths';
 import { useStore } from '../store';
 import { Columns } from './Columns';
+import { CurrentRates } from './Compare';
 import { ScoreCard } from './Scoreboard';
 import { Feed } from './run/Feed';
 import { PanelActions, PanelSections } from './run/PanelCards';
@@ -14,13 +15,15 @@ export function RunPage({ hidden, layout }: { hidden: boolean; layout: ColumnLay
   const panels = composition.packs.flatMap(({ pack }) => (pack.panel ? [{ id: pack.id, name: pack.panel.title || pack.name || pack.id, panel: pack.panel }] : []));
   const [selected, setSelected] = useState<string | null>(null);
   const current = panels.find((p) => p.id === selected) ?? panels[0];
+  const board = current?.panel.dashboard;
   return (
     <Columns
       hidden={hidden}
       layout={layout}
       left={
         <div key={current?.id} className="min-h-0 flex-1 space-y-2.5 overflow-y-auto p-3">
-          <ScoreCard packId={current?.id} spec={current?.panel.dashboard} />
+          <ScoreCard packId={current?.id} spec={board} />
+          {current && board?.compare && <CurrentRates packId={current.id} spec={{ ...board, compare: board.compare }} />}
           {current && <PanelSections panel={current.panel} area="status" />}
           {current && <PanelSections panel={current.panel} area="result" />}
         </div>

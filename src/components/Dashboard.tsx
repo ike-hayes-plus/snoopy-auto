@@ -11,6 +11,7 @@ import { useCurrentAccount } from '../lib/use-account';
 import { researchOf } from '../../shared/packs';
 import { useStore } from '../store';
 import { Curve, Tile } from './DatasetStatsView';
+import { CompareBody } from './Compare';
 import { ResearchBody } from './ResearchBody';
 import { RecentTrend } from './TrendMark';
 import { Button, cx, Segmented, Select } from './ui';
@@ -64,15 +65,17 @@ export const titleOf = (spec: Dashboard) => spec.title || t('看板', 'Dashboard
 
 /** 分析数据的来源选项（不是记录里的分栏值，用空串区分） */
 const RESEARCH = '';
+/** 对照表的选项，同样不是记录里的值 */
+const COMPARE = '\u0000compare';
 
 /** 看板窗口的内容：画进 openDashboard 打开的窗口里 */
 export function DashboardWindow({ packId, win }: { packId: string; win: Window }) {
   const { composition } = useStore();
   const spec = composition.packs.find((u) => u.pack.id === packId)?.pack.panel?.dashboard;
-  return spec ? createPortal(<DashboardView spec={spec} research={researchOf(composition.packs)} />, win.document.body) : null;
+  return spec ? createPortal(<DashboardView packId={packId} spec={spec} research={researchOf(composition.packs)} />, win.document.body) : null;
 }
 
-function DashboardView({ spec, research }: { spec: Dashboard; research: Research | null }) {
+function DashboardView({ packId, spec, research }: { packId: string; spec: Dashboard; research: Research | null }) {
   const [split, setSplit] = useState(spec.split.values[0]!);
   const [range, setRange] = useState<Range>('all');
   const [filters, setFilters] = useState<Record<string, string>>({});
@@ -82,7 +85,8 @@ function DashboardView({ spec, research }: { spec: Dashboard; research: Research
   const tabs = [...(spec.time ? [t('按天', 'By day')] : []), ...spec.groups.map((g) => g.label)];
   const [tab, setTab] = useState(0);
   const [show, setShow] = useState<NonNullable<DashboardQuery['show']>>('all');
-  const { stats: s, error } = useDashboard(spec, split || spec.split.values[0]!, range, account, filters, show);
+  const own = split !== RESEARCH && split !== COMPARE;
+  const { stats: s, error } = useDashboard(spec, own ? split : spec.split.values[0]!, range, account, filters, show);
 
   const acted = spec.acted || t('参与', 'Acted');
   const unit = spec.unit || t('条', ' records');
@@ -91,15 +95,15 @@ function DashboardView({ spec, research }: { spec: Dashboard; research: Research
   return (
     <main aria-label={titleOf(spec)} className="flex h-full flex-col bg-panel">
       <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-2.5">
-        <Segmented value={split} onChange={setSplit} options={[...spec.split.values.map((v) => ({ value: v, label: v })), ...(research ? [{ value: RESEARCH, label: t('分析', 'Analysis') }] : [])]} />
-        {(spec.time || split === RESEARCH) && (
+        <Segmented value={split} onChange={setSplit} options={[...spec.split.values.map((v) => ({ value: v, label: v })), ...(research ? [{ value: RESEARCH, label: t('分析', 'Analysis') }] : []), ...(spec.compare ? [{ value: COMPARE, label: spec.compare.label }] : [])]} />
+        {(own ? spec.time : split === RESEARCH) && (
           <Select aria-label={t('时间范围', 'Time range')} className="w-28" value={range} onChange={(e) => setRange(e.target.value as Range)}>
             {RANGES.map((r) => (
               <option key={r} value={r}>{rangeLabel(r)}</option>
             ))}
           </Select>
         )}
-        {split !== RESEARCH && spec.account && (
+        {own && spec.account && (
           <Select aria-label={t('账号', 'Account')} className="w-40" value={account} onChange={(e) => setPicked(e.target.value)}>
             <option value="">{t('全部账号', 'All accounts')}</option>
             {[...new Set([current, account, ...(s?.accounts ?? [])])].filter(Boolean).map((v) => (
@@ -107,7 +111,7 @@ function DashboardView({ spec, research }: { spec: Dashboard; research: Research
             ))}
           </Select>
         )}
-        {split !== RESEARCH && spec.filters.map((f) => {
+        {own && spec.filters.map((f) => {
           const chosen = filters[f.field] ?? '';
           const options = s?.options[f.field] ?? [];
           return (
@@ -121,7 +125,7 @@ function DashboardView({ spec, research }: { spec: Dashboard; research: Research
           );
         })}
       </div>
-      {split === RESEARCH && research ? <ResearchBody spec={research} since={sinceOf(range)} periods={RANGES.filter((r) => r !== 'today' && r !== '30d').map((r) => ({ label: rangeLabel(r), since: sinceOf(r) }))} /> : <div className="min-h-0 flex-1 space-y-5 overflow-auto p-4 text-[12px]">
+      {split === RESEARCH && research ? <ResearchBody spec={research} since={sinceOf(range)} periods={RANGES.filter((r) => r !== 'today' && r !== '30d').map((r) => ({ label: rangeLabel(r), since: sinceOf(r) }))} /> : split === COMPARE && spec.compare ? <CompareBody packId={packId} spec={{ ...spec, compare: spec.compare }} /> : <div className="min-h-0 flex-1 space-y-5 overflow-auto p-4 text-[12px]">
         {spec.note && <p className="text-slate-400">{spec.note}</p>}
         {error && <p className="text-red-400">{error}</p>}
         {s && (

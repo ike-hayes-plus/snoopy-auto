@@ -8,6 +8,7 @@ import { lang, t } from '../shared/i18n';
 import type { Layer } from './layer';
 import type { AppController } from './app-controller';
 import type { Updater } from './updater';
+import { GoInputSchema } from '../shared/compare';
 import { DashboardQuerySchema, DashboardSchema } from '../shared/dashboard';
 import { ResearchQuerySchema } from '../shared/research';
 import { StatsQuerySchema } from '../shared/dataset-stats';
@@ -74,6 +75,9 @@ export function registerIpc(win: BrowserWindow, layer: Layer, ctl: AppController
     ctl.datasetStats(z.string().parse(name), StatsQuerySchema.parse(query)),
   );
   handle(IPC.dashboardStats, (spec: unknown, query: unknown) => ctl.dashboardStats(DashboardSchema.parse(spec), DashboardQuerySchema.parse(query)));
+  handle(IPC.compare, (packId: unknown) => ctl.compare(String(packId)));
+  handle(IPC.compareHere, (packId: unknown) => ctl.compareHere(String(packId)));
+  handle(IPC.compareGo, (packId: unknown, input: unknown) => ctl.compareGo(String(packId), GoInputSchema.parse(input)));
   handle(IPC.setResearch, (on: unknown) => ctl.setResearch(z.boolean().parse(on)));
   handle(IPC.getResearchState, () => ctl.analysis.view());
   handle(IPC.researchView, (query: unknown) => ctl.researchView(ResearchQuerySchema.parse(query)));

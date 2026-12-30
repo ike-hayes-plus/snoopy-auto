@@ -677,6 +677,118 @@
                         "field"
                       ]
                     }
+                  },
+                  "compare": {
+                    "type": "object",
+                    "properties": {
+                      "label": {
+                        "type": "string"
+                      },
+                      "source": {
+                        "type": "string"
+                      },
+                      "plan": {
+                        "type": "string"
+                      },
+                      "note": {
+                        "default": "",
+                        "type": "string"
+                      },
+                      "read": {
+                        "type": "string"
+                      },
+                      "fields": {
+                        "minItems": 1,
+                        "type": "array",
+                        "items": {
+                          "$ref": "#/$defs/__schema32"
+                        }
+                      },
+                      "few": {
+                        "default": 200,
+                        "type": "integer",
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "above": {
+                        "type": "number"
+                      },
+                      "below": {
+                        "type": "number"
+                      },
+                      "current": {
+                        "type": "object",
+                        "properties": {
+                          "title": {
+                            "type": "string"
+                          },
+                          "data": {
+                            "type": "string"
+                          },
+                          "key": {
+                            "minItems": 1,
+                            "type": "array",
+                            "items": {
+                              "$ref": "#/$defs/__schema33"
+                            }
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "gone": {
+                            "type": "object",
+                            "properties": {
+                              "field": {
+                                "type": "string"
+                              },
+                              "value": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "field",
+                              "value"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "title",
+                          "data",
+                          "key",
+                          "name"
+                        ]
+                      },
+                      "using": {
+                        "default": "",
+                        "type": "string"
+                      },
+                      "go": {
+                        "type": "object",
+                        "properties": {
+                          "label": {
+                            "type": "string"
+                          },
+                          "run": {
+                            "type": "string"
+                          },
+                          "only": {
+                            "default": "",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "label",
+                          "run"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "label",
+                      "source",
+                      "plan",
+                      "read",
+                      "fields"
+                    ]
                   }
                 },
                 "required": [
@@ -920,7 +1032,7 @@
                 "maxItems": 20,
                 "type": "array",
                 "items": {
-                  "$ref": "#/$defs/__schema32"
+                  "$ref": "#/$defs/__schema34"
                 }
               },
               "parse": {
@@ -1015,7 +1127,7 @@
                     },
                     "match": {
                       "default": "",
-                      "$ref": "#/$defs/__schema33"
+                      "$ref": "#/$defs/__schema35"
                     },
                     "base": {
                       "default": false,
@@ -3002,10 +3114,16 @@
       "type": "number"
     },
     "__schema32": {
+      "type": "string"
+    },
+    "__schema33": {
+      "type": "string"
+    },
+    "__schema34": {
       "type": "string",
       "pattern": "^[a-z][a-z0-9_]{0,39}$"
     },
-    "__schema33": {
+    "__schema35": {
       "type": "string"
     }
   }

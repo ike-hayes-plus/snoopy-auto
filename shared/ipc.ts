@@ -1,6 +1,7 @@
 /**
  * 主进程 ↔ 渲染进程契约。preload 按此暴露 window.api。
  */
+import type { CompareView, GoInput, GoResult, Here } from './compare';
 import type { Dashboard, DashboardQuery, DashboardStats } from './dashboard';
 import type { DatasetStats, StatsQuery } from './dataset-stats';
 import type { ComponentStatuses, OverlayEvent, PickMode } from './overlay';
@@ -227,6 +228,12 @@ export interface AppApi {
   datasetStats(name: string, query: StatsQuery): Promise<DatasetStats>;
   /** 按包声明的看板对数据集全部记录计算 */
   dashboardStats(spec: Dashboard, query: DashboardQuery): Promise<DashboardStats>;
+  /** 包的看板声明的对照表 */
+  compare(packId: string): Promise<CompareView>;
+  /** 现在在对照表的哪个来源上；运行数据的预览会截断，所以由主进程取 */
+  compareHere(packId: string): Promise<Here | null>;
+  /** 对照表里去某个来源的按钮 */
+  compareGo(packId: string, input: GoInput): Promise<GoResult>;
   /** 分析模式：打开后在隐藏页面里收集数据，可以同时运行流程 */
   setResearch(on: boolean): Promise<void>;
   getResearchState(): Promise<ResearchState>;
@@ -327,6 +334,9 @@ export const IPC = {
   datasetRows: 'dataset:rows',
   datasetStats: 'dataset:stats',
   dashboardStats: 'dataset:dashboard',
+  compare: 'dataset:compare',
+  compareHere: 'dataset:compare-here',
+  compareGo: 'dataset:compare-go',
   setResearch: 'research:set',
   getResearchState: 'research:state',
   researchView: 'research:view',
