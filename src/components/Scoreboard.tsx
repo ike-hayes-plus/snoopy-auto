@@ -110,8 +110,8 @@ function HistoryDialog({ spec, account, onClose }: { spec: Dashboard; account: s
   const range = period === 'yesterday' ? { since: midnight(1), until: midnight() } : period === 'custom' ? { since, until } : period;
   const title = [t('历史成绩', 'Past results'), account].filter(Boolean).join(' · ');
   return (
-    <Modal label={t('历史成绩', 'Past results')} onClose={onClose} className="max-h-full max-w-[560px]">
-      <div className="flex items-center gap-2 border-b border-line px-4 py-3">
+    <Modal label={t('历史成绩', 'Past results')} onClose={onClose} draggable className="max-h-full max-w-[560px]">
+      <div data-drag className="flex cursor-move select-none items-center gap-2 border-b border-line px-4 py-3">
         <h2 className="min-w-0 flex-1 truncate text-[15px] font-semibold text-slate-100">{title}</h2>
         <IconButton title={t('关闭', 'Close')} onClick={onClose}>
           <X size={16} />

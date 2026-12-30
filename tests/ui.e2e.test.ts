@@ -1282,6 +1282,20 @@ it('计分板和看板：计分板从启动算起，清零不删记录，历史�
   await expect.poll(() => line(0)).toEqual(['+120', '66.7%', '2 / 1 / 0', '30']);
   expect(await past.getByRole('table').nth(1).getByRole('row').count()).toBe(3);
   await layer.screenshot({ path: shot('ui-history.png') });
+  // 按住标题能拖动，拖不出窗口；拖完还开着，按钮照常能点
+  const drag = async (dx: number, dy: number) => {
+    const { x, y } = (await past.getByRole('heading', { name: /历史成绩/ }).boundingBox())!;
+    await layer.mouse.move(x + 10, y + 10);
+    await layer.mouse.down();
+    await layer.mouse.move(x + 10 + dx, y + 10 + dy, { steps: 5 });
+    await layer.mouse.up();
+    return (await past.boundingBox())!;
+  };
+  const start = (await past.boundingBox())!;
+  const moved = await drag(-120, 60);
+  expect([Math.round(moved.x - start.x), Math.round(moved.y - start.y)]).toEqual([-120, 60]);
+  const corner = await drag(-5000, -5000);
+  expect([Math.round(corner.x), Math.round(corner.y)]).toEqual([0, 0]);
   await past.getByRole('button', { name: '昨天', exact: true }).click();
   await expect.poll(() => line(0)).toEqual(['0', '—', '0 / 0 / 0', '0']);
   await past.getByRole('button', { name: '自定义', exact: true }).click();

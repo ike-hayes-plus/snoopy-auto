@@ -3,7 +3,7 @@
  * 所以它们都画进盖在最上面的透明层（electron/layer.ts），页面照常显示。层和窗口一样大，坐标与界面一致。
  * 按 Esc 或点外面关闭。
  */
-import { useEffect, useLayoutEffect, useState, type ReactNode, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { LAYER_WINDOW } from '../../shared/ipc';
 import { api } from '../lib/api';
@@ -49,11 +49,34 @@ function Layer({ onClose, className, children }: { onClose(): void; className?: 
   );
 }
 
-/** 弹窗：居中，后面变暗。className 定宽高 */
-export function Modal({ label, onClose, className, wide, children }: { label: string; onClose(): void; className: string; wide?: boolean; children: ReactNode }) {
+/** 按住 data-drag 的地方（按钮除外）拖动，不会拖出窗口 */
+function useDrag() {
+  const [at, setAt] = useState({ x: 0, y: 0 });
+  const from = useRef<((e: PointerEvent) => { x: number; y: number }) | null>(null);
+  return {
+    style: { transform: `translate(${at.x}px, ${at.y}px)` },
+    onPointerDown: (e: PointerEvent<HTMLElement>) => {
+      const target = e.target as HTMLElement;
+      if (e.button !== 0 || !target.closest('[data-drag]') || target.closest('button')) return;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      const box = e.currentTarget.getBoundingClientRect();
+      const { innerWidth, innerHeight } = e.currentTarget.ownerDocument.defaultView!;
+      const [x, y] = [e.clientX, e.clientY];
+      const within = (v: number, min: number, max: number) => Math.max(min, Math.min(v, max));
+      from.current = (m) => ({ x: at.x + within(m.clientX - x, -box.left, innerWidth - box.right), y: at.y + within(m.clientY - y, -box.top, innerHeight - box.bottom) });
+    },
+    onPointerMove: (e: PointerEvent<HTMLElement>) => from.current && setAt(from.current(e)),
+    onPointerUp: () => void (from.current = null),
+    onPointerCancel: () => void (from.current = null),
+  };
+}
+
+/** 弹窗：居中，后面变暗。className 定宽高。draggable：可以按住 data-drag 的地方拖开，后面不变暗，好对着页面看；从上面排起，内容变长时标题不会跑出窗口 */
+export function Modal({ label, onClose, className, wide, draggable, children }: { label: string; onClose(): void; className: string; wide?: boolean; draggable?: boolean; children: ReactNode }) {
+  const drag = useDrag();
   return (
-    <Layer onClose={onClose} className={cx('z-50 grid place-items-center bg-black/60', wide ? 'p-4' : 'p-8')}>
-      <div role="dialog" aria-label={label} className={cx('flex w-full flex-col overflow-hidden rounded-lg border border-line bg-panel shadow-2xl', className)}>
+    <Layer onClose={onClose} className={cx('z-50 grid justify-items-center', wide ? 'p-4' : 'p-8', draggable ? 'items-start pt-[12vh]' : 'items-center bg-black/60')}>
+      <div role="dialog" aria-label={label} {...(draggable && drag)} className={cx('flex w-full flex-col overflow-hidden rounded-lg border border-line bg-panel shadow-2xl', className)}>
         {children}
       </div>
     </Layer>
