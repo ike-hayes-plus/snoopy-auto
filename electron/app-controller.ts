@@ -1566,8 +1566,13 @@ export class AppController {
     // 大小没变（如只改了窗口宽度）：不用重新模拟视口
     if (this.view && prev?.width === area.width && prev.height === area.height) {
       const b = this.view.getBounds();
-      this.view.setBounds({ ...b, x: Math.round(area.x + (area.width - b.width) / 2), y: Math.round(area.y + (area.height - b.height) / 2) });
+      this.view.setBounds({ ...b, x: this.pageX(area, b.width), y: Math.round(area.y + (area.height - b.height) / 2) });
     } else void this.layout();
+  }
+
+  /** 页面放在画面区域正中；收起时挪出窗口左边，留 1 像素：整个挪出去或隐藏，页面不再出画面，截图会一直等 */
+  private pageX(area: ViewArea, width: number): number {
+    return area.folded ? 1 - width : Math.round(area.x + (area.width - width) / 2);
   }
 
   /** 外部 Chrome 放屏幕左边，应用占满右边剩下的。每次打开浏览器时摆一次，之后用户自己挪不干预；全屏时不动 */
@@ -1629,10 +1634,11 @@ export class AppController {
     const running = this.runner.getState().status !== 'idle';
     const { width: vw, height: vh, scale } = fitPage(settings, area, this.viewZoom, running ? (this.viewSize ?? undefined) : undefined);
     this.viewSize = { width: vw, height: vh };
+    const width = Math.round(vw * scale);
     this.view.setBounds({
-      x: Math.round(area.x + (area.width - vw * scale) / 2),
+      x: this.pageX(area, width),
       y: Math.round(area.y + (area.height - vh * scale) / 2),
-      width: Math.round(vw * scale),
+      width,
       height: Math.round(vh * scale),
     });
     await this.session.emulate({ ...settings, viewport: { width: vw, height: vh }, device: settings.viewport }, scale).catch((e) => this.log('warn', t(`视口模拟失败：${(e as Error).message}`, `Viewport emulation failed: ${(e as Error).message}`)));

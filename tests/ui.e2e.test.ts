@@ -341,6 +341,48 @@ it('运行中切换运行页、配置页：画面不动，流程照跑；展开�
   await ui.locator('aside:visible').last().getByRole('button', { name: '编辑' }).first().click();
 }, 60_000);
 
+it('收起画面：两列占满窗口，页面大小不变、照常跑流程和截图；采集时放出来，完了收回去；重新载入还是收起的', async () => {
+  const view = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().startsWith('about:'))!.contentView.children[0]!.getBounds());
+  const left = async () => Math.round((await ui.locator('aside:visible').first().boundingBox())!.x);
+  const size = () => ui.evaluate(() => [innerWidth, innerHeight]);
+  const [before, column, win] = [await view(), await left(), await size()];
+  const folded = { ...before, x: 1 - before.width };
+  // 按钮贴着左列的左边，不压在画面上（画面会盖住它）
+  expect(Math.round((await ui.getByRole('button', { name: /不能收起/ }).boundingBox())!.x)).toBe(column);
+  // 前面的用例展开了一个区域，在配置页编辑它时不能收
+  expect(await ui.getByRole('button', { name: /不能收起/ }).isDisabled()).toBe(true);
+  await ui.getByText('领奖按钮').first().click();
+  await ui.getByRole('button', { name: '收起画面', exact: true }).click();
+  await expect.poll(view).toEqual(folded);
+  expect(await left()).toBe(0);
+  expect(await size()).toEqual(win);
+  expect((await ui.getByRole('button', { name: '展开画面', exact: true }).boundingBox())!.x).toBe(0);
+  const right = (await ui.locator('aside:visible').last().boundingBox())!;
+  expect(Math.round(right.x + right.width)).toBe(win[0]);
+  await ui.screenshot({ path: shot('ui-folded.png') });
+
+  const done = () => ui.getByRole('log').getByText('流程「登录领奖」执行完成').count();
+  const times = await done();
+  await ui.getByRole('button', { name: '开始', exact: true }).click();
+  await expect.poll(done, { timeout: 30_000 }).toBeGreaterThan(times);
+  expect(await view()).toEqual(folded);
+  expect((await (await viewPage()).screenshot({ timeout: 5000 })).length).toBeGreaterThan(1000);
+
+  await ui.getByRole('button', { name: '取色器采集' }).click();
+  await expect.poll(view).toEqual(before);
+  expect(await left()).toBe(column);
+  expect(await ui.getByRole('button', { name: /不能收起/ }).isDisabled()).toBe(true);
+  await ui.getByRole('button', { name: /取消/ }).first().click();
+  await expect.poll(view).toEqual(folded);
+
+  await ui.reload();
+  await ui.getByRole('button', { name: '展开画面', exact: true }).waitFor();
+  await expect.poll(view).toEqual(folded);
+  await ui.getByRole('button', { name: '展开画面', exact: true }).click();
+  await expect.poll(view).toEqual(before);
+  expect(await left()).toBe(column);
+}, 60_000);
+
 it('录制：操作追加为当前流程的步骤，复用已有组件；停止后不再记', async () => {
   const before = (await savedConfig()).flows.find((f) => f.name === '登录领奖')!.steps.length;
   await ui.getByRole('button', { name: '录制', exact: true }).click();

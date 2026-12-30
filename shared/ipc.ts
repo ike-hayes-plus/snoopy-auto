@@ -122,6 +122,8 @@ export interface ViewArea {
   y: number;
   width: number;
   height: number;
+  /** 收起了：页面大小照旧，挪到窗口左边外面，只留 1 像素（见 app-controller 的 pageX） */
+  folded?: boolean;
 }
 
 /** 方案：一个被测项目的一整套配置 */

@@ -23,6 +23,7 @@ const Area = z.object({
   y: z.number().finite(),
   width: z.number().finite().positive(),
   height: z.number().finite().positive(),
+  folded: z.boolean().optional(),
 });
 
 const SchemeId = z.string().regex(/^[a-z0-9]{6,32}$/, { error: () => t('方案 id 不合法', 'Invalid scheme ID') });

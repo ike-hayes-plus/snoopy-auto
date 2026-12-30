@@ -30,6 +30,7 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
   - H5 模式经 CDP 模拟移动设备（触摸、iPhone UA、DPR 3）。竖屏机型默认页面高度跟着画面区域走、按 100% 显示（`browser.fitHeight`，`shared/page-fit.ts`），认机型、报屏幕仍用机型的尺寸；流程运行中沿用已有的高度，免得重新排版后点错位置。关掉时按机型的完整高度等比缩小。
   - CDP 输入坐标按缩放后的视图像素解释，点击时乘以显示缩放比。
   - 关闭后台节流：窗口被遮挡或最小化时，页面定时器照常运行。
+  - 收起画面（画面右边的 `FoldButton`，存在本机）：页面大小不变，挪到窗口左边外面，留 1 像素。整个挪出去或 `setVisible(false)`，页面照跑、能点，但不再出画面，截图会一直等。采集、录制、在配置页编辑区域和流程暂停时先放出来，完了再收回去。
   - 存储分区按方案隔离（`persist:scheme-<方案id>`）。
 - **外部 Chrome**：自己启动本机已安装的 Chrome（`chrome-process.ts`：临时用户目录、沿用 Playwright 对 Chrome 的默认参数，含关闭后台节流；调试端口由 Chrome 自选，地址从启动输出读），独立窗口，每次打开都是全新的上下文。代理设在浏览器上下文上，认证由 Playwright 应答。不用 Playwright 的 `launch`：它经管道直连，没法插入下面的转发。
 - **调试连接转发**：两种浏览器都由 Playwright 经 `WorkerMask`（`worker-mask.ts`）连接：本机 WebSocket 服务，消息原样转发（只按开头的 `id` / `method` 判断，截图等大消息不解析），只拦下 Worker 的附加通知（见下文反检测）。跨域 iframe（另一个进程）和弹出的新窗口不跟随页面的模拟，也在这里赶在放行前设好 UA、触摸、时区与语言；Playwright 随后打开触摸时不带点数，转发时补上机型的点数。
