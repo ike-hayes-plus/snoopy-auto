@@ -47,6 +47,7 @@ beforeAll(async () => {
         { id: 'full', name: '模式·完整', timing: 'library', code: '// 库「模式·完整」：每一步都核对。\nexports.x = 1;' },
         // 每一单两种方法都算：快速看输赢，完整反着来
         { id: 'tables', name: '读对照', timing: 'compute', code: 'return data.rows.filter((r) => r.net).map((r) => ({ id: r.id, source: r.plan, name: r.plan + "桌", at: r.at, won: { 快速: r.net > 0, 完整: r.net < 0 } }))' },
+        { id: 'again', name: '跟着清零', timing: 'compute', code: 'return "从头数"' },
         { id: 'go', name: '去', timing: 'compute', code: 'const i = data.input; return i.confirmed ? { message: "去" + i.name + (i.running ? "" : "，流程没在跑") } : { confirm: "刚离开" + i.name + "，还去吗？" }' },
       ],
       variables: [
@@ -63,7 +64,7 @@ beforeAll(async () => {
       datasets: ['订单'],
       panel: {
         dashboard: {
-          title: '订单看板', dataset: '订单', account: 'who', unit: '单', acted: '下单', time: 'at', value: 'net', amount: 'cost', expected: 'ev', variance: 'var', reason: 'why',
+          title: '订单看板', dataset: '订单', onReset: 'again', account: 'who', unit: '单', acted: '下单', time: 'at', value: 'net', amount: 'cost', expected: 'ev', variance: 'var', reason: 'why',
           split: { field: 'mode', values: ['模拟', '实盘'] },
           filters: [{ field: 'plan', label: '方案' }],
           groups: [{ label: '按方案', field: 'plan' }],
@@ -1331,6 +1332,7 @@ it('计分板和看板：计分板从启动算起，清零不删记录，历史�
   await ui.getByRole('button', { name: '清零', exact: true }).click();
   await expect.poll(score).toEqual(['0', '—', '0 / 0 / 0', '0']);
   await ui.getByText(/清零开始/).waitFor();
+  await ui.getByText('计算脚本「跟着清零」：返回：从头数').first().waitFor(); // 包声明的脚本跟着运行
   // 历史弹窗不受清零影响：默认今天，可以换时间段、自己选起止
   const layer = await layerPage(app);
   await ui.getByRole('button', { name: '历史', exact: true }).click();

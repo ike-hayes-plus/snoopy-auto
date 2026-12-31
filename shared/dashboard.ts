@@ -14,6 +14,8 @@ export const DashboardSchema = z.object({
   /** 标题下的说明 */
   note: z.string().default(''),
   dataset: z.string(),
+  /** 点计分板的「清零」时运行的计算脚本（包里跟着从头数的东西在这里处理）；空为没有 */
+  onReset: z.string().default(''),
   /** 一条记录的叫法，如“单”“次” */
   unit: z.string().default(''),
   /** 参与（投入大于 0）的叫法，如“下单” */

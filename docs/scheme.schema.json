@@ -434,6 +434,10 @@
                   "dataset": {
                     "type": "string"
                   },
+                  "onReset": {
+                    "default": "",
+                    "type": "string"
+                  },
                   "unit": {
                     "default": "",
                     "type": "string"

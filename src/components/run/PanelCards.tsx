@@ -5,7 +5,7 @@
 import { Info } from 'lucide-react';
 import { useState } from 'react';
 import { t } from '../../../shared/i18n';
-import { packOf, prefixed } from '../../../shared/packs';
+import { refIn } from '../../../shared/packs';
 import { areaOf, fillText } from '../../../shared/panel';
 import type { Panel, PanelArea, PanelSection } from '../../../shared/types';
 import { api } from '../../lib/api';
@@ -107,9 +107,8 @@ export function PanelActions({ packId, panel }: { packId: string; panel: Panel }
     }
     if (a.runScript) {
       await flush();
-      // 面板里的脚本 id 不带前缀时指本包的脚本；计算脚本最多跑 10 分钟（结果写入日志）
-      const id = packOf(a.runScript) ? a.runScript : prefixed(packId, a.runScript);
-      await run(() => api().runScript(runtimeId(id), 600_000));
+      // 计算脚本最多跑 10 分钟（结果写入日志）
+      await run(() => api().runScript(runtimeId(refIn(packId, a.runScript!)), 600_000));
     }
   };
   return (

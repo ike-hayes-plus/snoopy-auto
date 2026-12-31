@@ -16,7 +16,7 @@ import type { ResearchQuery, ResearchState, ResearchView } from '../shared/resea
 import { datasetStats, type DatasetStats, type StatsQuery } from '../shared/dataset-stats';
 import { fitPage } from '../shared/page-fit';
 import { z } from 'zod';
-import { blockingIssues, callTree, composeConfig, datasetOwners, packOf, prefixed, researchOf, retargetPack, type Composition } from '../shared/packs';
+import { blockingIssues, callTree, composeConfig, datasetOwners, packOf, refIn, researchOf, retargetPack, type Composition } from '../shared/packs';
 import type { ComponentStatuses, OverlayEvent, PickMode } from '../shared/overlay';
 import { acceptedClientHints, clientHintHeaders, sendsClientHints, type BrowserIdentity } from '../shared/devices';
 import { activeProxy, proxyLabel, regionOf, resolveNetwork, type ExitInfo, type NetworkPlan, type ProxyConfig, type Region } from '../shared/network';
@@ -403,7 +403,7 @@ export class AppController {
       dataset: spec.dataset,
       compare: spec.compare,
       script: (id) => {
-        const s = scripts.find((x) => x.id === (packOf(id) ? id : prefixed(packId, id)));
+        const s = scripts.find((x) => x.id === refIn(packId, id));
         if (!s) throw new Error(t(`对照表用的脚本不存在（${id}）`, `A script used by the comparison does not exist (${id})`));
         return s;
       },

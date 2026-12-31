@@ -57,6 +57,8 @@ export function packOf(id: string): string | null {
 }
 
 export const prefixed = (packId: string, id: string) => `${packId}:${id}`;
+/** 包里写的 id：不带前缀的指本包的 */
+export const refIn = (packId: string, id: string) => (packOf(id) ? id : prefixed(packId, id));
 
 const packName = (p: Pack) => p.name || p.id;
 
@@ -228,7 +230,7 @@ function checkNames(scheme: AppConfig, used: readonly UsedPack[], issues: PackIs
 /** 引用的包里声明的分析模式（取第一个），脚本引用已加上包前缀 */
 export function researchOf(packs: readonly Pick<UsedPack, 'pack'>[]): Research | null {
   const pack = packs.find((u) => u.pack.research)?.pack;
-  return pack ? walk(ResearchSchema, pack.research!, { ref: (_kind, id) => (!id || packOf(id) ? id : prefixed(pack.id, id)) }) : null;
+  return pack ? walk(ResearchSchema, pack.research!, { ref: (_kind, id) => (id ? refIn(pack.id, id) : id) }) : null;
 }
 
 /** 某个数据集归哪个被引用的包所有（名称 → 包 id） */

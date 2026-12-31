@@ -6,7 +6,7 @@ import { ChartLine, History, X } from 'lucide-react';
 import { useState } from 'react';
 import type { Dashboard } from '../../shared/dashboard';
 import { t } from '../../shared/i18n';
-import { researchOf } from '../../shared/packs';
+import { refIn, researchOf } from '../../shared/packs';
 import type { Research } from '../../shared/research';
 import { api } from '../lib/api';
 import { useCurrentAccount } from '../lib/use-account';
@@ -169,7 +169,8 @@ function Days({ spec, split, range, account }: { spec: Dashboard; split: string;
   );
 }
 
-function Score({ spec }: { spec: Dashboard }) {
+function Score({ packId, spec }: { packId?: string; spec: Dashboard }) {
+  const { run, runtimeId } = useStore();
   const { name } = useCurrentAccount();
   const [, redraw] = useState(0);
   const cleared = starts.cleared[name];
@@ -177,6 +178,7 @@ function Score({ spec }: { spec: Dashboard }) {
   const clear = () => {
     keep({ ...starts, cleared: { ...starts.cleared, [name]: Date.now() } });
     redraw((n) => n + 1);
+    if (packId && spec.onReset) void run(() => api().runScript(runtimeId(refIn(packId, spec.onReset))));
   };
   // 没有时间字段的分不出先后，只能算全部
   if (!spec.time) return <Lines spec={spec} range="all" account={name} />;
@@ -257,7 +259,7 @@ export function ScoreCard({ packId, spec }: { packId?: string; spec?: Dashboard 
         )
       }
     >
-      {spec && <Score spec={spec} />}
+      {spec && <Score packId={packId} spec={spec} />}
       {analysis && (
         <div className={cx('space-y-2', spec && 'border-t border-line pt-2')}>
           <AnalysisSwitch research={research} />
