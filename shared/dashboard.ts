@@ -121,7 +121,9 @@ export interface DashboardStats {
   longestWin: number;
   longestLoss: number;
   /** 已结算的累计；抽样到不超过 MAX_CURVE 个点 */
-  curve: { n: number; y: number; ref?: number }[];
+  curve: { n: number; y: number; ref?: number; at?: number }[];
+  /** 停了半小时以上的地方：第 n 条之前停了 ms；按全部记录找，不受抽样影响 */
+  pauses: { n: number; ms: number }[];
   reasons: { key: string; count: number }[];
   /** 按天（新的在前） */
   days: DashboardGroupRow[];
@@ -135,6 +137,7 @@ export interface DashboardStats {
 }
 
 const MAX_CURVE = 400;
+const PAUSE = 30 * 60_000;
 const MAX_ROWS = 50;
 const MAX_RECENT = 200;
 
@@ -232,6 +235,8 @@ export function dashboardStats(records: Row[], spec: Dashboard, q: DashboardQuer
 
   let y = 0, ref = 0, peak = 0, maxDrawdown = 0, run = 0, longestWin = 0, longestLoss = 0;
   const all: DashboardStats['curve'] = [{ n: 0, y: 0, ...(spec.expected ? { ref: 0 } : {}) }];
+  const pauses: DashboardStats['pauses'] = [];
+  let last = 0;
   for (const r of settled) {
     const v = num(r, spec.value);
     y += v;
@@ -241,7 +246,10 @@ export function dashboardStats(records: Row[], spec: Dashboard, q: DashboardQuer
     // 平的不打断连赢连输
     if (v > 0) longestWin = Math.max(longestWin, (run = run > 0 ? run + 1 : 1));
     else if (v < 0) longestLoss = Math.max(longestLoss, -(run = run < 0 ? run - 1 : -1));
-    all.push({ n: all.length, y, ...(spec.expected ? { ref } : {}) });
+    const at = spec.time ? num(r, spec.time) : 0;
+    if (last && at - last >= PAUSE) pauses.push({ n: all.length, ms: at - last });
+    last = at;
+    all.push({ n: all.length, y, ...(spec.expected ? { ref } : {}), ...(at ? { at } : {}) });
   }
   const step = Math.ceil(all.length / MAX_CURVE);
   const reasons = new Map<string, number>();
@@ -273,6 +281,7 @@ export function dashboardStats(records: Row[], spec: Dashboard, q: DashboardQuer
     longestWin,
     longestLoss,
     curve: all.filter((_, i) => i % step === 0 || i === all.length - 1),
+    pauses,
     reasons: spec.reason ? [...reasons].map(([key, count]) => ({ key, count })).sort((a, b) => b.count - a.count).slice(0, MAX_ROWS) : [],
     days: spec.time ? groupBy(acted, (r) => dayOf(num(r, spec.time)), true).reverse().slice(0, MAX_ROWS) : [],
     groups: spec.groups.map((g) => {

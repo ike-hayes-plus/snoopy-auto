@@ -9,6 +9,7 @@ import { t } from '../../shared/i18n';
 import { refIn, researchOf } from '../../shared/packs';
 import type { Research } from '../../shared/research';
 import { api } from '../lib/api';
+import { clock } from '../lib/time';
 import { useCurrentAccount } from '../lib/use-account';
 import { useStore } from '../store';
 import { locale, num, rangeLabel, signed, titleOf, useDashboard, winRate, type Range, type Span } from './Dashboard';
@@ -30,12 +31,6 @@ const saved = sessionStorage.getItem(STARTS);
 let starts: Starts = saved ? (JSON.parse(saved) as Starts) : { launched: Date.now(), cleared: {} };
 const keep = (next: Starts) => sessionStorage.setItem(STARTS, JSON.stringify((starts = next)));
 keep(starts);
-
-const clock = (ms: number) => {
-  const d = new Date(ms);
-  const today = d.toDateString() === new Date().toDateString();
-  return d.toLocaleString(locale(), { ...(today ? {} : { month: '2-digit', day: '2-digit' }), hour: '2-digit', minute: '2-digit', hour12: false });
-};
 
 const GRID = 'grid grid-cols-[auto_repeat(4,auto)] items-baseline gap-x-2.5 gap-y-1 whitespace-nowrap tabular-nums text-slate-300';
 

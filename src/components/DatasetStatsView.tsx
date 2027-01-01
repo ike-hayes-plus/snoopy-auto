@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { DatasetStats, StatsQuery } from '../../shared/dataset-stats';
 import { api } from '../lib/api';
+import { clock } from '../lib/time';
 import { Select } from './ui';
 import { lang, t } from '../../shared/i18n';
 
@@ -157,9 +158,21 @@ export function Tile({ title, value }: { title: string; value: ReactNode }) {
 const W = 1000;
 const H = 220;
 const PAD = { l: 64, r: 16, t: 12, b: 24 };
+/** 有时间时：底下多一行时间，上面多一行“停了多久” */
+const LINE = 16;
+const TICKS = 5;
+/** 两个“停了多久”之间至少隔这么宽，挤不下时留停得久的 */
+const PAUSE_GAP = 90;
 
-/** 累计曲线：0 基线；悬停显示第几条与累计值。点里有 ref 时另画一条灰色虚线作参照 */
-export function Curve({ points, label: name = '', refLabel = '', unit = t('条', '') }: { points: { n: number; y: number; ref?: number }[]; label?: string; refLabel?: string; unit?: string }) {
+const pauseText = (ms: number) => {
+  const min = Math.round(ms / 60_000);
+  if (min < 60) return t(`停 ${min} 分钟`, `${min} min pause`);
+  const h = Math.round(min / 60);
+  return h < 48 ? t(`停 ${h} 小时`, `${h} h pause`) : t(`停 ${Math.round(h / 24)} 天`, `${Math.round(h / 24)} d pause`);
+};
+
+/** 累计曲线：0 基线；悬停显示第几条与累计值。点里有 ref 时另画一条灰色虚线作参照；有 at（时间）时横轴仍按条数，另标出时间和停了多久 */
+export function Curve({ points, label: name = '', refLabel = '', unit = t('条', ''), pauses = [] }: { points: { n: number; y: number; ref?: number; at?: number }[]; pauses?: { n: number; ms: number }[]; label?: string; refLabel?: string; unit?: string }) {
   const svg = useRef<SVGSVGElement>(null);
   const [hover, setHover] = useState<number | null>(null);
   const maxN = points[points.length - 1]!.n || 1;
@@ -169,7 +182,11 @@ export function Curve({ points, label: name = '', refLabel = '', unit = t('条',
   const hi = Math.max(0, ...ys);
   const span = hi - lo || 1;
   const x = (n: number) => PAD.l + (n / maxN) * (W - PAD.l - PAD.r);
-  const y = (v: number) => PAD.t + ((hi - v) / span) * (H - PAD.t - PAD.b);
+  const timed = points.some((p) => p.at);
+  const top = PAD.t + (pauses.length ? LINE : 0);
+  const bottom = top + H - PAD.t - PAD.b;
+  const height = bottom + PAD.b + (timed ? LINE : 0);
+  const y = (v: number) => top + ((hi - v) / span) * (bottom - top);
   const p = hover === null ? null : points[hover]!;
 
   const onMove = (e: React.MouseEvent) => {
@@ -180,8 +197,15 @@ export function Curve({ points, label: name = '', refLabel = '', unit = t('条',
     setHover(best);
   };
 
-  const tip = p && t(`第 ${p.n.toLocaleString('zh-CN')} ${unit}：${name}${name && ' '}${num(p.y)}`, `Record ${p.n.toLocaleString('en-US')}: ${name}${name && ' '}${num(p.y)}`) + (hasRef ? ` · ${refLabel} ${num(p.ref)}` : '');
-  const tipW = tip ? tip.length * 7.5 + 16 : 0;
+  // 刻度落在真有的点上；日期只在换天时写
+  const ticks = timed ? [...new Set(Array.from({ length: TICKS + 1 }, (_, i) => points.find((q) => q.at && q.n >= (maxN * i) / TICKS)!))] : [];
+  const shown: typeof pauses = [];
+  for (const q of [...pauses].sort((a, b) => b.ms - a.ms)) if (shown.every((s) => Math.abs(x(s.n) - x(q.n)) >= PAUSE_GAP)) shown.push(q);
+
+  const when = p?.at ? t(`第 ${p.n.toLocaleString('zh-CN')} ${unit} · ${clock(p.at)}`, `Record ${p.n.toLocaleString('en-US')} · ${clock(p.at)}`) : '';
+  const values = p && `${name}${name && ' '}${num(p.y)}${hasRef ? ` · ${refLabel} ${num(p.ref)}` : ''}`;
+  const tip = p && (when ? [when, values!] : [t(`第 ${p.n.toLocaleString('zh-CN')} ${unit}：${values}`, `Record ${p.n.toLocaleString('en-US')}: ${values}`)]);
+  const tipW = tip ? Math.max(...tip.map((l) => l.length)) * 7.5 + 16 : 0;
   const tipX = p ? (x(p.n) + 10 + tipW > W ? x(p.n) - 10 - tipW : x(p.n) + 10) : 0;
 
   return (
@@ -192,7 +216,7 @@ export function Curve({ points, label: name = '', refLabel = '', unit = t('条',
         <span className="inline-flex items-center gap-1.5"><svg width="18" height="4"><line x1="0" x2="18" y1="2" y2="2" stroke="#94a3b8" strokeWidth="2" strokeDasharray="5 4" /></svg>{refLabel}</span>
       </div>
     )}
-    <svg ref={svg} viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label={t('累计曲线', 'Cumulative curve')} onMouseMove={onMove} onMouseLeave={() => setHover(null)}>
+    <svg ref={svg} viewBox={`0 0 ${W} ${height}`} className="w-full" role="img" aria-label={t('累计曲线', 'Cumulative curve')} onMouseMove={onMove} onMouseLeave={() => setHover(null)}>
       <g fontSize="11" fill="#64748b">
         {[hi, 0, lo].filter((v, i, a) => a.indexOf(v) === i).map((v) => (
           <g key={v}>
@@ -202,21 +226,39 @@ export function Curve({ points, label: name = '', refLabel = '', unit = t('条',
             </text>
           </g>
         ))}
-        <text x={PAD.l} y={H - 6}>0</text>
-        <text x={W - PAD.r} y={H - 6} textAnchor="end">
+        {!timed && <text x={PAD.l} y={bottom + 18}>0</text>}
+        <text x={W - PAD.r} y={bottom + 18} textAnchor="end">
           {t(`${maxN.toLocaleString('zh-CN')} ${unit}`, `${maxN.toLocaleString('en-US')} record${maxN === 1 ? '' : 's'}`)}
         </text>
+        {ticks.map((q, i) => {
+          const end = q.n === maxN;
+          const anchor = end ? 'end' : i ? 'middle' : 'start';
+          return (
+            <g key={q.n} textAnchor={anchor}>
+              {!end && <text x={x(q.n)} y={bottom + 18}>{q.n.toLocaleString(locale())}</text>}
+              <text x={x(q.n)} y={bottom + 18 + LINE}>{clock(q.at!, ticks[i - 1]?.at)}</text>
+            </g>
+          );
+        })}
+        {shown.map((q) => (
+          <g key={q.n}>
+            <line x1={x(q.n - 0.5)} x2={x(q.n - 0.5)} y1={top} y2={bottom} stroke="rgba(148,163,184,0.45)" strokeDasharray="3 4" />
+            <text x={Math.min(Math.max(x(q.n), PAD.l + 30), W - PAD.r - 30)} y={top - 6} textAnchor="middle">{pauseText(q.ms)}</text>
+          </g>
+        ))}
       </g>
       {hasRef && <polyline fill="none" stroke="#94a3b8" strokeWidth="2" strokeDasharray="5 4" points={points.map((q) => `${x(q.n)},${y(q.ref!)}`).join(' ')} />}
       <polyline fill="none" stroke="#60a5fa" strokeWidth="2" strokeLinejoin="round" points={points.map((q) => `${x(q.n)},${y(q.y)}`).join(' ')} />
       {p && (
         <g pointerEvents="none">
-          <line x1={x(p.n)} x2={x(p.n)} y1={PAD.t} y2={H - PAD.b} stroke="rgba(148,163,184,0.5)" />
+          <line x1={x(p.n)} x2={x(p.n)} y1={top} y2={bottom} stroke="rgba(148,163,184,0.5)" />
           <circle cx={x(p.n)} cy={y(p.y)} r="4" fill="#60a5fa" stroke="#111827" strokeWidth="2" />
-          <rect x={tipX} y={PAD.t} width={tipW} height="24" rx="4" fill="#0b1220" stroke="rgba(148,163,184,0.35)" />
-          <text x={tipX + 8} y={PAD.t + 16} fontSize="12" fill="#e2e8f0">
-            {tip}
-          </text>
+          <rect x={tipX} y={top} width={tipW} height={tip!.length * LINE + 8} rx="4" fill="#0b1220" stroke="rgba(148,163,184,0.35)" />
+          {tip!.map((l, i) => (
+            <text key={i} x={tipX + 8} y={top + 16 + i * LINE} fontSize="12" fill="#e2e8f0">
+              {l}
+            </text>
+          ))}
         </g>
       )}
     </svg>

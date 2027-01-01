@@ -96,10 +96,21 @@ export function PanelSections({ panel, area }: { panel: Panel; area: PanelArea }
   return panel.sections.map((s, i) => areaOf(s) === area && <Section key={i} section={s} />);
 }
 
+/** 按钮的计算脚本可以返回 { message } 显示一句话，或 { confirm, run }：先问，点了确定再运行 run（本包的脚本） */
+type Answer = { message?: string; confirm?: string; run?: string };
+const answerOf = (v: unknown): Answer | null => {
+  const { message, confirm, run } = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>;
+  if (typeof confirm === 'string' && typeof run === 'string') return { confirm, run };
+  return typeof message === 'string' ? { message } : null;
+};
+
 /** 面板的按钮：固定在参数下面，不用滚到最后才找得到 */
 export function PanelActions({ packId, panel }: { packId: string; panel: Panel }) {
   const { view, update, flush, run, runtimeId } = useStore();
+  const [said, setSaid] = useState<Answer | null>(null);
   if (!panel.actions.length) return null;
+  // 计算脚本最多跑 10 分钟（结果写入日志）
+  const runScript = async (id: string) => setSaid(answerOf(await run(() => api().runScript(runtimeId(refIn(packId, id)), 600_000))));
   const act = async (a: Panel['actions'][number]) => {
     if (a.setVariable) {
       const v = view.variables.find((x) => x.name.trim() === a.setVariable!.name.trim());
@@ -107,12 +118,18 @@ export function PanelActions({ packId, panel }: { packId: string; panel: Panel }
     }
     if (a.runScript) {
       await flush();
-      // 计算脚本最多跑 10 分钟（结果写入日志）
-      await run(() => api().runScript(runtimeId(refIn(packId, a.runScript!)), 600_000));
+      await runScript(a.runScript);
     }
   };
   return (
     <div className="flex shrink-0 flex-wrap gap-2 border-t border-line px-3 py-2.5">
+      {said && (
+        <div role="status" className={cx('flex w-full flex-wrap items-center gap-2 text-[12.5px]', said.run ? 'text-amber-300' : 'text-blue-300')}>
+          {said.confirm ?? said.message}
+          {said.run && <Button className="h-6 px-2 text-[12px]" onClick={() => void runScript(said.run!)}>{t('确定', 'Confirm')}</Button>}
+          <Button className="h-6 px-2 text-[12px]" onClick={() => setSaid(null)}>{said.run ? t('取消', 'Cancel') : t('知道了', 'OK')}</Button>
+        </div>
+      )}
       {panel.actions.map((a, i) => (
         <Button key={i} onClick={() => void act(a)}>
           {a.label}

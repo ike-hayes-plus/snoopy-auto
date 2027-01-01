@@ -38,7 +38,7 @@ describe('看板', () => {
     const s = run();
     expect(s).toMatchObject({ total: 9, undecided: 1, acted: 6, skipped: 1, unsettled: 1, wins: 2, losses: 2, ties: 1, amount: 50, decided: 40, bonus: 2, value: 10, expected: -5, maxDrawdown: 20, longestWin: 2, longestLoss: 2 });
     expect(s.z).toBeCloseTo(15 / Math.sqrt(500));
-    expect(s.curve).toEqual([[0, 0, 0], [1, 10, -1], [2, 10, -2], [3, 30, -3], [4, 20, -4], [5, 10, -5]].map(([n, y, ref]) => ({ n, y, ref })));
+    expect(s.curve).toEqual([{ n: 0, y: 0, ref: 0 }, ...[[1, 10, -1], [2, 10, -2], [3, 30, -3], [4, 20, -4], [5, 10, -5]].map(([n, y, ref], i) => ({ n, y, ref, at: rows[i]!.at }))]);
     expect(s.reasons).toEqual([{ key: '没信号', count: 1 }]);
     expect(run({ split: '实盘' })).toMatchObject({ total: 9, acted: 1, value: 500 });
   });
@@ -103,6 +103,15 @@ describe('看板', () => {
     expect(of({ n: { a: 88, b: 0 }, sum: { a: 274680.4, b: null } })).toEqual([88, '88 / 0', '274,680 / —']);
     expect(of({ n: { a: null, b: null } })).toEqual([null, null, null]);
     expect(of(undefined)).toEqual([null, null, null]);
+  });
+
+  it('停了半小时以上的地方按全部记录找，抽样不影响；没有时间字段的不带时间', () => {
+    const MIN = 60_000;
+    const list = Array.from({ length: 3000 }, (_, i) => row(day(1) + i * MIN + (i >= 1001 ? 30 * MIN : 0) + (i >= 2002 ? 28 * MIN : 0), 1));
+    const of = (s: typeof spec) => dashboardStats(list, s, { split: '模拟', since: null, filters: {} });
+    expect(of(spec).pauses).toEqual([{ n: 1002, ms: 31 * MIN }]);
+    const plain = of({ ...spec, time: '' });
+    expect([plain.pauses, plain.curve.some((p) => 'at' in p)]).toEqual([[], false]);
   });
 
   it('曲线抽样后仍含最后一点', () => {

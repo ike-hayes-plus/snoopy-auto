@@ -151,7 +151,7 @@ function DashboardView({ packId, spec, research }: { packId: string; spec: Dashb
             {s.curve.length > 1 && (
               <section>
                 <h3 className="mb-1 text-[13px] font-medium text-slate-200">{t('累计输赢', 'Cumulative net')}</h3>
-                <Curve points={s.curve} refLabel={t('预期', 'Expected')} label={t('实际', 'Actual')} unit={unit} />
+                <Curve points={s.curve} pauses={s.pauses} refLabel={t('预期', 'Expected')} label={t('实际', 'Actual')} unit={unit} />
               </section>
             )}
 

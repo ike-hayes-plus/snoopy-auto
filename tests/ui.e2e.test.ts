@@ -48,6 +48,8 @@ beforeAll(async () => {
         // 每一单两种方法都算：快速看输赢，完整反着来
         { id: 'tables', name: '读对照', timing: 'compute', code: 'return data.rows.filter((r) => r.net).map((r) => ({ id: r.id, source: r.plan, name: r.plan + "桌", at: r.at, won: { 快速: r.net > 0, 完整: r.net < 0 } }))' },
         { id: 'again', name: '跟着清零', timing: 'compute', code: 'return "从头数"' },
+        { id: 'ask', name: '先问', timing: 'compute', code: 'return { confirm: "真的要做吗", run: "sure" }' },
+        { id: 'sure', name: '真的做', timing: 'compute', code: 'return { message: "做好了" }' },
         { id: 'go', name: '去', timing: 'compute', code: 'const i = data.input; return i.confirmed ? { message: "去" + i.name + (i.running ? "" : "，流程没在跑") } : { confirm: "刚离开" + i.name + "，还去吗？" }' },
       ],
       variables: [
@@ -72,7 +74,7 @@ beforeAll(async () => {
           compare: { label: '桌台对照', source: '桌台', plan: '方法', read: 'tables', fields: ['plan', 'at', 'net'], few: 2, above: 60, using: '模式', current: { title: '这桌的胜率', data: '桌', key: ['id'], name: 'name' }, go: { label: '去这桌', run: 'go' } },
         },
         sections: [{ title: '设置', controls: ['模式', '深度', '不要的', '本金', '上限'] }, { title: '高级', controls: ['少用'], collapsed: true }, { title: '细节', area: 'status', collapsed: false, readouts: [{ label: '细节数据', data: '没有的' }] }, ...Array.from({ length: 40 }, (_, i) => ({ title: `占位 ${i}` }))],
-        actions: [{ label: '改回五秒', setVariable: { name: '快速·超时', value: '5' } }],
+        actions: [{ label: '改回五秒', setVariable: { name: '快速·超时', value: '5' } }, { label: '先问再做', runScript: 'ask' }],
       },
       glossary: [{ term: '重试', text: '失败后再做一次。', group: '基本概念' }],
     }),
@@ -1309,6 +1311,17 @@ it('计分板和看板：计分板从启动算起，清零不删记录，历史�
     const [button, column] = await Promise.all([ui.getByRole('button', { name: '改回五秒' }).boundingBox(), ui.locator('aside:visible').last().boundingBox()]);
     return !!button && !!column && button.y + button.height <= column.y + column.height;
   }).toBe(true);
+  // 按钮的脚本要先问的：取消不做，确定了才做
+  const answer = ui.locator('aside:visible').last().getByRole('status');
+  await ui.getByRole('button', { name: '先问再做' }).click();
+  await answer.getByText('真的要做吗').waitFor();
+  await answer.getByRole('button', { name: '取消' }).click();
+  await answer.waitFor({ state: 'hidden' });
+  await ui.getByRole('button', { name: '先问再做' }).click();
+  await answer.getByRole('button', { name: '确定' }).click();
+  await answer.getByText('做好了').waitFor();
+  await answer.getByRole('button', { name: '知道了' }).click();
+  await answer.waitFor({ state: 'hidden' });
   // 四部分：没写放哪的按内容定，默认收起的排在最后
   expect(await ui.locator('aside:visible').last().getByRole('region').evaluateAll((l) => l.map((e) => e.getAttribute('aria-label')))).toEqual(['设置', '高级', '动态']);
   expect(await ui.locator('aside:visible').first().getByRole('region').first().getAttribute('aria-label')).toBe('计分板');
@@ -1376,7 +1389,15 @@ it('计分板和看板：计分板从启动算起，清零不删记录，历史�
   await expect.poll(() => tile('净输赢')).toBe('+120');
   expect(await Promise.all(['总单数', '下单单数', '赢 / 输 / 平', '预期输赢'].map(tile))).toEqual(['4', '3', '2 / 1 / 0', '-3']);
   await board.getByRole('listitem').getByText('没有信号').waitFor();
-  await board.getByRole('img', { name: '累计曲线' }).waitFor();
+  // 横轴按单数，另标时间和停了多久；指上去两样都有
+  const chart = board.getByRole('img', { name: '累计曲线' });
+  await chart.getByText('停 40 天', { exact: true }).waitFor();
+  const box = (await chart.boundingBox())!;
+  await win.mouse.move(box.x + box.width - 20, box.y + box.height / 2);
+  await chart.getByText(/^第 3 单 · \d\d:\d\d$/).waitFor();
+  await chart.getByText('实际 120 · 预期 -3', { exact: true }).waitFor();
+  await win.mouse.move(box.x + box.width / 3, box.y + box.height / 2);
+  await chart.getByText(/^第 1 单 · \d\d\/\d\d \d\d:\d\d$/).waitFor();
   // 明细默认连没下的也列出来，可以只看一种
   const latest = () => board.locator('table').last().locator('tbody tr').evaluateAll((l) => l.map((r) => [...r.querySelectorAll('td')].map((c) => c.textContent).join(' ')));
   await expect.poll(latest).toEqual(['乙 — 没有信号', '乙 -10 照常', '甲 +30 照常', '甲 +100 照常']);
