@@ -134,6 +134,10 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
   - 最多嵌套 3 层（`MAX_FLOW_DEPTH`）；运行前用 `callTree` 检查调用链，循环调用、缺流程都报错。
 - **空闲告警**：累计一轮的执行时长（不含暂停和轮次间隔），超过 `idleAlertMs` 时告警一次。
 - **系统通知**：执行器经 `notify` 回调交给主进程，用 Electron `Notification` 发送，受 `config.notifications` 控制。
+- **手机通知**（`core/notifier.ts`、`core/telegram.ts`、`core/telegram-remote.ts`）：只做 Telegram（WhatsApp 官方接口要商业接入、按条收费）。设置存在 `app.json`，token 用 `SecretBox` 加密。
+  - 发什么：停止投注（止盈、止损、被挤由包的脚本调 `notify` 报；故障由执行器的 `onFault` 报），和每隔一段时间的成绩（看板声明的 `report`，用看板同一套统计）。只在流程真实执行时发，所以点「停止」、切到观察都不发。脚本报过的原因，流程随后因它暂停时不再当故障报。
+  - 手机上操作：应用开着时一直长轮询，只认设置里那个 Chat ID 本人的私聊；开始听之前的都不执行，隔了 2 分钟以上才收到的启动和改数也不执行（停止照做）。停了以后的按钮和改上限都要再点「确定」，2 分钟内有效、只能用一次。能改的变量由 `report.limits` 声明，要大于 0。
+  - 改配置（`shared/config-patch.ts`）：主进程改完存盘，再通知界面照样改自己那份。
 - **崩溃恢复**：Playwright 的 Page 崩溃后永久不可用（reload / goto 都会失败），所以要换上新 Page 回到原网址。
   - 外部 Chrome 在同一上下文新开页面，保留登录状态；内置浏览器重新加载视图后重新连接。
   - 覆盖层、脚本、对话框处理随之重新挂上，然后重跑本轮；连续 3 次仍失败则中止。
@@ -201,9 +205,10 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
   - 库用 `new Function(module, exports, lib, log, warn)` 同步求值，同一次运行内缓存，并检测循环引用。
   - 计算脚本用 AsyncFunction 执行。返回值做 JSON 转换后以 `{ ok, value | error }` 交回，因为 Electron 的 `executeJavaScript` 会丢掉异常详情。
   - 测试在 Node vm 中安装同一段代码（`tests/helpers/compute-vm.ts`）。
-- **宿主调用**（`host-calls.ts`）：`log / set / highlight / observe / stopFlow / list / get / add / update`。参数用 zod 校验，复用运行数据与数据集的限制；出错时记警告并把原因交回脚本。
+- **宿主调用**（`host-calls.ts`）：`log / set / highlight / observe / stopFlow / notify / list / get / add / update`。参数用 zod 校验，复用运行数据与数据集的限制；出错时记警告并把原因交回脚本。
 - **打开观察模式**（`observe`）：先改内存里的配置再存盘，并通知界面同步开关；命令行只对这一次运行有效。没有对应的关闭：脚本不能让流程变成真实执行。
 - **停止流程**（`stopFlow`）：同顶栏的「停止」，并让分析模式在用户再次运行流程之前不自己启动流程（`Analysis.hold`）。发出就返回，不等流程停完。
+- **停止投注的通知**（`notify(种类, 原因, 怎么继续?)`）：交给 `Notifier` 按用户的设置发到手机；命令行里什么都不做。
 - **随数据自动运行**（`auto-compute.ts`，脚本的 `onData`）：所列运行数据路径的值有变化就运行，不需要流程在运行，用来做不能漏的记录。应用与命令行都支持，各用单独的宿主。每次触发取当时的数据快照，排队逐个执行，同一次写入触发多个时按脚本列表的顺序；`observing` 恒为 true；限时 30 秒，出错只记日志。
 - **短暂高亮**（`highlight`）：经 `OverlayController.highlight` 画在标记层里，闪两下：亮 1 秒渐隐、再亮 2 秒渐隐（默认共 4.2 秒，改总时长时按比例），新的替换旧的。按名称找组件或区域，页面上没有的不显示。只画线框，文字在框内左上角。不挡点击，遮挡检测与截图识别都忽略标记层；用户点击页面时立即消失（流程运行中的点击来自程序，不算）。命令行没有标记层，不显示。
 - **超时与停止**：`forcefullyCrashRenderer` 后销毁窗口，下次使用时重建。步骤超时为 0 时不限时。

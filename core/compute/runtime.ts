@@ -10,6 +10,7 @@
  * - highlight([{ name, text, color }], { ms })：在页面上闪两下高亮组件再消失（默认共 4.2 秒）；页面上没有的不显示
  * - observe()：打开观察模式（同顶栏的开关），马上生效；只能打开，不能关
  * - stopFlow()：停止正在运行的流程（同顶栏的「停止」），用户再次运行前分析模式也不会自己启动流程
+ * - notify(哪一种, 原因, 怎么继续)：停止投注了，按用户的设置发手机通知；种类为 profit（止盈）、loss（止损）、kicked（账号被挤）、fault（故障）；怎么继续可以不填，填了消息下面带按钮：live（关掉观察模式）、resume（解除暂停）、board（计分板清零）、start（启动流程）。观察模式、流程没在运行时不发
  * - dataset(名称).list({ limit, where: { 字段: 值 }, fields: [字段] }) / get(id) / add(row) / update(id, patch)：读写持久数据集（返回 Promise）
  * - decide({ plan, reason, ... }) → { act: true, ... }；skip(reason) → { act: false, reason }
  * 返回值经 JSON 转换后交回主进程；出错时返回错误信息（Electron 的 executeJavaScript 会丢掉异常详情）。
@@ -35,7 +36,7 @@ export interface ComputeJob {
 export type ComputeOutcome = { ok: true; value: unknown } | { ok: false; error: string };
 
 /** 宿主调用：运行时经 globalThis.__computeHost(jobId, op, args) 回到主进程 */
-export type HostOp = 'log' | 'set' | 'highlight' | 'observe' | 'stopFlow' | 'list' | 'get' | 'add' | 'update';
+export type HostOp = 'log' | 'set' | 'highlight' | 'observe' | 'stopFlow' | 'notify' | 'list' | 'get' | 'add' | 'update';
 
 /* 注意：此函数会被转成源码字符串在另一个环境执行，不能引用外部变量 */
 function installRuntime(): void {
@@ -112,6 +113,7 @@ function installRuntime(): void {
       highlight: (items: unknown, opts?: { ms?: number }) => host('highlight', { items, ms: opts?.ms }),
       observe: () => host('observe', {}),
       stopFlow: () => host('stopFlow', {}),
+      notify: (kind: string, text: string, next?: string) => host('notify', { kind, text, next }),
       // 带上观察模式标记：观察时做的决策，之后关掉观察模式也不会被点击（见步骤“执行点击计划”）
       decide: (o: Record<string, unknown> = {}) => ({ ...o, act: true, ...(job.observing ? { observing: true } : {}) }),
       skip: (reason = '') => ({ act: false, reason }),

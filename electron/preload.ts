@@ -78,6 +78,11 @@ const api: AppApi = {
   onPacks: (cb) => subscribe(IPC.evPacks, cb),
   getLanguage: () => ipcRenderer.invoke(IPC.getLanguage),
   setLanguage: (l) => ipcRenderer.invoke(IPC.setLanguage, l),
+  getNotify: () => ipcRenderer.invoke(IPC.getNotify),
+  setNotify: (s) => ipcRenderer.invoke(IPC.setNotify, s),
+  testNotify: () => ipcRenderer.invoke(IPC.testNotify),
+  telegramChats: (token) => ipcRenderer.invoke(IPC.telegramChats, token),
+  setBoardSince: (account, since) => ipcRenderer.invoke(IPC.setBoardSince, account, since),
   getUpdateState: () => ipcRenderer.invoke(IPC.getUpdateState),
   checkForUpdates: () => ipcRenderer.invoke(IPC.checkForUpdates),
   installUpdate: () => ipcRenderer.invoke(IPC.installUpdate),
@@ -87,7 +92,8 @@ const api: AppApi = {
   onRunnerState: (cb) => subscribe(IPC.evRunnerState, cb),
   onBrowserState: (cb) => subscribe(IPC.evBrowserState, cb),
   onOverlayEvent: (cb) => subscribe(IPC.evOverlay, cb),
-  onObserveOn: (cb) => subscribe(IPC.evObserveOn, cb),
+  onConfigPatched: (cb) => subscribe(IPC.evConfigPatched, cb),
+  onBoardReset: (cb) => subscribe(IPC.evBoardReset, cb),
   onComponentStatus: (cb) => subscribe(IPC.evComponentStatus, cb),
 };
 

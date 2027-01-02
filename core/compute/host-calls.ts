@@ -4,6 +4,7 @@
 import { z } from 'zod';
 import type { LogLevel } from '../../shared/ipc';
 import { t } from '../../shared/i18n';
+import { HALTS, NEXTS, type Halt, type Next } from '../../shared/notify';
 import { MAX_DATASET_ROWS, type Datasets } from '../datasets';
 import type { RuntimeData } from '../runtime-data';
 
@@ -25,6 +26,8 @@ export interface HostCallDeps {
   observe?(): void | Promise<void>;
   /** 停止正在运行的流程，用户再次运行前程序也不自己启动 */
   stopFlow?(): void | Promise<void>;
+  /** 停止投注了，发手机通知；没有界面的场合（命令行）不提供 */
+  halted?(kind: Halt, why: string, next?: Next): void;
 }
 
 const CallSchema = z.discriminatedUnion('op', [
@@ -37,6 +40,7 @@ const CallSchema = z.discriminatedUnion('op', [
   }),
   z.object({ op: z.literal('observe') }),
   z.object({ op: z.literal('stopFlow') }),
+  z.object({ op: z.literal('notify'), kind: z.enum(HALTS), text: z.string().min(1).max(1000), next: z.enum(NEXTS).optional() }),
   z.object({ op: z.literal('list'), name: z.string().max(200), limit: z.number().int().min(1).max(MAX_DATASET_ROWS).optional(), where: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])).optional(), fields: z.array(z.string().max(200)).max(100).optional() }),
   z.object({ op: z.literal('get'), name: z.string().max(200), id: z.unknown() }),
   z.object({ op: z.literal('add'), name: z.string().max(200), row: z.unknown() }),
@@ -80,6 +84,10 @@ export function handleHostCall(deps: HostCallDeps, script: string, op: unknown, 
     if (call.op === 'stopFlow') {
       if (!deps.stopFlow) throw new Error(t('这里不能停止流程', "Flows can't be stopped here"));
       return deps.stopFlow();
+    }
+    if (call.op === 'notify') {
+      deps.halted?.(call.kind, call.text, call.next);
+      return undefined;
     }
     const store = deps.getDatasets();
     if (!store) throw new Error(t('数据集不可用', 'Datasets are unavailable'));

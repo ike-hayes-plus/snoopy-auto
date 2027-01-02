@@ -12,6 +12,7 @@ import { GoInputSchema } from '../shared/compare';
 import { DashboardQuerySchema, DashboardSchema } from '../shared/dashboard';
 import { ResearchQuerySchema } from '../shared/research';
 import { StatsQuerySchema } from '../shared/dataset-stats';
+import { NotifySettingsSchema } from '../shared/notify';
 import { PACK_ID } from '../shared/types';
 import { MAX_LIST } from '../core/datasets';
 
@@ -98,6 +99,11 @@ export function registerIpc(win: BrowserWindow, layer: Layer, ctl: AppController
   handle(IPC.copyPack, (from: unknown, id: unknown, name: unknown) => ctl.copyPack(PackId.parse(from), PackId.parse(id), z.string().max(40).optional().parse(name)));
   handle(IPC.showFile, (path: unknown) => ctl.showFile(z.string().min(1).parse(path)));
   handle(IPC.getLanguage, () => lang());
+  handle(IPC.getNotify, () => ctl.getNotify());
+  handle(IPC.setNotify, (s: unknown) => ctl.setNotify(NotifySettingsSchema.parse(s)));
+  handle(IPC.testNotify, () => ctl.testNotify());
+  handle(IPC.telegramChats, (token: unknown) => ctl.telegramChats(z.string().max(200).parse(token)));
+  handle(IPC.setBoardSince, (account: unknown, since: unknown) => ctl.setBoardSince(z.string().max(2000).parse(account), z.number().parse(since)));
   handle(IPC.setLanguage, (l: unknown) => ctl.setLanguage(z.enum(['zh', 'en']).parse(l)));
   handle(IPC.getUpdateState, () => updater.view);
   handle(IPC.checkForUpdates, () => updater.check(true));

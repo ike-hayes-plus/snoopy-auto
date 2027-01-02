@@ -1,0 +1,176 @@
+/**
+ * 在 Telegram 里操作：应用开着时一直等机器人收到的消息，启动、停止流程，查成绩。
+ * 只认设置里那个 Chat ID 本人的私聊；刚开始听之前、隔太久才收到的启动和改数不执行，免得过时的「启动」突然生效。
+ */
+import { NEXTS, nextLabel, SCORE_RANGES, scoreRangeLabel, type Next, type NotifySettings, type ScoreRange, type TelegramChat } from '../shared/notify';
+import { t } from '../shared/i18n';
+import { TelegramError, type Telegram, type TelegramMessage } from './telegram';
+
+const POLL_S = 25;
+const STALE_MS = 2 * 60_000;
+const RETRY_MS = [5_000, 15_000, 60_000];
+
+type Button = 'start' | 'stop' | 'status';
+/** 要做的事：按钮、看某一段成绩、停了以后怎么继续、改一个数 */
+export type RemoteAction = { do: 'start' | 'stop' } | { do: 'status'; range: ScoreRange } | { do: 'next'; next: Next } | { do: 'set'; name: string; value: number };
+/** 回的话；confirm 不为空时先问一句，点了「确定」才做，做完回它返回的话 */
+export interface RemoteReply {
+  text: string;
+  confirm?(): Promise<string>;
+}
+const CONFIRM_MS = 2 * 60_000;
+
+const actions = (): { command: Button; label: string }[] => [
+  { command: 'start', label: t('启动', 'Start') },
+  { command: 'stop', label: t('停止', 'Stop') },
+  { command: 'status', label: t('查成绩', 'Results') },
+];
+
+/** 常驻在输入框下面的按钮 */
+export const remoteKeyboard = () => ({ keyboard: [actions().map((a) => ({ text: a.label }))], resize_keyboard: true, is_persistent: true });
+
+/** 成绩消息下面的按钮：换一段时间看 */
+const rangeKeyboard = () => ({ inline_keyboard: [SCORE_RANGES.map((r) => ({ text: scoreRangeLabel(r), callback_data: r }))] });
+
+/** 停止投注的消息下面的按钮 */
+export const nextKeyboard = (next: Next) => ({ inline_keyboard: [[{ text: nextLabel(next), callback_data: `next:${next}` }]] });
+const confirmKeyboard = (id: number) => ({ inline_keyboard: [[{ text: t('确定', 'Confirm'), callback_data: `yes:${id}` }, { text: t('不用了', 'Never mind'), callback_data: `no:${id}` }]] });
+
+/** 听不懂的返回 null */
+function actionOf(m: TelegramMessage): RemoteAction | null {
+  if (m.tap) {
+    const range = SCORE_RANGES.find((r) => r === m.tap!.data);
+    if (range) return { do: 'status', range };
+    const next = NEXTS.find((n) => `next:${n}` === m.tap!.data);
+    return next ? { do: 'next', next } : null;
+  }
+  const said = m.text.trim().replace(/^\//, '').replace(/@\w+$/, '').toLowerCase();
+  const button = actions().find((a) => a.command === said || a.label.toLowerCase() === said)?.command;
+  if (button) return button === 'status' ? { do: 'status', range: 'today' } : { do: button };
+  const [, name, value] = /^(\D*[^\d\s:：=])[\s:：=]*(\d[\d,]*(?:\.\d+)?)$/.exec(m.text.trim()) ?? [];
+  return name && value ? { do: 'set', name, value: Number(value.replaceAll(',', '')) } : null;
+}
+
+export interface RemoteDeps {
+  settings(): NotifySettings | null;
+  telegram: Pick<Telegram, 'messages' | 'setCommands' | 'send' | 'chats' | 'answerTap'>;
+  /** 做不了就抛错，原因照样回 */
+  act(a: RemoteAction): Promise<RemoteReply>;
+  /** 听不懂时回的话 */
+  help(): string;
+  log(level: 'info' | 'warn', message: string): void;
+  wait?(ms: number, signal: AbortSignal): Promise<void>;
+  now?(): number;
+}
+
+const sleep = (ms: number, signal: AbortSignal) =>
+  new Promise<void>((done) => {
+    const end = () => (clearTimeout(timer), signal.removeEventListener('abort', end), done());
+    const timer = setTimeout(end, ms);
+    signal.addEventListener('abort', end);
+  });
+
+export class TelegramRemote {
+  private key = '';
+  private abort: AbortController | null = null;
+  /** 听的时候收到过消息的对话：听过的消息「自动获取」就查不到了 */
+  private seen: TelegramChat[] = [];
+  /** 等着点「确定」的那一件；问了新的，旧的就作废 */
+  private asking: { id: number; at: number; run(): Promise<string> } | null = null;
+  /** 问到第几个；从当前时间数起，重开应用后不会和以前消息上的按钮重号 */
+  private asked = Date.now();
+
+  constructor(private readonly deps: RemoteDeps) {}
+
+  /** 设置变了：该听就听，不该听就停；和听有关的没变时不动 */
+  sync(): void {
+    const s = this.deps.settings();
+    const key = s?.on && s.remote && s.token && s.chatId ? `${s.token} ${s.chatId}` : '';
+    if (key === this.key) return;
+    this.stop();
+    this.key = key;
+    if (!s || !key) return;
+    this.abort = new AbortController();
+    void this.listen(s, this.abort.signal);
+  }
+
+  stop(): void {
+    this.abort?.abort();
+    this.abort = null;
+    this.key = '';
+  }
+
+  /** 给机器人发过消息的对话，新的在前。同一个机器人不能两处同时等消息，先停下来再查 */
+  async chats(token: string): Promise<TelegramChat[]> {
+    this.stop();
+    try {
+      const found = await this.deps.telegram.chats(token);
+      return [...found, ...this.seen.filter((c) => !found.some((f) => f.id === c.id))];
+    } finally {
+      this.sync();
+    }
+  }
+
+  private async listen(s: NotifySettings, signal: AbortSignal): Promise<void> {
+    const { telegram, log } = this.deps;
+    let offset: number | null = null;
+    let fails = 0;
+    while (!signal.aborted) {
+      try {
+        if (offset === null) {
+          await telegram.setCommands(s.token, actions().map((a) => ({ command: a.command, description: a.label })));
+          // 只取最后一条，它和它之前的都算看过，不执行
+          const old = await telegram.messages(s.token, -1, 0, signal);
+          old.forEach((m) => this.remember(m));
+          offset = (old.at(-1)?.update ?? -1) + 1;
+        }
+        const list = await telegram.messages(s.token, offset, POLL_S, signal);
+        if (signal.aborted) return;
+        if (fails) log('info', t('Telegram 又连上了', 'Telegram is connected again'));
+        fails = 0;
+        for (const m of list) {
+          offset = m.update + 1;
+          this.remember(m);
+          await this.handle(s, m);
+        }
+      } catch (e) {
+        if (signal.aborted) return;
+        if (!fails) log('warn', t(`收不到 Telegram 里的操作：${(e as Error).message}`, `Can't receive Telegram commands: ${(e as Error).message}`));
+        if (e instanceof TelegramError && !e.retry) return; // 设置不对，改了会重新听
+        await (this.deps.wait ?? sleep)(RETRY_MS[Math.min(fails++, RETRY_MS.length - 1)]!, signal);
+      }
+    }
+  }
+
+  private remember({ chat }: TelegramMessage): void {
+    if (chat) this.seen = [chat, ...this.seen.filter((c) => c.id !== chat.id)].slice(0, 20);
+  }
+
+  private async handle(s: NotifySettings, m: TelegramMessage): Promise<void> {
+    if (!m.chat || m.chat.id !== s.chatId || m.from !== s.chatId) return;
+    const { telegram, log } = this.deps;
+    const now = this.deps.now?.() ?? Date.now();
+    const reply = (text: string, keyboard: object = remoteKeyboard()) => telegram.send(s.token, s.chatId, text, keyboard).catch((e: Error) => log('warn', t(`Telegram 没回上话：${e.message}`, `Couldn't reply in Telegram: ${e.message}`)));
+    const failed = (e: Error) => reply(t(`没成功：${e.message}`, `Failed: ${e.message}`));
+    if (m.tap) await telegram.answerTap(s.token, m.tap.id).catch(() => undefined);
+
+    const [, answer, id] = /^(yes|no):(\d+)$/.exec(m.tap?.data ?? '') ?? [];
+    if (answer) {
+      const ask = this.asking?.id === Number(id) ? this.asking : null;
+      if (!ask || now - ask.at > CONFIRM_MS) return void (await reply(t('这个已经过期了，没有执行', 'This has expired; nothing was done')));
+      this.asking = null;
+      return void (await (answer === 'yes' ? ask.run().then((text) => reply(text), failed) : reply(t('好，没有改', 'OK, nothing changed'))));
+    }
+
+    const action = actionOf(m);
+    if (!action) return void (await reply(this.deps.help()));
+    // 停止、查成绩晚到也照做；消息下面的按钮没有点的时间，但都要再确认
+    if (!m.tap && (action.do === 'start' || action.do === 'set') && now - m.at > STALE_MS) return void (await reply(t(`「${m.text}」隔得太久才收到，没有执行。还要的话再发一次`, `"${m.text}" arrived too late and was not carried out. Send it again if you still want it`)));
+    if (action.do !== 'status') log('info', t(`Telegram 里的操作：${m.text || (action.do === 'next' ? nextLabel(action.next) : '')}`, `From Telegram: ${m.text || (action.do === 'next' ? nextLabel(action.next) : '')}`));
+    await this.deps.act(action).then(({ text, confirm }) => {
+      if (!confirm) return reply(text, action.do === 'status' ? rangeKeyboard() : undefined);
+      this.asking = { id: ++this.asked, at: now, run: confirm };
+      return reply(text, confirmKeyboard(this.asked));
+    }, failed);
+  }
+}

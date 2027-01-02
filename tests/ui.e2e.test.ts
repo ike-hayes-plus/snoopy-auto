@@ -3,6 +3,8 @@
  */
 import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import electronPath from 'electron';
@@ -20,6 +22,31 @@ let fx: FixtureServers;
 let app: ElectronApplication;
 let ui: Page;
 let dataDir: string;
+/** 假的 Telegram：token 是 12:good 才认；say 为用户在手机上发的话 */
+const telegram = {
+  sent: [] as { chat_id: string; text: string }[],
+  inbox: [] as object[],
+  update: 1,
+  say: (text: string) => void telegram.inbox.push({ update_id: telegram.update++, message: { chat: { id: 77, first_name: '小明' }, from: { id: 77 }, date: Math.floor(Date.now() / 1000), text } }),
+  tap: (data: string) => void telegram.inbox.push({ update_id: telegram.update++, callback_query: { id: 'q', from: { id: 77 }, data, message: { chat: { id: 77, first_name: '小明' } } } }),
+  server: createServer((req, res) => {
+    let body = '';
+    req.on('data', (d) => (body += d));
+    req.on('end', async () => {
+      const good = req.url!.startsWith('/bot12:good/');
+      const args = JSON.parse(body || '{}');
+      let result: unknown = true;
+      if (good && req.url!.endsWith('/sendMessage')) telegram.sent.push(args);
+      if (good && req.url!.endsWith('/getUpdates')) {
+        for (let i = 0; args.timeout && !telegram.inbox.length && !res.destroyed && i < 100; i++) await new Promise((r) => setTimeout(r, 50));
+        result = res.destroyed ? [] : args.timeout === 0 ? [] : telegram.inbox.splice(0);
+      }
+      res.writeHead(good ? 200 : 401, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(good ? { ok: true, result } : { ok: false, description: 'Unauthorized' }));
+    });
+  }),
+  start: () => new Promise<string>((done) => telegram.server.listen(0, '127.0.0.1', () => done(`http://127.0.0.1:${(telegram.server.address() as AddressInfo).port}`))),
+};
 const shot = (name: string) => join(tmpdir(), name);
 
 beforeAll(async () => {
@@ -69,7 +96,7 @@ beforeAll(async () => {
           title: '订单看板', dataset: '订单', onReset: 'again', account: 'who', unit: '单', acted: '下单', time: 'at', value: 'net', amount: 'cost', expected: 'ev', variance: 'var', reason: 'why',
           split: { field: 'mode', values: ['模拟', '实盘'] },
           filters: [{ field: 'plan', label: '方案' }],
-          groups: [{ label: '按方案', field: 'plan', names: { 甲: '甲', 乙: '乙' } }], parts: { group: '按方案' },
+          groups: [{ label: '按方案', field: 'plan', names: { 甲: '甲', 乙: '乙' } }], parts: { group: '按方案' }, report: { split: '模拟', limits: ['上限'] },
           columns: [{ label: '方案', field: 'plan' }, { label: '输赢', field: 'net', format: 'signed' }, { label: '理由', field: 'why', missing: '照常' }],
           compare: { label: '桌台对照', source: '桌台', plan: '方法', read: 'tables', fields: ['plan', 'at', 'net'], few: 2, above: 60, using: '模式', current: { title: '这桌的胜率', data: '桌', key: ['id'], name: 'name' }, go: { label: '去这桌', run: 'go' } },
         },
@@ -128,7 +155,7 @@ beforeAll(async () => {
   app = await _electron.launch({
     executablePath: electronPath as unknown as string,
     args: [join(import.meta.dirname, '..'), `--user-data-dir=${join(dataDir, 'electron')}`],
-    env: appEnv({ DATA_DIR: dataDir }),
+    env: appEnv({ DATA_DIR: dataDir, TELEGRAM_URL: await telegram.start() }),
   });
   ui = await app.firstWindow();
   await ui.getByText('环境与变量配置').waitFor();
@@ -155,6 +182,7 @@ beforeEach(({ onTestFailed }) => {
 afterAll(async () => {
   await app?.close().catch(() => undefined);
   await fx?.close();
+  telegram.server.close();
 });
 
 /** 内嵌视图对应的 Playwright 页面 */
@@ -1308,6 +1336,76 @@ it('从库里选的变量：下面的说明默认收起，展开后随所选的�
   await goto('配置');
   await scheme.selectOption(before);
   await expect.poll(() => scheme.inputValue()).toBe(before); // 浏览器开着时要等它重开完才算切换好
+});
+
+it('手机通知：填 token、自动获取对话、发测试消息；在手机上启动、停止、查成绩、改上限、清零；总开关关了选择还在，重新打开照旧', async () => {
+  const layer = await layerPage(app);
+  const scheme = ui.getByLabel('当前方案', { exact: true });
+  const before = await scheme.inputValue();
+  await scheme.selectOption({ label: '子流程' });
+  await expect.poll(() => scheme.locator('option:checked').textContent()).toBe('子流程');
+  await goto('运行');
+  const open = async () => {
+    await ui.getByRole('button', { name: '更多', exact: true }).click();
+    await layer.getByRole('menuitem', { name: '手机通知…' }).click();
+  };
+  await open();
+  const box = layer.getByRole('dialog', { name: '手机通知' });
+  const boxes = () => box.getByRole('checkbox').evaluateAll((l) => l.map((e) => (e as HTMLInputElement).checked));
+  await expect.poll(boxes).toEqual([true, true, true, true, true, true]);
+  await box.getByLabel('机器人 token').fill('12:bad');
+  await box.getByRole('button', { name: '自动获取' }).click();
+  await box.getByText('token 不对').waitFor();
+  await box.getByLabel('机器人 token').fill('12:good');
+  telegram.say('你好');
+  await box.getByRole('button', { name: '自动获取' }).click();
+  await box.getByText('发给「小明」').waitFor();
+  expect(await box.getByLabel('发给谁（Chat ID）').inputValue()).toBe('77');
+  await box.getByRole('button', { name: '发测试消息' }).click();
+  await box.getByText('已发出').waitFor();
+  expect(telegram.sent).toMatchObject([{ chat_id: '77', text: expect.stringMatching(/^【测试消息】\n账号：/) }]);
+  // 在手机上操作：没在运行时停不了，查成绩能换时间段
+  const answer = async (ask: () => void) => {
+    const before = telegram.sent.length;
+    ask();
+    await expect.poll(() => telegram.sent.length, { timeout: 10_000 }).toBe(before + 1);
+    return telegram.sent.at(-1)!.text;
+  };
+  expect(await answer(() => telegram.say('停止'))).toContain('没有在运行');
+  expect(await answer(() => telegram.say('查成绩'))).toMatch(/^【实盘成绩】/);
+  expect(await answer(() => telegram.tap('7d'))).toMatch(/^【实盘成绩】\n账号：我的账号\n没有在运行\n近 7 天：\+20，胜率 50\.0%（1 胜 1 负 0 平）.*\n· 甲：/);
+  // 改上限、清零：先问，点了「确定」才改，界面跟着变
+  const yes = () => telegram.tap(((telegram.sent.at(-1) as any).reply_markup.inline_keyboard[0][0] as { callback_data: string }).callback_data);
+  expect(await answer(() => telegram.say('上限 5000'))).toMatch(/「上限」从 \d+ 改成 5000？/);
+  expect(JSON.stringify(await savedConfig())).not.toContain('"5000"');
+  expect(await answer(yes)).toContain('改好了');
+  await expect.poll(async () => JSON.stringify(await savedConfig())).toContain('"5000"');
+  await expect.poll(() => ui.getByLabel('上限', { exact: true }).inputValue()).toBe('5000');
+  expect(await answer(() => telegram.say('上限 0'))).toContain('要大于 0');
+  expect(await answer(() => telegram.tap('next:board'))).toContain('重开一场？');
+  expect(await answer(yes)).toContain('已清零');
+  await ui.getByText(/清零开始/).waitFor();
+  await ui.getByText('计算脚本「跟着清零」：返回：从头数').first().waitFor();
+  // 浏览器没开也能启动：先开浏览器再跑当前流程
+  expect(await answer(() => telegram.say('/start'))).toMatch(/^【已启动】\n账号：.*\n流程「主流程」\n实盘/);
+  await ui.getByText('Telegram 里的操作：/start').first().waitFor();
+  expect(await answer(() => telegram.say('停止'))).toMatch(/已停止|没有在运行/);
+  await ui.evaluate(() => (window as any).api.closeBrowser());
+  await box.getByText('账号被挤').click();
+  await box.getByLabel('隔多少分钟').fill('30');
+  await box.getByRole('switch', { name: '手机通知总开关' }).click();
+  await layer.screenshot({ path: shot('ui-notify.png') });
+  await box.getByRole('button', { name: '关闭' }).click();
+  await open();
+  await expect.poll(boxes).toEqual([true, true, false, true, true, true]);
+  expect(await box.getByLabel('隔多少分钟').inputValue()).toBe('30');
+  expect(await box.getByRole('switch', { name: '手机通知总开关' }).isChecked()).toBe(false);
+  expect(await readFile(join(dataDir, 'app.json'), 'utf8')).not.toContain('12:good');
+  await box.getByRole('button', { name: '关闭' }).click();
+  await ui.evaluate(() => sessionStorage.removeItem('scoreboard'));
+  await scheme.selectOption(before);
+  await ui.reload();
+  await ui.getByText('环境与变量配置').waitFor();
 });
 
 it('计分板和看板：计分板从启动算起，清零不删记录，历史弹窗按时间段看；看板点开是独立窗口，可按时间和字段筛选、切换分组；不挡页面，可拖动，切页面不关、换方案关掉', async () => {

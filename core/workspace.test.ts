@@ -20,6 +20,15 @@ describe('多方案存储', () => {
     expect(again.workspace.state()).toEqual(ws.state());
   });
 
+  it('手机通知的设置：没存过是默认值；token 加密写盘，重开读得出', async () => {
+    const dir = await tempDir();
+    const { workspace: ws } = await Workspace.open(dir);
+    expect(ws.notify).toMatchObject({ on: true, token: '', everyMinutes: 60 });
+    await Promise.all([ws.setNotify({ ...ws.notify, token: '1:old' }), ws.setNotify({ ...ws.notify, on: false, token: '1:abc' })]);
+    expect(await readFile(join(dir, 'app.json'), 'utf8')).not.toContain('1:abc');
+    expect((await Workspace.open(dir)).workspace.notify).toMatchObject({ on: false, token: '1:abc' });
+  });
+
   it('新建、重名自动编号、重命名、切换、删除（文件保留）', async () => {
     const dir = await tempDir();
     const { workspace: ws } = await Workspace.open(dir);

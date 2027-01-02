@@ -1,6 +1,7 @@
 /**
  * 主进程状态中枢：配置、浏览器会话、内嵌视图布局与流程执行器。IPC 层只做参数校验后转发到这里。
  */
+import { randomBytes } from 'node:crypto';
 import { createHash } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
 import { Readable } from 'node:stream';
@@ -8,7 +9,7 @@ import { pipeline } from 'node:stream/promises';
 import { SecretBox } from '../core/secrets';
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { basename, join, relative, isAbsolute } from 'node:path';
-import { app, dialog, Notification, powerSaveBlocker, screen, session, shell, WebContentsView, BrowserWindow } from 'electron';
+import { app, dialog, net, Notification, powerSaveBlocker, screen, session, shell, WebContentsView, BrowserWindow } from 'electron';
 import { DATASET_SRC_FIELD, type BrowserState, type DataEntryView, type DatasetInfo, type LoadConfigResult, type LogEntry, type LogLevel, type RunnerState, type ViewArea, type ViewZoom, type WorkspaceState } from '../shared/ipc';
 import { CompareItemSchema, compareView, GoResultSchema, hereOf, type Compare, type CompareItem, type CompareView, type GoInput, type GoResult, type Here } from '../shared/compare';
 import { dashboardStats, type Dashboard, type DashboardQuery, type DashboardStats } from '../shared/dashboard';
@@ -39,6 +40,9 @@ import { AutoCompute } from '../core/compute/auto-compute';
 import type { HighlightItem } from '../core/compute/host-calls';
 import { DatasetRouter, MAX_DATASET_ROWS, toCsv, type Datasets } from '../core/datasets';
 import { PackStore } from '../core/packs';
+import { Notifier } from '../core/notifier';
+import { Telegram, TelegramError } from '../core/telegram';
+import { nextKeyboard, remoteKeyboard, TelegramRemote, type RemoteAction, type RemoteReply } from '../core/telegram-remote';
 import { Analysis, type CollectPage, type ResearchPlan } from '../core/research/analysis';
 import { syncRecords } from '../core/research/records';
 import { ResearchStore } from '../core/research/store';
@@ -48,7 +52,10 @@ import { RuntimeData } from '../core/runtime-data';
 import { readSchemeFile, Workspace } from '../core/workspace';
 import { codeInScheme, describeChanges, keepPackSecrets, mergeOverLocal, type CodeSummary } from '../shared/scheme-file';
 import { setLang, t, type Lang } from '../shared/i18n';
-import { APP_NAME } from '../shared/brand';
+import { APP_NAME, envVar } from '../shared/brand';
+import { getPath } from '../shared/data-match';
+import { patched, type ConfigPatch } from '../shared/config-patch';
+import { scoreLines, scoreRangeLabel, type Next, type NotifySettings, type ScoreRange, type TelegramChat } from '../shared/notify';
 import { dominantColor } from '../core/runner/region-color';
 import { captureTemplate, clickInside, findRegion, regionShot } from '../core/runner/targets';
 import { computeJob, describeResult } from '../core/runner/steps';
@@ -63,11 +70,15 @@ export interface ControllerEvents {
   datasets(list: DatasetInfo[]): void;
   research(s: ResearchState): void;
   packs(list: PackInfo[]): void;
-  /** 脚本打开了观察模式：界面里的配置跟着改 */
-  observeOn(): void;
+  /** 脚本、手机改了配置：界面里的跟着改 */
+  configPatched(patch: ConfigPatch): void;
+  /** 在手机上清零了计分板 */
+  boardReset(e: { account: string; at: number }): void;
 }
 
 const DATA_PUSH_MS = 200;
+/** 在 Telegram 里点了停止，最多等这么久再回话 */
+const REMOTE_STOP_MS = 20_000;
 /** 对照表一次读多少条记录 */
 const COMPARE_BATCH = 2000;
 /** 包的更新检查：启动后稍等一次，之后每 6 小时 */
@@ -124,6 +135,29 @@ export class AppController {
     getData: () => this.runtimeData,
     log: (level, message) => this.log(level, message),
   });
+  private readonly telegram = new Telegram((url, init) => net.fetch(url, init), process.env[envVar('TELEGRAM_URL')] || undefined);
+  readonly notifier = new Notifier({
+    settings: () => this.workspace?.notify ?? null,
+    live: () => ['running', 'paused'].includes(this.runner.getState().status) && !this.config.observeMode && !this.analysis.forceObserve,
+    account: () => this.accountName,
+    score: (minutes) => this.score(minutes),
+    send: (s, text, next) => this.telegram.send(s.token, s.chatId, text, !s.remote ? undefined : next ? nextKeyboard(next) : remoteKeyboard()),
+    hint: (why) => {
+      const name = this.ws.notify.remote && this.scoreSpec()?.report.limits.find((n) => why.includes(n));
+      return name ? t(`要改上限就发：${name} 数字`, `To change the limit, send: ${name} number`) : null;
+    },
+    retryable: (e) => e instanceof TelegramError && e.retry,
+    log: (level, message) => this.log(level, message),
+  });
+  private readonly remote = new TelegramRemote({
+    settings: () => this.workspace?.notify ?? null,
+    telegram: this.telegram,
+    act: (a) => this.remoteAction(a),
+    help: () => this.remoteHelp(),
+    log: (level, message) => this.log(level, message),
+  });
+  private readonly launchedAt = Date.now();
+  private readonly boardSince = new Map<string, number>();
   private workspace: Workspace | null = null;
   /** 界面选择的账号（按方案记）；未选择时用配置中的 activeAccountId */
   private chosenAccount: { scheme: string; id: string } | null = null;
@@ -230,6 +264,7 @@ export class AppController {
       onLog: (e) => events.log(this.tagged(e)),
       forceObserve: () => this.analysis.forceObserve,
       notify: (title, body) => this.notify(title, body),
+      onFault: (why) => this.notifier.halted('fault', why, this.runner.getState().status === 'paused' ? 'resume' : 'start'),
       onState: (s) => {
         events.runnerState(s);
         if (s.status === 'idle') void this.layout(); // 运行中锁住的页面高度，跑完再跟上窗口
@@ -644,6 +679,8 @@ export class AppController {
       const check = () => void this.checkPackUpdates(false).catch(() => undefined);
       setTimeout(check, FIRST_PACK_CHECK_MS).unref();
       setInterval(check, PACK_CHECK_EVERY_MS).unref();
+      this.notifier.start();
+      this.remote.sync();
     }
     return { config: this.config, dataDir: this.dataDir, issue: this.loadIssue, workspace: this.ws.state(), packs: this.packs.list() };
   }
@@ -673,6 +710,165 @@ export class AppController {
   async setLanguage(language: Lang): Promise<void> {
     await this.ws.setLanguage(language);
     setLang(language);
+  }
+
+  // ───────────── 手机通知 ─────────────
+
+  getNotify(): NotifySettings {
+    return this.ws.notify;
+  }
+
+  async setNotify(s: NotifySettings): Promise<void> {
+    await this.ws.setNotify(s);
+    this.remote.sync();
+  }
+
+  testNotify(): Promise<void> {
+    return this.notifier.test(this.ws.notify);
+  }
+
+  telegramChats(token: string): Promise<TelegramChat[]> {
+    return this.remote.chats(token);
+  }
+
+  /** 在 Telegram 里点的操作，和界面上的按钮一样；返回要回的话 */
+  private async remoteAction(a: RemoteAction): Promise<RemoteReply> {
+    const { notifier, runner } = this;
+    const say = (title: string, lines: string[] = []) => ({ text: notifier.message(title, lines) });
+    const status = this.analysis.forceObserve ? 'idle' : runner.getState().status;
+    const mode = () => (this.config.observeMode ? t('观察模式，不真的下注', 'observe mode, no real bets') : t('实盘', 'real run'));
+    const error = runner.getState().error;
+    const now = { idle: t('没有在运行', 'Not running'), running: t(`运行中，${mode()}`, `Running, ${mode()}`), paused: t(`暂停中${error ? `：${error}` : ''}`, `Paused${error ? `: ${error}` : ''}`), stopping: t('正在停止', 'Stopping') }[status];
+    switch (a.do) {
+      case 'status': {
+        const span = this.spanOf(a.range);
+        const from = new Date(span.since).toTimeString().slice(0, 5);
+        const label = scoreRangeLabel(a.range) + (a.range === 'board' ? t(`（${from} 起）`, ` (since ${from})`) : '');
+        return say(t('实盘成绩', 'Real results'), [now, ...(this.scoreOf([{ label, ...span, parts: true }]) ?? [t('当前方案没有成绩可看', 'The current scheme has no results')])]);
+      }
+      case 'stop':
+        if (status === 'idle') return say(now);
+        await Promise.race([runner.stop(), new Promise((r) => setTimeout(r, REMOTE_STOP_MS))]);
+        return runner.getState().status === 'idle' ? say(t('已停止', 'Stopped'), notifier.score()) : say(t('正在停止', 'Stopping'), [t('手头这一步还没做完，过一会儿点「查成绩」看停了没有', 'The current step is still finishing; tap "Results" in a moment to check')]);
+      case 'start':
+        return status === 'idle' ? say(t('已启动', 'Started'), [await this.remoteStart(), mode()].filter(Boolean)) : say(now);
+      case 'next':
+        return this.remoteNext(a.next, status, now, mode);
+      case 'set':
+        return this.remoteLimit(a.name, a.value);
+    }
+  }
+
+  /** 浏览器没开就先开，再跑当前流程；返回流程名 */
+  private async remoteStart(): Promise<string> {
+    const { flows, activeFlowId } = this.effectiveConfig();
+    const flow = flows.find((f) => f.id === activeFlowId) ?? flows[0];
+    if (!flow) throw new Error(t('方案里还没有流程', 'The scheme has no flows yet'));
+    if (!this.session) await this.openBrowser();
+    await this.runFlow(flow.id);
+    return t(`流程「${flow.name || flow.id}」`, `Flow "${flow.name || flow.id}"`);
+  }
+
+  /** 停了以后继续：现在用不着的直接说明，用得着的先问 */
+  private remoteNext(next: Next, status: RunnerState['status'], now: string, mode: () => string): RemoteReply {
+    const ask = (title: string, lines: string[], run: () => Promise<string[]>): RemoteReply => ({ text: this.notifier.message(title, lines), confirm: async () => this.notifier.message(t('好了', 'Done'), await run()) });
+    const idle = status === 'idle' ? [t('流程没有在运行，还要点「启动」', 'The flow is not running; tap Start as well')] : [];
+    const no = (why: string) => ({ text: this.notifier.message(why, []) });
+    if (next === 'start') return status === 'idle' ? ask(t('启动流程？', 'Start the flow?'), [mode()], async () => [await this.remoteStart(), mode()]) : no(now);
+    if (next === 'live') {
+      if (!this.config.observeMode) return no(t('现在就是实盘', 'Already running for real'));
+      return ask(t('关掉观察，继续实盘？', 'Turn observe off and bet for real?'), this.notifier.score(), async () => {
+        await this.patchConfig({ observeMode: false });
+        return [t('从下一局起真的下注', 'Real bets start with the next decision'), ...idle];
+      });
+    }
+    if (next === 'resume') {
+      if (status !== 'paused') return no(now);
+      return ask(t('解除暂停？', 'Resume?'), [now, mode()], async () => (this.runner.resume(), [t('已解除，接着执行', 'Resumed')]));
+    }
+    return ask(t('计分板清零，重开一场？', 'Reset the scoreboard and start a new session?'), [t('记录不删，本场的亏损和净输从现在重新算', 'Nothing is deleted; session limits count from now')], async () => {
+      await this.resetBoard();
+      return [t('已清零，从现在重新算', 'Reset; counting from now'), ...idle];
+    });
+  }
+
+  /** 在手机上清零计分板：和界面上的「清零」一样，界面跟着从现在算 */
+  private async resetBoard(): Promise<void> {
+    const found = this.scoreSpec();
+    if (!found) throw new Error(t('当前方案没有计分板', 'The current scheme has no scoreboard'));
+    const at = Date.now();
+    if (found.spec.onReset) await this.runScript(refIn(found.packId, found.spec.onReset));
+    this.setBoardSince(this.accountName, at);
+    this.events.boardReset({ account: this.accountName, at });
+  }
+
+  /** 改一个上限：先说从多少改到多少、已经输赢多少 */
+  private remoteLimit(name: string, value: number): RemoteReply {
+    const names = this.scoreSpec()?.report.limits ?? [];
+    const declared = this.composition().config.variables.find((v) => v.name.trim() === name);
+    if (!names.includes(name) || !declared) return { text: this.remoteHelp() };
+    const own = this.config.variables.find((v) => v.name.trim() === name);
+    if (own?.perAccount) throw new Error(t(`「${name}」是各账号分别设的，请在应用里改`, `"${name}" is set per account; change it in the app`));
+    if (!(value > 0)) throw new Error(t('要大于 0：0 是不设上限，只能在应用里改', 'Must be above 0: 0 means no limit and can only be set in the app'));
+    const lines = this.scoreOf([{ label: scoreRangeLabel('today'), ...this.spanOf('today') }, { label: t('累计', 'All time'), since: 0 }]) ?? [];
+    return {
+      text: this.notifier.message(t(`「${name}」从 ${declared.value} 改成 ${value}？`, `Change "${name}" from ${declared.value} to ${value}?`), lines),
+      confirm: async () => {
+        await this.patchConfig({ variable: { ...(own ?? { ...declared, id: randomBytes(6).toString('hex'), perAccount: false }), value: String(value) } });
+        this.log('info', t(`在 Telegram 里把「${name}」从 ${declared.value} 改成 ${value}`, `"${name}" changed from ${declared.value} to ${value} in Telegram`));
+        return this.notifier.message(t('改好了', 'Changed'), [t(`「${name}」现在是 ${value}，从下一次决策起生效`, `"${name}" is now ${value}, effective from the next decision`)]);
+      },
+    };
+  }
+
+  private remoteHelp(): string {
+    const vars = this.composition().config.variables;
+    const limits = (this.scoreSpec()?.report.limits ?? []).flatMap((n) => vars.find((v) => v.name.trim() === n) ?? []);
+    return [
+      t('点下面的按钮：启动、停止、查成绩', 'Use the buttons below: Start, Stop, Results'),
+      ...(limits.length ? [t(`改上限就发名称和数字，如“${limits[0]!.name} 20000”，会先问你再改。现在：`, `To change a limit, send its name and a number, e.g. "${limits[0]!.name} 20000"; you'll be asked first. Now:`), ...limits.map((v) => `${v.name} ${v.value}`)] : []),
+    ].join('\n');
+  }
+
+  /** 当前账号真实执行的成绩：今天的，minutes 不为空时另加最近这些分钟的；没有声明 report 的看板返回 null */
+  private score(minutes?: number): string[] | null {
+    return this.scoreOf([
+      { label: scoreRangeLabel('today'), ...this.spanOf('today'), parts: true },
+      ...(minutes ? [{ label: t(`近 ${minutes} 分钟`, `Last ${minutes} min`), since: Date.now() - minutes * 60_000 }] : []),
+    ]);
+  }
+
+  private spanOf(range: ScoreRange): { since: number; until?: number } {
+    const now = new Date();
+    const midnight = (daysAgo: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysAgo).getTime();
+    if (range === 'yesterday') return { since: midnight(1), until: midnight(0) };
+    if (range === 'board') return { since: this.boardSince.get(this.accountName) ?? this.launchedAt };
+    return { since: range === '7d' ? now.getTime() - 7 * 86_400_000 : midnight(0) };
+  }
+
+  /** 界面上计分板从什么时候算起（按账号） */
+  setBoardSince(account: string, since: number): void {
+    this.boardSince.set(account, since);
+  }
+
+  /** 声明了 report 的看板，和它所在的包 */
+  private scoreSpec() {
+    for (const { pack } of this.composition().packs) {
+      const spec = pack.panel?.dashboard;
+      if (spec?.report) return { packId: pack.id, spec, report: spec.report };
+    }
+    return null;
+  }
+
+  private scoreOf(spans: { label: string; since: number; until?: number; parts?: boolean }[]): string[] | null {
+    const found = this.scoreSpec();
+    if (!found) return null;
+    const { spec, report: { split, balance } } = found;
+    return scoreLines(
+      spec,
+      spans.map(({ label, parts, ...span }) => ({ label, parts, stats: this.dashboardStats(spec, { split, ...span, account: this.accountName }) })),
+      balance && getPath(this.runtimeData?.get(balance.data)?.value, balance.field),
+    );
   }
 
   // ───────────── 包 ─────────────
@@ -816,10 +1012,7 @@ export class AppController {
     const observed = this.config.observeMode;
     const account = this.account?.id;
     this.config = await this.ws.save(this.ws.activeId, input);
-    if (observed !== this.config.observeMode) {
-      if (this.config.observeMode) this.logObserving();
-      else this.log('info', t('观察模式已关闭：从下一次决策起，受它控制的步骤会真实执行', 'Observe mode is off: from the next decision on, the steps it controls run for real'));
-    }
+    this.logObserveChange(observed);
     const next = this.config.browser;
     if (this.session && (prev.pageMode !== next.pageMode || prev.viewport.width !== next.viewport.width || prev.viewport.height !== next.viewport.height || prev.responsive !== next.responsive || prev.fitHeight !== next.fitHeight)) {
       await this.layout();
@@ -829,17 +1022,29 @@ export class AppController {
     return this.config;
   }
 
-  private logObserving(): void {
-    this.log('info', t('观察模式已开启，立即生效：受它控制的步骤不再执行', 'Observe mode is on, effective immediately: the steps it controls no longer run'));
+  private logObserveChange(before: boolean): void {
+    if (before === this.config.observeMode) return;
+    this.log(
+      'info',
+      this.config.observeMode
+        ? t('观察模式已开启，立即生效：受它控制的步骤不再执行', 'Observe mode is on, effective immediately: the steps it controls no longer run')
+        : t('观察模式已关闭：从下一次决策起，受它控制的步骤会真实执行', 'Observe mode is off: from the next decision on, the steps it controls run for real'),
+    );
   }
 
-  /** 脚本打开观察模式：先在内存里生效，再存盘并通知界面（界面存的是整份配置，不通知会被它盖回去） */
+  /** 脚本打开观察模式 */
   private async observeOn(): Promise<void> {
-    if (this.config.observeMode) return;
-    this.config = { ...this.config, observeMode: true };
-    this.logObserving();
-    this.events.observeOn();
+    if (!this.config.observeMode) await this.patchConfig({ observeMode: true });
+  }
+
+  /** 不是在界面上改的：先在内存里生效，再存盘并通知界面（界面存的是整份配置，不通知会被它盖回去） */
+  private async patchConfig(patch: ConfigPatch): Promise<void> {
+    const observed = this.config.observeMode;
+    this.config = patched(this.config, patch);
+    this.logObserveChange(observed);
+    this.events.configPatched(patch);
     await this.ws.save(this.ws.activeId, this.config);
+    this.configChanged();
   }
 
   // ───────────── 方案 ─────────────
@@ -1473,6 +1678,7 @@ export class AppController {
         this.analysis.hold();
         void this.runner.stop();
       },
+      halted: (...e: Parameters<Notifier['halted']>) => this.notifier.halted(...e),
       highlight: (items: HighlightItem[], ms: number) => void this.overlay?.highlight(items, ms).catch(() => undefined),
     };
   }
@@ -1499,6 +1705,8 @@ export class AppController {
 
   /** 应用退出：结束计算进程与浏览器 */
   async shutdown(): Promise<void> {
+    this.notifier.stop();
+    this.remote.stop();
     this.packStore?.close();
     if (this.runner.getState().status !== 'idle') await this.runner.stop(); // 先停流程，收尾时不能再点击
     // 页面还开着时把手头的记录做完，再关浏览器；刚写的记录存进研究库后才关库

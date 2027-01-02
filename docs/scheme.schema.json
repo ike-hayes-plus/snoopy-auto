@@ -668,6 +668,39 @@
                       "group"
                     ]
                   },
+                  "report": {
+                    "type": "object",
+                    "properties": {
+                      "split": {
+                        "type": "string"
+                      },
+                      "limits": {
+                        "default": [],
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "balance": {
+                        "type": "object",
+                        "properties": {
+                          "data": {
+                            "type": "string"
+                          },
+                          "field": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "data",
+                          "field"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "split"
+                    ]
+                  },
                   "columns": {
                     "default": [],
                     "type": "array",

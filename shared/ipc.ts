@@ -7,6 +7,8 @@ import type { DatasetStats, StatsQuery } from './dataset-stats';
 import type { ComponentStatuses, OverlayEvent, PickMode } from './overlay';
 import type { ResearchQuery, ResearchState, ResearchView } from './research';
 import type { Lang } from './i18n';
+import type { ConfigPatch } from './config-patch';
+import type { NotifySettings, TelegramChat } from './notify';
 import type { AppConfig, BrowserSettings, PackInfo } from './types';
 
 export type RunStatus = 'idle' | 'running' | 'paused' | 'stopping';
@@ -207,8 +209,10 @@ export interface AppApi {
   onRunnerState(cb: (state: RunnerState) => void): () => void;
   onBrowserState(cb: (state: BrowserState) => void): () => void;
   onOverlayEvent(cb: (e: OverlayEvent) => void): () => void;
-  /** 脚本打开了观察模式 */
-  onObserveOn(cb: () => void): () => void;
+  /** 脚本、手机改了配置 */
+  onConfigPatched(cb: (patch: ConfigPatch) => void): () => void;
+  /** 在手机上清零了计分板 */
+  onBoardReset(cb: (e: { account: string; at: number }) => void): () => void;
   onComponentStatus(cb: (s: ComponentStatuses) => void): () => void;
   /** 窗口即将关闭：界面保存未写入的修改后调用 closeReady */
   onBeforeClose(cb: () => void): () => void;
@@ -271,6 +275,13 @@ export interface AppApi {
   getLanguage(): Promise<Lang>;
   /** 切换界面语言并存进设置；之后界面要重新载入 */
   setLanguage(language: Lang): Promise<void>;
+  /** 手机通知的设置；test 按存着的设置发一条，chats 列出给机器人发过消息的对话 */
+  getNotify(): Promise<NotifySettings>;
+  setNotify(s: NotifySettings): Promise<void>;
+  testNotify(): Promise<void>;
+  telegramChats(token: string): Promise<TelegramChat[]>;
+  /** 告诉主进程计分板从什么时候算起，在 Telegram 里查计分板时用 */
+  setBoardSince(account: string, since: number): Promise<void>;
   getUpdateState(): Promise<UpdateState>;
   checkForUpdates(): Promise<UpdateState>;
   installUpdate(): Promise<void>;
@@ -345,7 +356,8 @@ export const IPC = {
   splitResearch: 'research:split',
   exportResearch: 'research:export',
   evResearch: 'research:ev',
-  evObserveOn: 'observe:on',
+  evConfigPatched: 'config:patched',
+  evBoardReset: 'notify:board-reset',
   exportDataset: 'dataset:export',
   clearDataset: 'dataset:clear',
   savePack: 'pack:save',
@@ -360,6 +372,11 @@ export const IPC = {
   evPacks: 'event:packs',
   getLanguage: 'app:get-language',
   setLanguage: 'app:set-language',
+  getNotify: 'notify:get',
+  setNotify: 'notify:set',
+  testNotify: 'notify:test',
+  telegramChats: 'notify:chats',
+  setBoardSince: 'notify:board-since',
   getUpdateState: 'update:state',
   checkForUpdates: 'update:check',
   installUpdate: 'update:install',

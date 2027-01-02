@@ -17,7 +17,7 @@ export const RELEASES_URL = `https://github.com/${REPO}/releases`;
 /** 打包后的数据目录（在用户主目录下） */
 export const DATA_DIR_NAME = `.${name}`;
 
-/** 环境变量名：DATA_DIR 指定数据目录；UPDATE_URL / UPDATE_APP 供自动更新测试用 */
-export function envVar(key: 'DATA_DIR' | 'UPDATE_URL' | 'UPDATE_APP' | 'LANG'): string {
+/** 环境变量名：DATA_DIR 指定数据目录；UPDATE_URL / UPDATE_APP 供自动更新测试用，TELEGRAM_URL 为 Telegram 接口的地址（测试用） */
+export function envVar(key: 'DATA_DIR' | 'UPDATE_URL' | 'UPDATE_APP' | 'TELEGRAM_URL' | 'LANG'): string {
   return `${brand.envPrefix}_${key}`;
 }

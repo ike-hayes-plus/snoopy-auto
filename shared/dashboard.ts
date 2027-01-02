@@ -62,6 +62,8 @@ export const DashboardSchema = z.object({
    * 计分板只展开一种：current 指的运行数据写着的那个 split 值（如正在跑的模式），没有就是第一个；历史弹窗每种都展开
    */
   parts: z.object({ group: z.string(), current: z.object({ data: z.string(), field: z.string() }).optional() }).optional(),
+  /** 手机通知里的成绩：split 为真实执行的那个值，balance 为余额在哪份运行数据的哪个字段，limits 为能在手机上改的数字变量（要大于 0） */
+  report: z.object({ split: z.string(), limits: z.array(z.string()).default([]), balance: z.object({ data: z.string(), field: z.string() }).optional() }).optional(),
   /** 明细的列；field 可以是点分路径。items 不为空时取这些子字段连起来：字段是数组时取每一项的，是对象时如「88 / 42」（format 为 number 时取整、加千分位）。missing 为取不到值时显示的文字 */
   columns: z.array(z.object({ label: z.string(), field: z.string(), items: z.array(z.string()).default([]), format: z.enum(['text', 'time', 'number', 'signed']).default('text'), missing: z.string().default('') })).default([]),
   /** 对照表：每个来源上每个方案押中多少，见 shared/compare.ts */

@@ -3,7 +3,7 @@
  * 历史弹窗看某一段时间的，看板看详细的。没有另外计数，都从看板用的数据集里算。
  */
 import { ChartLine, History, X } from 'lucide-react';
-import { Fragment, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import type { Dashboard, DashboardGroupRow } from '../../shared/dashboard';
 import { t } from '../../shared/i18n';
 import { refIn, researchOf } from '../../shared/packs';
@@ -32,6 +32,13 @@ const saved = sessionStorage.getItem(STARTS);
 let starts: Starts = saved ? (JSON.parse(saved) as Starts) : { launched: Date.now(), cleared: {} };
 const keep = (next: Starts) => sessionStorage.setItem(STARTS, JSON.stringify((starts = next)));
 keep(starts);
+/** 计分板开着时，起点在别处改了要重画 */
+let startsChanged = () => undefined as void;
+const clearAt = (account: string, at: number) => {
+  keep({ ...starts, cleared: { ...starts.cleared, [account]: at } });
+  startsChanged();
+};
+api().onBoardReset((e) => clearAt(e.account, e.at));
 
 const GRID = 'grid grid-cols-[auto_repeat(4,auto)] items-baseline gap-x-2.5 gap-y-1 whitespace-nowrap tabular-nums text-slate-300';
 
@@ -191,12 +198,16 @@ function Score({ packId, spec }: { packId?: string; spec: Dashboard }) {
   const [, redraw] = useState(0);
   const cleared = starts.cleared[name];
   const since = cleared ?? starts.launched;
+  useEffect(() => {
+    startsChanged = () => redraw((n) => n + 1);
+    return () => void (startsChanged = () => undefined);
+  }, []);
+  useEffect(() => void api().setBoardSince(name, since), [name, since]);
   const current = spec.parts?.current;
   const now = current && read(current.data)?.(current.field);
   const only = spec.split.values.find((v) => v === now) ?? spec.split.values[0]!;
   const clear = () => {
-    keep({ ...starts, cleared: { ...starts.cleared, [name]: Date.now() } });
-    redraw((n) => n + 1);
+    clearAt(name, Date.now());
     if (packId && spec.onReset) void run(() => api().runScript(runtimeId(refIn(packId, spec.onReset))));
   };
   // 没有时间字段的分不出先后，只能算全部

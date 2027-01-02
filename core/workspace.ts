@@ -23,6 +23,7 @@ import { adoptLogins } from '../shared/accounts';
 import { mapSecrets, SecretBox } from './secrets';
 import { EXPORT_FORMAT, parseSchemeFile, type SchemeFileData } from '../shared/scheme-file';
 import { parseLang, t, type Lang } from '../shared/i18n';
+import { NotifySettingsSchema, type NotifySettings } from '../shared/notify';
 
 const INDEX_FILE = 'app.json';
 const SCHEMES_DIR = 'schemes';
@@ -35,6 +36,8 @@ const IndexSchema = z.object({
   language: z.enum(['zh', 'en']).optional(),
   /** 「分析模式」开关：用户最后的选择 */
   analysis: z.boolean().optional(),
+  /** 手机通知；token 加密 */
+  notify: NotifySettingsSchema.optional(),
   activeId: z.string(),
   schemes: z.array(z.object({ id: z.string().regex(SCHEME_ID), name: z.string() })).min(1),
 });
@@ -75,6 +78,8 @@ export async function savedLanguage(dataDir: string): Promise<Lang | undefined> 
 }
 
 export class Workspace {
+  private writing: Promise<void> = Promise.resolve();
+
   private constructor(
     readonly dataDir: string,
     private readonly box: SecretBox,
@@ -150,6 +155,16 @@ export class Workspace {
   /** 记住「分析模式」开关，重启后照旧 */
   async setAnalysis(on: boolean): Promise<void> {
     this.index.analysis = on;
+    await this.persist();
+  }
+
+  get notify(): NotifySettings {
+    const s = NotifySettingsSchema.parse(this.index.notify ?? {});
+    return { ...s, token: this.box.reveal(s.token) };
+  }
+
+  async setNotify(s: NotifySettings): Promise<void> {
+    this.index.notify = { ...s, token: this.box.seal(s.token) };
     await this.persist();
   }
 
@@ -244,7 +259,10 @@ export class Workspace {
     for (let i = 2; ; i++) if (!taken.has(`${name} (${i})`)) return `${name} (${i})`;
   }
 
+  /** 连着存几次时按先后写，旧的不会盖掉新的 */
   private persist(): Promise<void> {
-    return writeJsonAtomic(join(this.dataDir, INDEX_FILE), this.index);
+    const write = this.writing.then(() => writeJsonAtomic(join(this.dataDir, INDEX_FILE), this.index));
+    this.writing = write.catch(() => undefined);
+    return write;
   }
 }

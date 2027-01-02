@@ -1,5 +1,5 @@
 /** 顶栏「更多」菜单里的内容 */
-import { BookOpen, Eraser, FileCode2, Fingerprint, Languages, Layers, ScanSearch, ShieldCheck } from 'lucide-react';
+import { Bell, BookOpen, Eraser, FileCode2, Fingerprint, Languages, Layers, ScanSearch, ShieldCheck } from 'lucide-react';
 import { useState } from 'react';
 import { lang, t } from '../../shared/i18n';
 import { api } from '../lib/api';
@@ -7,6 +7,7 @@ import { useBrowserSettings } from '../lib/use-browser-settings';
 import { useStore } from '../store';
 import { GlossaryDialog } from './GlossaryDialog';
 import { MoreMenu } from './MoreMenu';
+import { NotifyDialog } from './NotifyDialog';
 import { updateMenuItems, useUpdateState } from './Update';
 
 const autoCloseHint = () =>
@@ -22,6 +23,7 @@ export function TopMenu({ narrowOnly }: { narrowOnly: string }) {
   const updateState = useUpdateState();
   const { settings, idle, setBrowser } = useBrowserSettings();
   const [glossaryOpen, setGlossaryOpen] = useState(false);
+  const [notifyOpen, setNotifyOpen] = useState(false);
   const hasVisibleMarker = Object.values(statuses).includes('ready');
   const markerNote = config.showMarkers ? (hasVisibleMarker ? t('可见', 'visible') : t('等待就绪', 'waiting until ready')) : undefined;
   const scriptCount = store.view.scripts.length;
@@ -77,6 +79,17 @@ export function TopMenu({ narrowOnly }: { narrowOnly: string }) {
             ],
           },
           {
+            title: t('通知', 'Notifications'),
+            items: [
+              {
+                icon: <Bell size={14} />,
+                label: t('手机通知…', 'Phone notifications…'),
+                title: t('停止投注时、每隔一段时间，把情况发到你的 Telegram；只在实盘时发', 'Sends updates to your Telegram when betting stops and at intervals; only for real runs'),
+                onClick: () => setNotifyOpen(true),
+              },
+            ],
+          },
+          {
             title: t('显示', 'Display'),
             items: [
               {
@@ -118,6 +131,7 @@ export function TopMenu({ narrowOnly }: { narrowOnly: string }) {
           },
         ]}
       />
+      {notifyOpen && <NotifyDialog onClose={() => setNotifyOpen(false)} />}
       {glossaryOpen && <GlossaryDialog onClose={() => setGlossaryOpen(false)} />}
     </>
   );

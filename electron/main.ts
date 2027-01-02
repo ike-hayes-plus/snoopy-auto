@@ -96,7 +96,8 @@ async function createWindow(): Promise<void> {
     datasets: (list) => send(IPC.evDatasets, list),
     research: (s) => send(IPC.evResearch, s),
     packs: (list) => send(IPC.evPacks, list),
-    observeOn: () => send(IPC.evObserveOn, null),
+    configPatched: (patch) => send(IPC.evConfigPatched, patch),
+    boardReset: (e) => send(IPC.evBoardReset, e),
   });
   const updater = new Updater(dataDir, (s) => send(IPC.evUpdateState, s), (level, message) => logs.write({ time: Date.now(), level, message }));
   registerIpc(win, layer, ctl, updater, isAppUrl);

@@ -64,6 +64,8 @@ export interface FlowRunnerDeps {
   forceObserve?(): boolean;
   /** 系统通知（运行中止、失效恢复、空闲告警） */
   notify?(title: string, body: string): void;
+  /** 流程因为出错停下来了：中止，或暂停等人工处理 */
+  onFault?(why: string): void;
   /** 每一步结束时的结果（运行报告用） */
   onStep?(result: StepResult): void;
   /** 没人能点「继续」（命令行运行）：失败策略为“暂停”的步骤按“中止”处理 */
@@ -319,6 +321,7 @@ export class FlowRunner {
         this.setState({ error: message });
         this.log('error', t(`流程中止：${message}`, `Flow aborted: ${message}`));
         this.deps.notify?.(t(`流程「${title}」已中止`, `Flow "${title}" aborted`), message);
+        this.deps.onFault?.(message);
         throw e;
       }
     }
@@ -611,6 +614,7 @@ export class FlowRunner {
     this.setState({ error: t(`${message}（已暂停，等待人工处理）`, `${message} (paused, waiting for manual handling)`) });
     const flow = this.levels[0]?.flow;
     this.deps.notify?.(t(`流程「${flow?.name || flow?.id || ''}」等待人工处理`, `Flow "${flow?.name || flow?.id || ''}" is waiting for manual handling`), message);
+    this.deps.onFault?.(message);
     await ctx.waitIfPaused();
     this.setState({ error: undefined });
   }
@@ -758,6 +762,7 @@ export class FlowRunner {
     this.setState({ error: t(`${message}（等待人工处理）`, `${message} (waiting for manual handling)`) });
     const root = this.levels[0]?.flow;
     this.deps.notify?.(t(`流程「${root?.name || root?.id || ''}」等待人工处理`, `Flow "${root?.name || root?.id || ''}" is waiting for manual handling`), e.ruleName);
+    this.deps.onFault?.(message);
     const gate = this.pauseGate;
     const started = Date.now();
     try {

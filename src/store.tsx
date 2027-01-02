@@ -3,6 +3,7 @@
  */
 import { RESEARCH_OFF, type ResearchState } from '../shared/research';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { patched, type ConfigPatch } from '../shared/config-patch';
 import type { BrowserState, DataEntryView, DatasetInfo, LoadConfigResult, LogEntry, RunnerState, WorkspaceState } from '../shared/ipc';
 import type { ComponentStatuses, OverlayEvent, PickMode } from '../shared/overlay';
 import { t } from '../shared/i18n';
@@ -195,12 +196,19 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [update, flush],
   );
 
-  /** 脚本打开了观察模式：主进程已存盘，界面里的配置跟上。编辑包时方案配置另存着一份，也要改 */
-  const observedByScript = useCallback(() => {
-    if (!editingRef.current) return setObserve(true);
-    if (schemeRef.current) schemeRef.current = { ...schemeRef.current, observeMode: true };
-    if (configRef.current) setConfig((configRef.current = { ...configRef.current, observeMode: true }));
-  }, [setObserve]);
+  /** 脚本、手机改了配置：主进程已存盘，界面里的配置跟上。编辑包时方案配置另存着一份，改那一份 */
+  const applyPatch = useCallback(
+    (patch: ConfigPatch) => {
+      if (editingRef.current) {
+        if (schemeRef.current) schemeRef.current = patched(schemeRef.current, patch);
+        if (configRef.current && patch.observeMode !== undefined) setConfig((configRef.current = patched(configRef.current, { observeMode: patch.observeMode })));
+        return;
+      }
+      update((d) => void Object.assign(d, patched(d, patch)));
+      void flush();
+    },
+    [update, flush],
+  );
 
   const openDashboard = useCallback(
     (packId: string, title: string) => {
@@ -364,10 +372,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       }),
       s.onComponentStatus(setStatuses),
       s.onOverlayEvent(applyOverlayEvent),
-      s.onObserveOn(observedByScript),
+      s.onConfigPatched(applyPatch),
     ];
     return () => offs.forEach((off) => off());
-  }, [applyOverlayEvent, observedByScript, log]);
+  }, [applyOverlayEvent, applyPatch, log]);
 
   useEffect(
     () =>

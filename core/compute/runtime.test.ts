@@ -83,6 +83,18 @@ describe('计算脚本运行时', () => {
     await expect(job('await stopFlow();')).rejects.toThrow('这里不能停止流程');
   });
 
+  it('notify：交给宿主发通知；种类不对报错，宿主不支持时不管', async () => {
+    const told: unknown[] = [];
+    const host = new NodeComputeHost({ getData: () => null, getDatasets: () => null, log: () => undefined, halted: (...e) => void told.push(e) });
+    hosts.push(host);
+    const run = (code: string) => host.run({ script: '测试', code, libs: {}, data: {}, vars: {}, account: '', observing: false }, 5000);
+    await run("await notify('loss', '到了上限');");
+    expect(told).toEqual([['loss', '到了上限', undefined]]);
+    await expect(run("await notify('别的', 'x');")).rejects.toThrow('参数不正确');
+    const { job } = await setup();
+    await job("await notify('loss', 'x');");
+  });
+
   it('宿主调用：日志、写运行数据、读写数据集；宿主报错时脚本可捕获到原因', async () => {
     const { job, data, datasets, logs } = await setup();
     const out = await job(`log('开始', { a: 1 });
