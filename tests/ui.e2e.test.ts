@@ -100,7 +100,7 @@ beforeAll(async () => {
           title: '订单看板', dataset: '订单', onReset: 'again', account: 'who', unit: '单', acted: '下单', time: 'at', value: 'net', amount: 'cost', expected: 'ev', variance: 'var', reason: 'why',
           split: { field: 'mode', values: ['模拟', '实盘'] },
           filters: [{ field: 'plan', label: '方案' }],
-          groups: [{ label: '按方案', field: 'plan', names: { 甲: '甲', 乙: '乙' } }], parts: { group: '按方案' }, report: { split: '模拟', limits: ['上限'] },
+          groups: [{ label: '按方案', field: 'plan', names: { 甲: '甲', 乙: '乙' } }], parts: { group: '按方案' }, report: { split: '模拟', settings: [{ label: '注码', names: ['补细节'] }, { label: '上限', names: ['上限'], score: true }], presets: { 上限: [5000, 9000] } },
           columns: [{ label: '方案', field: 'plan' }, { label: '输赢', field: 'net', format: 'signed' }, { label: '理由', field: 'why', missing: '照常' }],
           compare: { label: '桌台对照', source: '桌台', plan: '方法', read: 'tables', fields: ['plan', 'at', 'net'], few: 2, above: 60, using: '模式', current: { title: '这桌的胜率', data: '桌', key: ['id'], name: 'name' }, go: { label: '去这桌', run: 'go' } },
         },
@@ -1342,7 +1342,7 @@ it('从库里选的变量：下面的说明默认收起，展开后随所选的�
   await expect.poll(() => scheme.inputValue()).toBe(before); // 浏览器开着时要等它重开完才算切换好
 });
 
-it('手机通知：填 token、自动获取对话、发测试消息；在手机上启动、停止、查成绩、改上限、清零；总开关关了选择还在，重新打开照旧', async () => {
+it('手机通知：填 token、自动获取对话、发测试消息；在手机上启动、停止、查成绩、切换账号、改上限、清零；总开关关了选择还在，重新打开照旧', async () => {
   const layer = await layerPage(app);
   const scheme = ui.getByLabel('当前方案', { exact: true });
   const before = await scheme.inputValue();
@@ -1402,12 +1402,41 @@ it('手机通知：填 token、自动获取对话、发测试消息；在手机�
   expect(await answer(() => telegram.tap('7d'))).toMatch(/^实盘成绩\n账号：我的账号\n时间：\d\d:\d\d（UTC[+-][\d:]+）\n没有在运行\n余额：.*\n\n近 7 天\n综合 \+20 · 胜率 50\.0%\n1 胜 1 负 0 平\n.*\n\n甲 /);
   // 改上限、清零：先问，点了「确定」才改，界面跟着变
   const yes = () => telegram.tap(((telegram.sent.at(-1) as any).reply_markup.inline_keyboard[0][0] as { callback_data: string }).callback_data);
-  expect(await answer(() => telegram.say('上限 5000'))).toMatch(/「上限」从 \d+ 改成 5000？/);
+  const button = (name: string) => telegram.tap((telegram.sent.at(-1) as any).reply_markup.inline_keyboard.flat().find((b: any) => b.text === name).callback_data);
+  // 「设置」里点一项：点现成的数，或者自己填
+  expect(await answer(() => telegram.say('设置'))).toMatch(/补细节 是[^]*上限 \d+/);
+  expect(await answer(() => button('上限'))).toMatch(/「上限」现在是 \d+/);
+  expect(await answer(() => button('5,000'))).toMatch(/「上限」从 \d+ 改成 5000？/);
   expect(JSON.stringify(await savedConfig())).not.toContain('"5000"');
   expect(await answer(yes)).toContain('改好了');
   await expect.poll(async () => JSON.stringify(await savedConfig())).toContain('"5000"');
   await expect.poll(() => ui.getByLabel('上限', { exact: true }).inputValue()).toBe('5000');
-  expect(await answer(() => telegram.say('上限 0'))).toContain('要大于 0');
+  await answer(() => telegram.say('设置'));
+  await answer(() => button('上限'));
+  // 点错了：返回、取消都退到上一层，什么都不改
+  expect(await answer(() => button('‹ 返回'))).toMatch(/补细节 是/);
+  await answer(() => button('上限'));
+  await answer(() => button('9,000'));
+  expect(await answer(() => button('取消'))).toMatch(/已取消，没有改[^]*上限 5000/);
+  await answer(() => button('上限'));
+  const sent = telegram.sent.length;
+  button('自己填');
+  await expect.poll(() => telegram.sent.length).toBe(sent + 2);
+  expect(telegram.sent.at(-2)!.text).toContain('要改成多少？');
+  expect(await answer(() => telegram.say('0'))).toContain('要大于 0');
+  expect(await answer(() => telegram.say('6000'))).toMatch(/「上限」从 5000 改成 6000？/);
+  expect(await answer(yes)).toContain('改好了');
+  await expect.poll(() => ui.getByLabel('上限', { exact: true }).inputValue()).toBe('6000');
+  // 通知开关：点了就改，再点改回来
+  await answer(() => telegram.say('设置'));
+  await answer(() => button('通知开关'));
+  const notify = () => ui.evaluate(() => (window as any).api.getNotify().then((s: any) => [s.halts.fault, s.report]));
+  await answer(() => button('✓ 程序故障'));
+  await answer(() => button('✓ 定时成绩'));
+  expect(await notify()).toEqual([false, false]);
+  await answer(() => button('✕ 程序故障'));
+  await answer(() => button('✕ 定时成绩'));
+  expect(await notify()).toEqual([true, true]);
   expect(await answer(() => telegram.tap('next:board'))).toContain('重开一场？');
   expect(await answer(yes)).toContain('已清零');
   await ui.getByText(/清零开始/).waitFor();
@@ -1415,7 +1444,20 @@ it('手机通知：填 token、自动获取对话、发测试消息；在手机�
   // 浏览器没开也能启动：先开浏览器再跑当前流程
   expect(await answer(() => telegram.say('/start'))).toMatch(/^已启动\n账号：.*\n时间：.*\n流程「主流程」\n实盘/);
   await ui.getByText('Telegram 里的操作：/start').first().waitFor();
+  // 运行中不能换；停了以后选一个、点「确定」才换，界面跟着变，不会自己启动
+  expect(await answer(() => telegram.say('切换账号'))).toMatch(/要先点「停止」|换成哪个账号/);
   expect(await answer(() => telegram.say('停止'))).toMatch(/已停止|没有在运行/);
+  const account = ui.getByLabel('当前账号', { exact: true });
+  const used = () => account.locator('option:checked').textContent();
+  for (const [from, to] of [['我的账号', '别的账号'], ['别的账号', '我的账号']] as const) {
+    expect(await answer(() => telegram.say('切换账号'))).toContain('换成哪个账号');
+    expect((telegram.sent.at(-1) as any).reply_markup.inline_keyboard.flat().map((b: any) => b.text)).toContain(`✓ ${from}`);
+    expect(await answer(() => button(to))).toMatch(new RegExp(`切换到「${to}」？[^]*它的成绩：[^]*今天[^]*累计`));
+    expect(await used()).toBe(from);
+    expect(await answer(yes)).toMatch(new RegExp(`^已切换账号\n账号：${to}\n[^]*还没有启动`));
+    await expect.poll(used).toBe(to);
+  }
+  expect(await ui.evaluate(() => (window as any).api.getRunnerState().then((s: any) => s.status))).toBe('idle');
   await ui.evaluate(() => (window as any).api.closeBrowser());
   await box.getByText('账号被挤').click();
   await box.getByLabel('隔多少分钟').fill('30');
@@ -1466,13 +1508,22 @@ it('计分板和看板：计分板从启动算起，清零不删记录，历史�
   const score = () => ui.getByRole('table').first().getByRole('row').nth(1).getByRole('cell').allInnerTexts();
   await expect.poll(score).toEqual(['0', '—', '0 / 0 / 0', '0']);
   await ui.getByText(/启动开始/).waitFor();
-  // 分析模式补不补细节的开关：改的是包的变量，存进方案
+  // 分析模式补不补细节的开关：没开分析时不显示；改的是包的变量，存进方案
   const more = ui.getByRole('switch', { name: '补细节', exact: true });
-  expect(await more.isChecked()).toBe(true);
+  const analysis = async (on: boolean) => {
+    const state = await ui.evaluate(() => (window as any).api.getResearchState());
+    await app.evaluate(({ BrowserWindow }, s) => BrowserWindow.getAllWindows().forEach((w) => w.webContents.send('research:ev', s)), { ...state, on });
+  };
+  await ui.getByRole('switch', { name: '分析模式' }).waitFor();
+  expect(await more.count()).toBe(0);
+  await analysis(true);
+  await expect.poll(() => more.isChecked()).toBe(true);
   await more.click();
   await expect.poll(async () => JSON.stringify((await savedConfig()).variables.concat((await savedConfig()).packs as never))).toContain('"否"');
   await more.click();
   await expect.poll(() => more.isChecked()).toBe(true);
+  await analysis(false);
+  await expect.poll(() => more.count()).toBe(0);
   // 起点往前挪，看算进来的；重新载入界面起点不变，清零后从头算
   await ui.evaluate(() => sessionStorage.setItem('scoreboard', JSON.stringify({ launched: Date.now() - 3600_000, cleared: {} })));
   await ui.reload();

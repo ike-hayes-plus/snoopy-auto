@@ -2,8 +2,8 @@
  * 手机通知：什么时候发、发什么。停止投注时发一条；运行期间每隔一段时间发一次成绩。
  * 只在真实执行时发：流程没在运行（包括用户点了停止）、或开着观察模式时，都不发。
  */
-import { bold, haltLabel, type Halt, type Next, type NotifySettings } from '../shared/notify';
-import { t } from '../shared/i18n';
+import { bold, haltLabel, type Halt, type Next, type NotifySettings } from '../../shared/notify';
+import { t } from '../../shared/i18n';
 
 const TICK_MS = 15_000;
 const RETRY_MS = [5_000, 30_000, 120_000];
@@ -17,10 +17,8 @@ export interface NotifierDeps {
   account(): string;
   /** 成绩的几行；minutes 为另算最近多少分钟的，空为不算。没有可报的返回 null */
   score(minutes?: number): string[] | null;
-  /** next 为消息下面的按钮 */
-  send(s: NotifySettings, text: string, next?: Next): Promise<void>;
-  /** 停止投注的消息里另加的话：没有按钮时怎么继续 */
-  hint?(why: string): string | null;
+  /** halt 不为空时是停止投注的消息：因为什么停的，怎么继续 */
+  send(s: NotifySettings, text: string, halt?: { why: string; next?: Next | undefined }): Promise<void>;
   log(level: 'info' | 'warn', message: string): void;
   retryable(e: unknown): boolean;
   wait?(ms: number): Promise<void>;
@@ -62,7 +60,7 @@ export class Notifier {
     if (kind === 'fault' && this.last && now - this.last.at < SAME_MS && why.includes(this.last.why)) return;
     this.last = { why, at: now };
     if (!this.deps.settings()?.halts[kind]) return;
-    void this.post(t(`停止投注：${haltLabel(kind)}`, `Betting stopped: ${haltLabel(kind)}`), [why, ...this.score(), '', this.deps.hint?.(why) ?? ''], next);
+    void this.post(t(`停止投注：${haltLabel(kind)}`, `Betting stopped: ${haltLabel(kind)}`), [why, ...this.score()], { why, next });
   }
 
   tick(): void {
@@ -105,13 +103,13 @@ export class Notifier {
     return [bold(title), t(`账号：${account}`, `Account: ${account}`), t(`时间：${clock(this.now())}`, `Time: ${clock(this.now())}`), ...lines].join('\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, 4000);
   }
 
-  private async post(title: string, lines: string[], next?: Next): Promise<void> {
+  private async post(title: string, lines: string[], halt?: Parameters<NotifierDeps['send']>[2]): Promise<void> {
     const s = this.deps.settings();
     if (!s?.on || !s.token || !s.chatId) return;
     const text = this.message(title, lines);
     for (let i = 0; ; i++) {
       try {
-        await this.deps.send(s, text, next);
+        await this.deps.send(s, text, halt);
         return this.deps.log('info', t(`已发 Telegram 通知：${title}`, `Telegram notification sent: ${title}`));
       } catch (e) {
         const wait = RETRY_MS[i];

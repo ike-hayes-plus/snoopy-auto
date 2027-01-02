@@ -130,8 +130,8 @@ export function NotifyDialog({ onClose }: { onClose(): void }) {
               </div>
             </Group>
             <Group title={t('在 Telegram 里操作', 'Control from Telegram')}>
-              <Check label={t('能启动、停止、查成绩、改上限，停了能继续', 'Start, stop, see results, change limits, and continue after a stop')} checked={s.remote} onChange={(remote) => change({ remote })} />
-              <p className="text-[12px] text-slate-500">{t('只认上面这个 Chat ID；填的是群，群里的人都看得到账号、成绩和余额。群里改上限要回复机器人的消息来发。应用要开着、连得上网；「启动」按当时的观察开关跑，没开观察就是实盘。改上限和继续都会先问一次。', 'Only this chat ID is obeyed. If it is a group, everyone in it can see the account, results and balance. To change a limit in a group, reply to a message from the bot. The app must be open and online. Start follows the observe switch: if observe is off, it runs for real.')}</p>
+              <Check label={t('能启动、停止、查成绩、切换账号、改设置，停了能继续', 'Start, stop, see results, switch accounts, change settings, and continue after a stop')} checked={s.remote} onChange={(remote) => change({ remote })} />
+              <p className="text-[12px] text-slate-500">{t('只认上面这个 Chat ID；填的是群，群里的人都看得到账号、成绩和余额。应用要开着、连得上网；「启动」按当时的观察开关跑，没开观察就是实盘。切换账号、改设置和继续都会先问一次。', 'Only this chat ID is obeyed. If it is a group, everyone in it can see the account, results and balance. The app must be open and online. Start follows the observe switch: if observe is off, it runs for real.')}</p>
             </Group>
           </div>
           <p className="text-[12px] text-slate-500">{t('通知只在实盘时发，每条都带账号。观察模式、自己点停止都不发。', 'Notifications are sent only for real runs, always with the account. Nothing is sent in observe mode or when you click Stop.')}</p>

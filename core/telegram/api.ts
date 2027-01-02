@@ -2,8 +2,8 @@
  * Telegram 机器人：发消息、找出给机器人发过消息的对话。报错里不带网址：网址里有 token。
  */
 import { z } from 'zod';
-import { t } from '../shared/i18n';
-import { QUOTE, type TelegramChat } from '../shared/notify';
+import { t } from '../../shared/i18n';
+import { QUOTE, type TelegramChat } from '../../shared/notify';
 
 const TIMEOUT_MS = 15_000;
 const TOKEN = /^\d+:[\w-]+$/;

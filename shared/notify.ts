@@ -1,5 +1,5 @@
 /**
- * 手机通知（Telegram）：设置的格式和消息的写法。只在真实执行时发，见 core/notifier.ts。
+ * 手机通知（Telegram）：设置的格式和消息的写法。只在真实执行时发，见 core/telegram/。
  */
 import { z } from 'zod';
 import type { Dashboard, DashboardGroupRow, DashboardStats } from './dashboard';
@@ -72,12 +72,12 @@ export const SCORE_RANGES = ['today', 'yesterday', '7d', 'board'] as const;
 export type ScoreRange = (typeof SCORE_RANGES)[number];
 export const scoreRangeLabel = (r: ScoreRange) => ({ today: t('今天', 'Today'), yesterday: t('昨天', 'Yesterday'), '7d': t('近 7 天', 'Last 7 days'), board: t('计分板', 'Scoreboard') })[r];
 
-/** 成绩的几行：先是余额，再每段时间一组，组里是综合和看板再分的几行（parts） */
-export function scoreLines(spec: Dashboard, sections: { label: string; stats: DashboardStats }[], balance: unknown): string[] {
+/** 成绩的几行：先是余额（不给就不列），再每段时间一组，组里是综合和看板再分的几行（parts） */
+export function scoreLines(spec: Dashboard, sections: { label: string; stats: DashboardStats }[], balance?: { value: unknown }): string[] {
   const decided = spec.decided || t('投入', 'amount');
-  const money = typeof balance === 'number' ? num(balance) : typeof balance === 'string' ? balance : '';
+  const money = typeof balance?.value === 'number' ? num(balance.value) : typeof balance?.value === 'string' ? balance.value : '';
   return [
-    `${t('余额：', 'Balance: ')}${bold(money || t('读不到', 'unavailable'))}`,
+    ...(balance ? [`${t('余额：', 'Balance: ')}${bold(money || t('读不到', 'unavailable'))}`] : []),
     ...sections.flatMap(({ label, stats: { parts = [], ...all } }) => {
       const rows = [tally(parts.length ? t('综合', 'All') : '', all, decided), ...parts.map((p) => tally(p.key, p, decided))];
       return ['', bold(label), ...rows.flatMap((lines, i) => (i ? ['', ...lines] : lines)).map((l) => QUOTE + l)];

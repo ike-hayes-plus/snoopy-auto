@@ -12,7 +12,7 @@ import { api } from '../lib/api';
 import { clock } from '../lib/time';
 import { useCurrentAccount } from '../lib/use-account';
 import { useStore } from '../store';
-import { locale, num, rangeLabel, signed, titleOf, useDashboard, winRate, type Range, type Span } from './Dashboard';
+import { num, rangeLabel, signed, titleOf, useDashboard, winRate, type Range, type Span } from './Dashboard';
 import { Modal } from './Layer';
 import { setPackVariable } from './packs-ui';
 import { researchStatus } from './ResearchBody';
@@ -229,7 +229,7 @@ function Score({ packId, spec }: { packId?: string; spec: Dashboard }) {
   );
 }
 
-/** 分析模式补不补细节（research.details.when）的开关：改的是包的变量 */
+/** 分析模式补不补细节（research.details.when）的开关：改的是包的变量；没开分析时用不上，不显示 */
 function DetailsSwitch({ when }: { when: { name: string; value: string } }) {
   const { view, update } = useStore();
   const v = view.variables.find((x) => x.name === when.name);
@@ -293,7 +293,7 @@ export function ScoreCard({ packId, spec }: { packId?: string; spec?: Dashboard 
       {analysis && (
         <div className={cx('space-y-2', spec && 'border-t border-line pt-2')}>
           <AnalysisSwitch research={research} />
-          {research?.details?.when && <DetailsSwitch when={research.details.when} />}
+          {state.on && research?.details?.when && <DetailsSwitch when={research.details.when} />}
         </div>
       )}
       {history && spec && <HistoryDialog spec={spec} account={name} onClose={() => setHistory(false)} />}

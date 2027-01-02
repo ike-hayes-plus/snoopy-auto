@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { DashboardSchema, dashboardStats, DashboardQuerySchema } from '../shared/dashboard';
-import { NotifySettingsSchema, scoreLines } from '../shared/notify';
+import { DashboardSchema, dashboardStats, DashboardQuerySchema } from '../../shared/dashboard';
+import { NotifySettingsSchema, scoreLines } from '../../shared/notify';
 import { Notifier } from './notifier';
-import { Telegram, TelegramError } from './telegram';
+import { Telegram, TelegramError } from './api';
 
 const MIN = 60_000;
 
@@ -113,7 +113,7 @@ describe('手机通知', () => {
     const spec = DashboardSchema.parse({ dataset: 'd', time: 'at', value: 'net', amount: 'cost', decided: '流水', split: { field: 'm', values: ['实盘'] }, groups: [{ label: 'k', field: 'k', names: { a: '主策略', b: '补注' } }], parts: { group: 'k' } });
     const rows = [[1, 'a', 1250, 1250], [2, 'a', -625, 625], [3, 'b', 0, 125]].map(([at, k, net, cost]) => ({ at, k, net, cost, m: '实盘' }));
     const stats = (since: number) => dashboardStats(rows, spec, DashboardQuerySchema.parse({ split: '实盘', since }));
-    expect(scoreLines(spec, [{ label: '今天', stats: stats(0) }, { label: '近 60 分钟', stats: stats(3) }], '1,000.50')).toEqual([
+    expect(scoreLines(spec, [{ label: '今天', stats: stats(0) }, { label: '近 60 分钟', stats: stats(3) }], { value: '1,000.50' })).toEqual([
       '余额：**1,000.50**',
       '', '**今天**',
       '> 综合 **+625** · 胜率 50.0%', '> 1 胜 1 负 1 平', '> 流水 1,875', '> ',
@@ -124,7 +124,9 @@ describe('手机通知', () => {
       '> 综合 **0** · 胜率 —', '> 0 胜 0 负 1 平', '> 流水 0', '> ',
       '> 补注 **0** · 胜率 —', '> 0 胜 0 负 1 平', '> 流水 0',
     ]);
-    expect(scoreLines(spec, [{ label: '今天', stats: stats(0) }], undefined)[0]).toBe('余额：**读不到**');
+    expect(scoreLines(spec, [{ label: '今天', stats: stats(0) }], { value: undefined })[0]).toBe('余额：**读不到**');
+    // 不是当前账号的没有余额可读，不列
+    expect(scoreLines(spec, [{ label: '今天', stats: stats(0) }]).join('\n')).not.toContain('余额');
   });
 });
 
