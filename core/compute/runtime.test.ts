@@ -73,6 +73,16 @@ describe('计算脚本运行时', () => {
     await expect(job('await observe();')).rejects.toThrow('这里不能打开观察模式');
   });
 
+  it('stopFlow：交给宿主停止流程；宿主不支持时报错', async () => {
+    let stopped = 0;
+    const host = new NodeComputeHost({ getData: () => null, getDatasets: () => null, log: () => undefined, stopFlow: () => void stopped++ });
+    hosts.push(host);
+    await host.run({ script: '测试', code: 'await stopFlow();', libs: {}, data: {}, vars: {}, account: '', observing: true }, 5000);
+    expect(stopped).toBe(1);
+    const { job } = await setup();
+    await expect(job('await stopFlow();')).rejects.toThrow('这里不能停止流程');
+  });
+
   it('宿主调用：日志、写运行数据、读写数据集；宿主报错时脚本可捕获到原因', async () => {
     const { job, data, datasets, logs } = await setup();
     const out = await job(`log('开始', { a: 1 });

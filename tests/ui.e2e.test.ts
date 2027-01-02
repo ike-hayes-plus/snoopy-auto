@@ -1122,7 +1122,17 @@ it('执行日志停在最新：密集写入、超过保留条数、切标签后�
   await latest.waitFor({ state: 'detached' });
   await send(5, 2);
   expect(await top()).toBe(0);
+
+  // 动态的「清空」：两页的日志一起清，之后来的照常显示
+  const clear = ui.getByRole('region', { name: '动态' }).getByRole('button', { name: '清空' });
+  await captureWindow('ui-window-feed-clear.png');
+  await clear.click();
+  await ui.getByText('还没有动态').waitFor();
+  expect(await clear.isDisabled()).toBe(true);
   await goto('配置');
+  await ui.getByText('暂无日志').waitFor();
+  await send(5, 2);
+  expect(await box.innerText()).not.toContain(`滚动测试 ${n - 11} `);
 });
 
 it('主窗口不会被拖入的文件或链接替换，界面调用仍可用', async () => {

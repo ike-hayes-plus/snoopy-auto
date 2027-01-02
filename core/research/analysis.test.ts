@@ -167,6 +167,20 @@ it('用户要运行流程：自己启动的流程先停掉，用户的流程不�
   endFlow();
 });
 
+it('被挤下线（hold）：流程停了也不自己去进；用户再运行流程后照常', async () => {
+  const { w, analysis } = setup();
+  w.status = 'running';
+  analysis.start();
+  await until(() => analysis.view().phase === 'waiting');
+  analysis.hold();
+  w.status = 'idle';
+  await pause(1500);
+  expect(w).toMatchObject({ starts: 0, opened: [] });
+  await analysis.yieldToUser();
+  await until(() => w.starts);
+  await analysis.stop();
+});
+
 it('主页面自己送来数据：不开隐藏页面、不另起流程，照样入库评分；别的数据、关掉以后的不收', async () => {
   const { w, store, analysis } = setup();
   w.status = 'running';

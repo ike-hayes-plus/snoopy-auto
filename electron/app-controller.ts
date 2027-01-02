@@ -1468,6 +1468,11 @@ export class AppController {
       getDatasets: () => this.datasets,
       log: (...e: Parameters<AppController['log']>) => this.log(...e),
       observe: () => this.observeOn(),
+      // 不等它停完：流程里的计算脚本自己调用时，流程要等这个脚本结束才停得下来
+      stopFlow: () => {
+        this.analysis.hold();
+        void this.runner.stop();
+      },
       highlight: (items: HighlightItem[], ms: number) => void this.overlay?.highlight(items, ms).catch(() => undefined),
     };
   }

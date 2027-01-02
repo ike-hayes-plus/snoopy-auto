@@ -145,6 +145,12 @@ export class Analysis {
     await this.enterDone;
   }
 
+  /** 用户再次运行流程之前，不自己启动流程；正在自己启动的也停掉 */
+  hold(): void {
+    this.mayEnter = false;
+    this.enterAbort?.abort();
+  }
+
   view(): ResearchState {
     return this.state;
   }

@@ -23,6 +23,8 @@ export interface HostCallDeps {
   highlight?(items: HighlightItem[], ms: number): void;
   /** 打开观察模式；只能打开：脚本不能让流程变成真实执行 */
   observe?(): void | Promise<void>;
+  /** 停止正在运行的流程，用户再次运行前程序也不自己启动 */
+  stopFlow?(): void | Promise<void>;
 }
 
 const CallSchema = z.discriminatedUnion('op', [
@@ -34,6 +36,7 @@ const CallSchema = z.discriminatedUnion('op', [
     ms: z.number().min(500).max(10_000).default(4200),
   }),
   z.object({ op: z.literal('observe') }),
+  z.object({ op: z.literal('stopFlow') }),
   z.object({ op: z.literal('list'), name: z.string().max(200), limit: z.number().int().min(1).max(MAX_DATASET_ROWS).optional(), where: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])).optional(), fields: z.array(z.string().max(200)).max(100).optional() }),
   z.object({ op: z.literal('get'), name: z.string().max(200), id: z.unknown() }),
   z.object({ op: z.literal('add'), name: z.string().max(200), row: z.unknown() }),
@@ -73,6 +76,10 @@ export function handleHostCall(deps: HostCallDeps, script: string, op: unknown, 
     if (call.op === 'observe') {
       if (!deps.observe) throw new Error(t('这里不能打开观察模式', "Observe mode can't be turned on here"));
       return deps.observe();
+    }
+    if (call.op === 'stopFlow') {
+      if (!deps.stopFlow) throw new Error(t('这里不能停止流程', "Flows can't be stopped here"));
+      return deps.stopFlow();
     }
     const store = deps.getDatasets();
     if (!store) throw new Error(t('数据集不可用', 'Datasets are unavailable'));

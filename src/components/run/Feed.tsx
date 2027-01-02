@@ -4,7 +4,7 @@ import { memo, useMemo, useRef, useState } from 'react';
 import { t } from '../../../shared/i18n';
 import { splitGains } from '../../../shared/panel';
 import { api } from '../../lib/api';
-import { useLogs, type UiLog } from '../../lib/log-store';
+import { clearLogs, useLogs, type UiLog } from '../../lib/log-store';
 import { time } from '../../lib/time';
 import { useOpen } from '../../lib/use-open';
 import { useStore } from '../../store';
@@ -30,6 +30,9 @@ export function Feed() {
         <div className="flex items-center gap-1">
           <button type="button" className="cursor-pointer text-blue-300 hover:underline" onClick={() => setPage('config')}>
             {t('完整日志和数据', 'Full log and data')}
+          </button>
+          <button type="button" className="cursor-pointer px-1 text-blue-300 hover:underline disabled:cursor-default disabled:text-slate-600 disabled:no-underline" disabled={!logs.length} title={t('清空这里和配置页的日志，日志文件不删', 'Clear the log here and on the configuration page; log files are kept')} onClick={() => (clearLogs(), setAway(false))}>
+            {t('清空', 'Clear')}
           </button>
           <IconButton className="size-6" title={open ? t('收起动态', 'Collapse activity') : t('展开动态', 'Expand activity')} aria-expanded={open} onClick={() => (setOpen(!open), setAway(false))}>
             <ChevronDown size={15} className={cx(!open && 'rotate-180')} />

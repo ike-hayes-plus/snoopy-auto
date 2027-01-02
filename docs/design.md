@@ -201,8 +201,9 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
   - 库用 `new Function(module, exports, lib, log, warn)` 同步求值，同一次运行内缓存，并检测循环引用。
   - 计算脚本用 AsyncFunction 执行。返回值做 JSON 转换后以 `{ ok, value | error }` 交回，因为 Electron 的 `executeJavaScript` 会丢掉异常详情。
   - 测试在 Node vm 中安装同一段代码（`tests/helpers/compute-vm.ts`）。
-- **宿主调用**（`host-calls.ts`）：`log / set / highlight / observe / list / get / add / update`。参数用 zod 校验，复用运行数据与数据集的限制；出错时记警告并把原因交回脚本。
+- **宿主调用**（`host-calls.ts`）：`log / set / highlight / observe / stopFlow / list / get / add / update`。参数用 zod 校验，复用运行数据与数据集的限制；出错时记警告并把原因交回脚本。
 - **打开观察模式**（`observe`）：先改内存里的配置再存盘，并通知界面同步开关；命令行只对这一次运行有效。没有对应的关闭：脚本不能让流程变成真实执行。
+- **停止流程**（`stopFlow`）：同顶栏的「停止」，并让分析模式在用户再次运行流程之前不自己启动流程（`Analysis.hold`）。发出就返回，不等流程停完。
 - **随数据自动运行**（`auto-compute.ts`，脚本的 `onData`）：所列运行数据路径的值有变化就运行，不需要流程在运行，用来做不能漏的记录。应用与命令行都支持，各用单独的宿主。每次触发取当时的数据快照，排队逐个执行，同一次写入触发多个时按脚本列表的顺序；`observing` 恒为 true；限时 30 秒，出错只记日志。
 - **短暂高亮**（`highlight`）：经 `OverlayController.highlight` 画在标记层里，闪两下：亮 1 秒渐隐、再亮 2 秒渐隐（默认共 4.2 秒，改总时长时按比例），新的替换旧的。按名称找组件或区域，页面上没有的不显示。只画线框，文字在框内左上角。不挡点击，遮挡检测与截图识别都忽略标记层；用户点击页面时立即消失（流程运行中的点击来自程序，不算）。命令行没有标记层，不显示。
 - **超时与停止**：`forcefullyCrashRenderer` 后销毁窗口，下次使用时重建。步骤超时为 0 时不限时。
