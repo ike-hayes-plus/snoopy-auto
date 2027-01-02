@@ -22,9 +22,10 @@ const tone = (v: unknown) => {
 
 function TileRow({ list }: { list: PanelReadout[] }) {
   const read = useRuntimeField();
+  const shown = list.filter((r) => !r.when || read(r.data)?.(r.when));
   return (
     <div className="flex flex-wrap gap-x-4 gap-y-1">
-      {list.map((r) => {
+      {shown.map((r) => {
         const value = read(r.data)?.(r.fields[0] ?? '');
         return (
           <span key={r.label} className="flex items-baseline gap-1.5 whitespace-nowrap">

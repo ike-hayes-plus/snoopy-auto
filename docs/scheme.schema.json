@@ -642,6 +642,32 @@
                       ]
                     }
                   },
+                  "parts": {
+                    "type": "object",
+                    "properties": {
+                      "group": {
+                        "type": "string"
+                      },
+                      "current": {
+                        "type": "object",
+                        "properties": {
+                          "data": {
+                            "type": "string"
+                          },
+                          "field": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "data",
+                          "field"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "group"
+                    ]
+                  },
                   "columns": {
                     "default": [],
                     "type": "array",

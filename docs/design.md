@@ -342,7 +342,7 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
 
 ```
 Panel = { title,
-          dashboard?: { dataset, onReset?（点计分板「清零」时运行的计算脚本）, value, amount, account?（记着账号的字段，默认只统计当前账号）, decided?（分出输赢的投入合计的叫法）, expected?, variance?, time?, bonus?, reason?, split, filters?, latestNames?（按编号统一前后不同的叫法）, groups?（可按两边相差的倍数分段）, columns?（field 可为点分路径，items 取子字段连成一格，missing 为取不到值时的文字）, title?, note?, unit?, acted?,
+          dashboard?: { dataset, onReset?（点计分板「清零」时运行的计算脚本）, value, amount, account?（记着账号的字段，默认只统计当前账号）, decided?（分出输赢的投入合计的叫法）, expected?, variance?, time?, bonus?, reason?, split, filters?, latestNames?（按编号统一前后不同的叫法）, groups?（可按两边相差的倍数分段）, parts?（计分板合计下面再按哪个分组分几行，current 指哪份运行数据写着正在用的那种）, columns?（field 可为点分路径，items 取子字段连成一格，missing 为取不到值时的文字）, title?, note?, unit?, acted?,
                         compare?: { label, source, plan（来源、方案的叫法，如桌台、策略）, note?, read: 计算脚本, fields: [记录里要给脚本的字段], few?, above?, below?,
                                     current?: { title, data: 运行数据名, key: [字段], name, gone?: { field, value } }, using?: 选库变量名, go?: { label, run: 计算脚本, only?: 来源编号的开头 } } },
           sections: [{ title, area?: status | params | result | advanced, summary?: { data, text: '{字段} · {字段}', empty? }, collapsed?, controls?: [变量名],
@@ -352,7 +352,7 @@ Panel = { title,
           actions?: [{ label, runScript?（计算脚本返回 { message } 就显示这句话；返回 { confirm, run } 就先问，点了确定再运行本包的脚本 run）, setVariable? }] }
 ```
 
-- 看板和计分板（`shared/dashboard.ts`、`Dashboard.tsx`、`Scoreboard.tsx`）：包只声明数据集的哪些字段是输赢、投入、预期、时间，统计由工具在主进程对全部记录算。运行页的「计分板」是当前账号从程序启动或上次清零到现在的，不另外计数，只记起点（每个账号各一个，存在 sessionStorage，退出就没了），清零就是把起点改成现在，包声明了 `onReset` 的再运行那个计算脚本（包里要跟着从头数的东西在那里处理）；一条记录按它的时间归属，清零时还没结算的那条不算进来。「历史」弹窗看某一段时间的合计和按天的，可以自己选起止，按住标题能拖开。点「查看看板」是独立窗口（可拖动、缩放，开着时内嵌页面照常显示，换方案时关掉）：筛选、汇总、实际与预期的累计曲线、分组对比、没参与的理由、最近明细（可只看参与的或没参与的）。`split` 的各个值（如模拟与实盘）永远分开统计。`bonus` 是输赢以外的所得（如返利），单独列出，也列出合计。
+- 看板和计分板（`shared/dashboard.ts`、`Dashboard.tsx`、`Scoreboard.tsx`）：包只声明数据集的哪些字段是输赢、投入、预期、时间，统计由工具在主进程对全部记录算。运行页的「计分板」是当前账号从程序启动或上次清零到现在的，不另外计数，只记起点（每个账号各一个，存在 sessionStorage，退出就没了），清零就是把起点改成现在，包声明了 `onReset` 的再运行那个计算脚本（包里要跟着从头数的东西在那里处理）；一条记录按它的时间归属，清零时还没结算的那条不算进来。声明了 `parts` 的，合计和每天的合计下面按那个分组再分几行，计分板只展开正在用的那种，历史弹窗都展开。「历史」弹窗看某一段时间的合计和按天的，可以自己选起止，按住标题能拖开。点「查看看板」是独立窗口（可拖动、缩放，开着时内嵌页面照常显示，换方案时关掉）：筛选、汇总、实际与预期的累计曲线、分组对比、没参与的理由、最近明细（可只看参与的或没参与的）。`split` 的各个值（如模拟与实盘）永远分开统计。`bonus` 是输赢以外的所得（如返利），单独列出，也列出合计。
   - 胜率旁边的涨跌箭头（`shared/trend.ts`、`TrendMark.tsx`）：自己的记录比最近 10 次和再前 10 次，连赢连输 5 次也算大涨大跌；「分析」比近 1 小时和它前面那段，由各时段的成绩相减得出，不另外查库。只说明刚过去的变化，不当作预测。
   - 对照表（`shared/compare.ts`、`Compare.tsx`）：每个来源（如一张桌）上每个方案（如一种策略）押中多少。包的 `read` 脚本把记录变成 `{ id, source, name, at, won: { 方案: 押中没有 } }`，计数、最近 200 次、排名由工具做；主进程记着读过的记录，只读新增和改过的，脚本或变量变了全部重读。看板里点来源名、方案名看两个方向的排名，运行页只看现在这个来源的。`go` 脚本收到 `data.input = { source, name, confirmed, running }`，返回 `{ message }` 或 `{ confirm }`（先问用户，确认后再来一次）；工具不启动流程，去哪、怎么去由包决定。
 - 分析模式（`shared/research.ts`、`core/research/`、`ResearchBody.tsx`）：包用 `research` 声明从哪些 WebSocket 消息取数据、怎么解析、怎么判断在不在收集的页面、怎么走一遍页面、怎么评分。只读旁听（Playwright 的 `websocket` 事件，不包页面的 WebSocket、不发消息）。

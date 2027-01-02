@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import electronPath from 'electron';
 import { strToU8, unzipSync, zipSync } from 'fflate';
-import { _electron, type ElectronApplication, type Page } from 'playwright-core';
+import { _electron, type ElectronApplication, type Locator, type Page } from 'playwright-core';
 import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest';
 import { IPC } from '../shared/ipc';
 import type { AppConfig } from '../shared/types';
@@ -69,7 +69,7 @@ beforeAll(async () => {
           title: '订单看板', dataset: '订单', onReset: 'again', account: 'who', unit: '单', acted: '下单', time: 'at', value: 'net', amount: 'cost', expected: 'ev', variance: 'var', reason: 'why',
           split: { field: 'mode', values: ['模拟', '实盘'] },
           filters: [{ field: 'plan', label: '方案' }],
-          groups: [{ label: '按方案', field: 'plan' }],
+          groups: [{ label: '按方案', field: 'plan', names: { 甲: '甲', 乙: '乙' } }], parts: { group: '按方案' },
           columns: [{ label: '方案', field: 'plan' }, { label: '输赢', field: 'net', format: 'signed' }, { label: '理由', field: 'why', missing: '照常' }],
           compare: { label: '桌台对照', source: '桌台', plan: '方法', read: 'tables', fields: ['plan', 'at', 'net'], few: 2, above: 60, using: '模式', current: { title: '这桌的胜率', data: '桌', key: ['id'], name: 'name' }, go: { label: '去这桌', run: 'go' } },
         },
@@ -1351,6 +1351,10 @@ it('计分板和看板：计分板从启动算起，清零不删记录，历史�
   await ui.reload();
   await goto('运行');
   await expect.poll(score, { timeout: 15_000 }).toEqual(['+20', '50.0%', '1 / 1 / 0', '20']);
+  // 合计下面按声明的分组再分几行，只展开正在用的那种
+  const names = (table: Locator) => table.getByRole('rowheader').allInnerTexts();
+  expect(await names(ui.getByRole('table').first())).toEqual(['模拟', '甲', '乙', '实盘']);
+  expect(await ui.getByRole('table').first().getByRole('row').nth(3).getByRole('cell').allInnerTexts()).toEqual(['-10', '0.0%', '0 / 1 / 0', '10']);
   await ui.locator('aside:visible').first().screenshot({ path: shot('ui-scoreboard.png') });
   await ui.getByRole('button', { name: '清零', exact: true }).click();
   await expect.poll(score).toEqual(['0', '—', '0 / 0 / 0', '0']);
@@ -1365,7 +1369,10 @@ it('计分板和看板：计分板从启动算起，清零不删记录，历史�
   expect(await line(1)).toEqual(['+20', '50.0%', '1 / 1 / 0', '20']);
   await past.getByRole('button', { name: '全部', exact: true }).click();
   await expect.poll(() => line(0)).toEqual(['+120', '66.7%', '2 / 1 / 0', '30']);
-  expect(await past.getByRole('table').nth(1).getByRole('row').count()).toBe(3);
+  // 每天也分，只有第一类的那天不分
+  const byDay = await names(past.getByRole('table').nth(1));
+  expect(byDay.slice(1)).toEqual(['甲', '乙', expect.stringMatching(/^\d{4}-/)]);
+  expect((await names(past.getByRole('table').first())).slice(0, 3)).toEqual(['模拟', '甲', '乙']);
   await layer.screenshot({ path: shot('ui-history.png') });
   // 按住标题能拖动，拖不出窗口；拖完还开着，按钮照常能点
   const drag = async (dx: number, dy: number) => {

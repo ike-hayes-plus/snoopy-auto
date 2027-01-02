@@ -3,8 +3,8 @@
  * 历史弹窗看某一段时间的，看板看详细的。没有另外计数，都从看板用的数据集里算。
  */
 import { ChartLine, History, X } from 'lucide-react';
-import { useState } from 'react';
-import type { Dashboard } from '../../shared/dashboard';
+import { Fragment, useState } from 'react';
+import type { Dashboard, DashboardGroupRow } from '../../shared/dashboard';
 import { t } from '../../shared/i18n';
 import { refIn, researchOf } from '../../shared/packs';
 import type { Research } from '../../shared/research';
@@ -17,6 +17,7 @@ import { Modal } from './Layer';
 import { setPackVariable } from './packs-ui';
 import { researchStatus } from './ResearchBody';
 import { Card } from './run/Card';
+import { useRuntimeField } from './run/Readouts';
 import { RecentTrend } from './TrendMark';
 import { Button, cx, IconButton, Input, Segmented, Toggle } from './ui';
 
@@ -47,32 +48,51 @@ function Head({ spec, first }: { spec: Dashboard; first?: string }) {
 
 const tone = (v: number) => (v > 0 ? 'text-emerald-400' : v < 0 ? 'text-red-400' : '');
 
-/** 一种（如实盘）一行；big 的输赢放大 */
-function Line({ spec, split, range, account, big }: { spec: Dashboard; split: string; range: Range | Span; account: string; big?: boolean }) {
-  const { stats: s, error } = useDashboard(spec, split, range, account, {});
+type Tally = Pick<DashboardGroupRow, 'value' | 'wins' | 'losses' | 'ties' | 'decided' | 'trend'>;
+
+/** 一行的四格；big 的输赢放大 */
+function Cells({ s, big }: { s: Tally | null; big?: boolean }) {
   return (
-    <div role="row" className="contents">
-      <span role="rowheader" className="text-slate-400">{split}</span>
-      {error ? (
-        <span role="cell" className="col-span-4 text-red-400">{error}</span>
-      ) : (
-        <>
-          <span role="cell" className={cx('text-right', big && 'text-[18px] font-semibold', tone(s?.value ?? 0))}>{s && signed(s.value)}</span>
-          <span role="cell" className="text-right">{s && <>{winRate(s)}<RecentTrend trend={s.trend} /></>}</span>
-          <span role="cell" className="text-right">{s && `${s.wins} / ${s.losses} / ${s.ties}`}</span>
-          <span role="cell" className="text-right">{s && num(s.decided)}</span>
-        </>
-      )}
-    </div>
+    <>
+      <span role="cell" className={cx('text-right', big && 'text-[18px] font-semibold', tone(s?.value ?? 0))}>{s && signed(s.value)}</span>
+      <span role="cell" className="text-right">{s && <>{winRate(s)}<RecentTrend trend={s.trend} /></>}</span>
+      <span role="cell" className="text-right">{s && `${s.wins} / ${s.losses} / ${s.ties}`}</span>
+      <span role="cell" className="text-right">{s && num(s.decided)}</span>
+    </>
   );
 }
 
-function Lines({ spec, range, account }: { spec: Dashboard; range: Range | Span; account: string }) {
+/** 合计下面分开的几行（spec.parts） */
+function Parts({ list }: { list?: DashboardGroupRow[] }) {
+  return list?.map((g) => (
+    <div key={g.key} role="row" className="contents text-[12px] text-slate-400">
+      <span role="rowheader" className="pl-2.5 text-slate-500">{g.key}</span>
+      <Cells s={g} />
+    </div>
+  ));
+}
+
+/** 一种（如实盘）一行；open 时下面再分几行 */
+function Line({ spec, split, range, account, big, open }: { spec: Dashboard; split: string; range: Range | Span; account: string; big: boolean; open: boolean }) {
+  const { stats: s, error } = useDashboard(spec, split, range, account, {});
+  return (
+    <>
+      <div role="row" className="contents">
+        <span role="rowheader" className="text-slate-400">{split}</span>
+        {error ? <span role="cell" className="col-span-4 text-red-400">{error}</span> : <Cells s={s} big={big} />}
+      </div>
+      {open && !error && <Parts list={s?.parts} />}
+    </>
+  );
+}
+
+/** only：只展开这一种，不填每种都展开 */
+function Lines({ spec, range, account, only }: { spec: Dashboard; range: Range | Span; account: string; only?: string }) {
   return (
     <div role="table" className={cx(GRID, 'text-[12.5px]')}>
       <Head spec={spec} />
       {spec.split.values.map((v, i) => (
-        <Line key={v} spec={spec} split={v} range={range} account={account} big={i === 0} />
+        <Line key={v} spec={spec} split={v} range={range} account={account} big={i === 0} open={!only || only === v} />
       ))}
     </div>
   );
@@ -152,13 +172,13 @@ function Days({ spec, split, range, account }: { spec: Dashboard; split: string;
     <div role="table" className={cx(GRID, 'text-[12.5px]')}>
       <Head spec={spec} first={t('日期', 'Date')} />
       {stats.days.map((d) => (
-        <div key={d.key} role="row" className="contents">
-          <span role="rowheader" className="text-slate-400">{d.key}</span>
-          <span role="cell" className={cx('text-right', tone(d.value))}>{signed(d.value)}</span>
-          <span role="cell" className="text-right">{winRate(d)}</span>
-          <span role="cell" className="text-right">{`${d.wins} / ${d.losses} / ${d.ties}`}</span>
-          <span role="cell" className="text-right">{num(d.decided)}</span>
-        </div>
+        <Fragment key={d.key}>
+          <div role="row" className="contents">
+            <span role="rowheader" className="text-slate-400">{d.key}</span>
+            <Cells s={d} />
+          </div>
+          <Parts list={d.parts} />
+        </Fragment>
       ))}
     </div>
   );
@@ -167,16 +187,20 @@ function Days({ spec, split, range, account }: { spec: Dashboard; split: string;
 function Score({ packId, spec }: { packId?: string; spec: Dashboard }) {
   const { run, runtimeId } = useStore();
   const { name } = useCurrentAccount();
+  const read = useRuntimeField();
   const [, redraw] = useState(0);
   const cleared = starts.cleared[name];
   const since = cleared ?? starts.launched;
+  const current = spec.parts?.current;
+  const now = current && read(current.data)?.(current.field);
+  const only = spec.split.values.find((v) => v === now) ?? spec.split.values[0]!;
   const clear = () => {
     keep({ ...starts, cleared: { ...starts.cleared, [name]: Date.now() } });
     redraw((n) => n + 1);
     if (packId && spec.onReset) void run(() => api().runScript(runtimeId(refIn(packId, spec.onReset))));
   };
   // 没有时间字段的分不出先后，只能算全部
-  if (!spec.time) return <Lines spec={spec} range="all" account={name} />;
+  if (!spec.time) return <Lines spec={spec} range="all" account={name} only={only} />;
   return (
     <>
       <div className="flex items-center gap-1.5 text-[12px] text-slate-500">
@@ -189,7 +213,7 @@ function Score({ packId, spec }: { packId?: string; spec: Dashboard }) {
           {t('清零', 'Reset')}
         </button>
       </div>
-      <Lines spec={spec} range={{ since, until: null }} account={name} />
+      <Lines spec={spec} range={{ since, until: null }} account={name} only={only} />
     </>
   );
 }

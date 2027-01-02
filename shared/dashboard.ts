@@ -57,6 +57,11 @@ export const DashboardSchema = z.object({
       }),
     )
     .default([]),
+  /**
+   * 计分板和历史弹窗里，每种（split 的值）的合计、每天的合计下面再分几行：用 group 这个分组（填它的 label），按 names 的先后排；只有 names 里第一类的记录时不分。
+   * 计分板只展开一种：current 指的运行数据写着的那个 split 值（如正在跑的模式），没有就是第一个；历史弹窗每种都展开
+   */
+  parts: z.object({ group: z.string(), current: z.object({ data: z.string(), field: z.string() }).optional() }).optional(),
   /** 明细的列；field 可以是点分路径。items 不为空时取这些子字段连起来：字段是数组时取每一项的，是对象时如「88 / 42」（format 为 number 时取整、加千分位）。missing 为取不到值时显示的文字 */
   columns: z.array(z.object({ label: z.string(), field: z.string(), items: z.array(z.string()).default([]), format: z.enum(['text', 'time', 'number', 'signed']).default('text'), missing: z.string().default('') })).default([]),
   /** 对照表：每个来源上每个方案押中多少，见 shared/compare.ts */
@@ -93,6 +98,8 @@ export interface DashboardGroupRow {
   bonus: number | null;
   /** 胜率近来是涨是跌 */
   trend: Trend;
+  /** 按 spec.parts 再分的几行；只有按天的有 */
+  parts?: DashboardGroupRow[];
 }
 
 export interface DashboardStats {
@@ -128,6 +135,8 @@ export interface DashboardStats {
   /** 按天（新的在前） */
   days: DashboardGroupRow[];
   groups: DashboardGroupRow[][];
+  /** 合计按 spec.parts 再分的几行 */
+  parts?: DashboardGroupRow[];
   /** 最近的记录（新的在前，哪些见查询的 show），只含声明的列 */
   recent: unknown[][];
   /** 各筛选字段在时间范围内的取值 */
@@ -232,6 +241,25 @@ export function dashboardStats(records: Row[], spec: Dashboard, q: DashboardQuer
     }
     return [...by].map(([key, l]) => tally(key, l, whole));
   };
+  const groupOf = (g: Dashboard['groups'][number], list: Row[]) => {
+    const kept = list.filter((r) => g.where.every((w) => valueKey(getPath(r, w.field)) === w.value));
+    const items = g.list ? kept.flatMap((r) => (Array.isArray(r[g.list]) ? (r[g.list] as Row[]) : [])) : kept;
+    if (g.ratio) {
+      const { ratio } = g;
+      const order = [...binNames(ratio.bins), ''];
+      return groupBy(items, (r) => ratioBin(r, ratio), !g.list).sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key));
+    }
+    const name = (r: Row) => { const key = valueKey(getPath(r, g.field)); return g.names[key] ?? key; };
+    return groupBy(items, name, !g.list).sort((a, b) => b.acted - a.acted || a.key.localeCompare(b.key)).slice(0, MAX_ROWS);
+  };
+  const onDay = (r: Row) => dayOf(num(r, spec.time));
+  const partGroup = spec.groups.find((g) => g.label === spec.parts?.group);
+  const partsOf = (list: Row[]) => {
+    if (!partGroup) return {};
+    const order = Object.values(partGroup.names);
+    const rows = groupOf(partGroup, list).filter((r) => order.includes(r.key)).sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key));
+    return rows.some((r) => r.key !== order[0]) ? { parts: rows } : {}; // 只有第一类时和合计一样，不分
+  };
 
   let y = 0, ref = 0, peak = 0, maxDrawdown = 0, run = 0, longestWin = 0, longestLoss = 0;
   const all: DashboardStats['curve'] = [{ n: 0, y: 0, ...(spec.expected ? { ref: 0 } : {}) }];
@@ -283,18 +311,9 @@ export function dashboardStats(records: Row[], spec: Dashboard, q: DashboardQuer
     curve: all.filter((_, i) => i % step === 0 || i === all.length - 1),
     pauses,
     reasons: spec.reason ? [...reasons].map(([key, count]) => ({ key, count })).sort((a, b) => b.count - a.count).slice(0, MAX_ROWS) : [],
-    days: spec.time ? groupBy(acted, (r) => dayOf(num(r, spec.time)), true).reverse().slice(0, MAX_ROWS) : [],
-    groups: spec.groups.map((g) => {
-      const kept = acted.filter((r) => g.where.every((w) => valueKey(getPath(r, w.field)) === w.value));
-      const items = g.list ? kept.flatMap((r) => (Array.isArray(r[g.list]) ? (r[g.list] as Row[]) : [])) : kept;
-      if (g.ratio) {
-        const { ratio } = g;
-        const order = [...binNames(ratio.bins), ''];
-        return groupBy(items, (r) => ratioBin(r, ratio), !g.list).sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key));
-      }
-      const name = (r: Row) => { const key = valueKey(getPath(r, g.field)); return g.names[key] ?? key; };
-      return groupBy(items, name, !g.list).sort((a, b) => b.acted - a.acted || a.key.localeCompare(b.key)).slice(0, MAX_ROWS);
-    }),
+    days: spec.time ? groupBy(acted, onDay, true).reverse().slice(0, MAX_ROWS).map((d) => ({ ...d, ...partsOf(acted.filter((r) => onDay(r) === d.key)) })) : [],
+    groups: spec.groups.map((g) => groupOf(g, acted)),
+    ...partsOf(acted),
     recent: shown
       .slice(-MAX_RECENT)
       .reverse()

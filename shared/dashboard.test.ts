@@ -51,6 +51,14 @@ describe('看板', () => {
     expect(s.groups[1]!.map((g) => [g.key, g.acted, g.wins, g.losses, g.value, g.expected])).toEqual([['x', 6, 2, 2, 20, null], ['y', 1, 0, 1, -10, null]]);
   });
 
+  it('合计和每天再分几行：按 names 的先后，只有第一类时不分', () => {
+    const s = dashboardStats(rows, { ...spec, groups: [{ ...spec.groups[0]!, names: { a: '主', b: '副' } }], parts: { group: '方案' } }, DashboardQuerySchema.parse({ split: '模拟' }));
+    const of = (l?: { key: string; value: number }[]) => l?.map((g) => [g.key, g.value]);
+    expect(of(s.parts)).toEqual([['主', -10], ['副', 20]]);
+    expect(s.days.map((d) => of(d.parts))).toEqual([undefined, [['主', 10], ['副', 20]]]);
+    expect(run().parts).toBeUndefined();
+  });
+
   it('涨跌按时间先后算，和记录存的先后无关；每个分组各算各的', () => {
     const list = Array.from({ length: 20 }, (_, i) => row(day(1) + i, i % 10 < (i < 10 ? 3 : 7) ? 10 : -10, { plan: i < 10 ? 'a' : 'b' }));
     const s = dashboardStats([...list].reverse(), spec, DashboardQuerySchema.parse({ split: '模拟' }));
