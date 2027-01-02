@@ -21,7 +21,7 @@ function setup(old: TelegramMessage[] = []) {
       setCommands: async () => undefined,
       chats: async () => [],
       send: async (_t, _c, text, keyboard) => void replies.push({ text, keyboard }),
-      answerTap: async (_t, id) => void taps.push(id),
+      answerTap: async (_t, id, alert) => void taps.push(alert ? `${id} ${alert}` : id),
       messages: async (_t, offset, wait, signal) => {
         if (wait === 0) return old;
         offsets.push(offset);
@@ -98,6 +98,27 @@ describe('在 Telegram 里操作', () => {
     t.remote.stop();
   });
 
+  it('发到群里：谁都能操作，也有常驻菜单，启动要再确认；聊天不理；别的对话不认', async () => {
+    const t = setup();
+    t.set({ chatId: '-5' });
+    const group = { chat: { id: '-5', name: '群' } };
+    await t.give(t.msg('/status@my_bot', group), t.msg('吃饭了吗', group), t.msg('启动', group), t.msg('/start', group), t.msg('停止', group), t.msg('上限 5', group), t.msg('/帮助', group), t.msg('/stop'));
+    expect(t.acts).toEqual(['status today', 'next start', 'next start', 'stop', 'set 上限 5']);
+    expect(t.replies.at(-1)!.keyboard.keyboard[0].map((b: any) => b.text)).toEqual(['启动', '停止', '查成绩']);
+    // 指定了人：只认这些人，别人会看到自己的 ID；换回私聊就不看它
+    t.set({ operators: '7，9' });
+    const [acts, replies] = [t.acts.length, t.replies.length];
+    await t.give(t.msg('', { ...group, from: '8', tap: { id: 'q', data: 'today' } }), t.msg('停止', { ...group, from: '8' }), t.msg('你好', { ...group, from: '8' }));
+    expect([t.acts.length, t.replies.length]).toEqual([acts, replies + 1]);
+    expect([t.taps.at(-1), t.replies.at(-1)!.text]).toEqual([expect.stringContaining('你的 ID 8 '), expect.stringContaining('你的 ID 8 ')]);
+    await t.give(t.msg('停止', group), t.msg('停止', { ...group, from: '7' }));
+    expect(t.acts.length).toBe(acts + 2);
+    t.set({ chatId: '9', operators: '7' });
+    await t.give(t.msg('/stop'));
+    expect(t.acts.length).toBe(acts + 3);
+    t.remote.stop();
+  });
+
   it('重开应用以后，以前消息上的「确定」不算数', async () => {
     const a = setup();
     a.remote.sync();
@@ -115,7 +136,7 @@ describe('在 Telegram 里操作', () => {
   it('不执行：别人发的、群里的、开始听之前的、隔太久才收到的', async () => {
     const t = setup([{ update: 50, chat: { id: '9', name: '我' }, from: '9', at: NOW - 1000, text: '启动' }]);
     t.remote.sync();
-    await t.give(t.msg('启动', { from: '8', chat: { id: '8', name: '别人' } }), t.msg('启动', { from: '8' }), t.msg('启动', { chat: { id: '-5', name: '群' } }), t.msg('启动', { at: NOW - 10 * 60_000 }));
+    await t.give(t.msg('启动', { chat: { id: '8', name: '别人' } }), t.msg('启动', { chat: { id: '-5', name: '群' } }), t.msg('启动', { at: NOW - 10 * 60_000 }));
     expect(t.offsets[0]).toBe(51);
     expect(t.acts).toEqual([]);
     expect(t.replies.map((r) => r.text)).toEqual([expect.stringContaining('隔得太久')]);

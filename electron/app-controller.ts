@@ -55,7 +55,7 @@ import { setLang, t, type Lang } from '../shared/i18n';
 import { APP_NAME, envVar } from '../shared/brand';
 import { getPath } from '../shared/data-match';
 import { patched, type ConfigPatch } from '../shared/config-patch';
-import { scoreLines, scoreRangeLabel, type Next, type NotifySettings, type ScoreRange, type TelegramChat } from '../shared/notify';
+import { isGroup, scoreLines, scoreRangeLabel, type Next, type NotifySettings, type ScoreRange, type TelegramChat } from '../shared/notify';
 import { dominantColor } from '../core/runner/region-color';
 import { captureTemplate, clickInside, findRegion, regionShot } from '../core/runner/targets';
 import { computeJob, describeResult } from '../core/runner/steps';
@@ -144,7 +144,8 @@ export class AppController {
     send: (s, text, next) => this.telegram.send(s.token, s.chatId, text, !s.remote ? undefined : next ? nextKeyboard(next) : remoteKeyboard()),
     hint: (why) => {
       const name = this.ws.notify.remote && this.scoreSpec()?.report.limits.find((n) => why.includes(n));
-      return name ? t(`要改上限就发：${name} 数字`, `To change the limit, send: ${name} number`) : null;
+      const where = isGroup(this.ws.notify.chatId) ? t('回复这条消息', 'reply to this message with') : t('发', 'send');
+      return name ? t(`要改上限就${where}：${name} 数字`, `To change the limit, ${where}: ${name} number`) : null;
     },
     retryable: (e) => e instanceof TelegramError && e.retry,
     log: (level, message) => this.log(level, message),
@@ -744,7 +745,7 @@ export class AppController {
         const span = this.spanOf(a.range);
         const from = new Date(span.since).toTimeString().slice(0, 5);
         const label = scoreRangeLabel(a.range) + (a.range === 'board' ? t(`（${from} 起）`, ` (since ${from})`) : '');
-        return say(t('实盘成绩', 'Real results'), [now, ...(this.scoreOf([{ label, ...span, parts: true }]) ?? [t('当前方案没有成绩可看', 'The current scheme has no results')])]);
+        return say(t('实盘成绩', 'Real results'), [now, ...(this.scoreOf([{ label, ...span }]) ?? [t('当前方案没有成绩可看', 'The current scheme has no results')])]);
       }
       case 'stop':
         if (status === 'idle') return say(now);
@@ -833,7 +834,7 @@ export class AppController {
   /** 当前账号真实执行的成绩：今天的，minutes 不为空时另加最近这些分钟的；没有声明 report 的看板返回 null */
   private score(minutes?: number): string[] | null {
     return this.scoreOf([
-      { label: scoreRangeLabel('today'), ...this.spanOf('today'), parts: true },
+      { label: scoreRangeLabel('today'), ...this.spanOf('today') },
       ...(minutes ? [{ label: t(`近 ${minutes} 分钟`, `Last ${minutes} min`), since: Date.now() - minutes * 60_000 }] : []),
     ]);
   }
@@ -860,13 +861,13 @@ export class AppController {
     return null;
   }
 
-  private scoreOf(spans: { label: string; since: number; until?: number; parts?: boolean }[]): string[] | null {
+  private scoreOf(spans: { label: string; since: number; until?: number }[]): string[] | null {
     const found = this.scoreSpec();
     if (!found) return null;
     const { spec, report: { split, balance } } = found;
     return scoreLines(
       spec,
-      spans.map(({ label, parts, ...span }) => ({ label, parts, stats: this.dashboardStats(spec, { split, ...span, account: this.accountName }) })),
+      spans.map(({ label, ...span }) => ({ label, stats: this.dashboardStats(spec, { split, ...span, account: this.accountName }) })),
       balance && getPath(this.runtimeData?.get(balance.data)?.value, balance.field),
     );
   }

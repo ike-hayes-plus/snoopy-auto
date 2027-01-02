@@ -27,6 +27,8 @@ const telegram = {
   sent: [] as { chat_id: string; text: string }[],
   inbox: [] as object[],
   update: 1,
+  /** 正在等消息的请求有几个：应用刚开始听时会先丢掉以前的，等它听上了再发 */
+  waiting: 0,
   say: (text: string) => void telegram.inbox.push({ update_id: telegram.update++, message: { chat: { id: 77, first_name: '小明' }, from: { id: 77 }, date: Math.floor(Date.now() / 1000), text } }),
   tap: (data: string) => void telegram.inbox.push({ update_id: telegram.update++, callback_query: { id: 'q', from: { id: 77 }, data, message: { chat: { id: 77, first_name: '小明' } } } }),
   server: createServer((req, res) => {
@@ -38,7 +40,9 @@ const telegram = {
       let result: unknown = true;
       if (good && req.url!.endsWith('/sendMessage')) telegram.sent.push(args);
       if (good && req.url!.endsWith('/getUpdates')) {
+        if (args.timeout) telegram.waiting++;
         for (let i = 0; args.timeout && !telegram.inbox.length && !res.destroyed && i < 100; i++) await new Promise((r) => setTimeout(r, 50));
+        if (args.timeout) telegram.waiting--;
         result = res.destroyed ? [] : args.timeout === 0 ? [] : telegram.inbox.splice(0);
       }
       res.writeHead(good ? 200 : 401, { 'content-type': 'application/json' });
@@ -1356,14 +1360,36 @@ it('手机通知：填 token、自动获取对话、发测试消息；在手机�
   await box.getByLabel('机器人 token').fill('12:bad');
   await box.getByRole('button', { name: '自动获取' }).click();
   await box.getByText('token 不对').waitFor();
-  await box.getByLabel('机器人 token').fill('12:good');
+  const token = box.getByLabel('机器人 token');
+  await token.fill('12:good');
+  // 默认隐藏，点眼睛才看得到
+  await expect.poll(() => token.getAttribute('type')).toBe('password');
+  await box.getByRole('button', { name: '显示 token' }).click();
+  await expect.poll(() => token.getAttribute('type')).toBe('text');
+  await box.getByRole('button', { name: '隐藏 token' }).click();
+  await expect.poll(() => token.getAttribute('type')).toBe('password');
   telegram.say('你好');
   await box.getByRole('button', { name: '自动获取' }).click();
   await box.getByText('发给「小明」').waitFor();
   expect(await box.getByLabel('发给谁（Chat ID）').inputValue()).toBe('77');
   await box.getByRole('button', { name: '发测试消息' }).click();
   await box.getByText('已发出').waitFor();
-  expect(telegram.sent).toMatchObject([{ chat_id: '77', text: expect.stringMatching(/^【测试消息】\n账号：/) }]);
+  expect(telegram.sent).toMatchObject([{ chat_id: '77', text: expect.stringMatching(/^测试消息\n账号：/) }]);
+  // 换成发到群里，再换回私聊
+  telegram.inbox.push({ update_id: telegram.update++, my_chat_member: { chat: { id: -5, title: '通知群' }, new_chat_member: { status: 'member' } } });
+  await box.getByRole('button', { name: '自动获取' }).click();
+  await box.getByRole('button', { name: '群：通知群' }).click();
+  await box.getByText('发给「通知群」').waitFor();
+  expect(await box.getByLabel('发给谁（Chat ID）').inputValue()).toBe('-5');
+  expect(await box.getByLabel(/只让谁操作/).inputValue()).toBe('');
+  await layer.screenshot({ path: shot('ui-notify-group.png') });
+  await box.getByRole('button', { name: '发测试消息' }).click();
+  await expect.poll(() => telegram.sent.at(-1)!.chat_id).toBe('-5');
+  await box.getByRole('button', { name: '私聊：小明' }).click();
+  await expect.poll(() => box.getByLabel('发给谁（Chat ID）').inputValue()).toBe('77');
+  expect(await box.getByLabel(/只让谁操作/).count()).toBe(0);
+  await new Promise((r) => setTimeout(r, 300));
+  await expect.poll(() => telegram.waiting).toBe(1);
   // 在手机上操作：没在运行时停不了，查成绩能换时间段
   const answer = async (ask: () => void) => {
     const before = telegram.sent.length;
@@ -1372,8 +1398,8 @@ it('手机通知：填 token、自动获取对话、发测试消息；在手机�
     return telegram.sent.at(-1)!.text;
   };
   expect(await answer(() => telegram.say('停止'))).toContain('没有在运行');
-  expect(await answer(() => telegram.say('查成绩'))).toMatch(/^【实盘成绩】/);
-  expect(await answer(() => telegram.tap('7d'))).toMatch(/^【实盘成绩】\n账号：我的账号\n没有在运行\n近 7 天：\+20，胜率 50\.0%（1 胜 1 负 0 平）.*\n· 甲：/);
+  expect(await answer(() => telegram.say('查成绩'))).toMatch(/^实盘成绩\n/);
+  expect(await answer(() => telegram.tap('7d'))).toMatch(/^实盘成绩\n账号：我的账号\n时间：\d\d:\d\d（UTC[+-][\d:]+）\n没有在运行\n余额：.*\n\n近 7 天\n综合 \+20 · 胜率 50\.0%\n1 胜 1 负 0 平\n.*\n\n甲 /);
   // 改上限、清零：先问，点了「确定」才改，界面跟着变
   const yes = () => telegram.tap(((telegram.sent.at(-1) as any).reply_markup.inline_keyboard[0][0] as { callback_data: string }).callback_data);
   expect(await answer(() => telegram.say('上限 5000'))).toMatch(/「上限」从 \d+ 改成 5000？/);
@@ -1387,7 +1413,7 @@ it('手机通知：填 token、自动获取对话、发测试消息；在手机�
   await ui.getByText(/清零开始/).waitFor();
   await ui.getByText('计算脚本「跟着清零」：返回：从头数').first().waitFor();
   // 浏览器没开也能启动：先开浏览器再跑当前流程
-  expect(await answer(() => telegram.say('/start'))).toMatch(/^【已启动】\n账号：.*\n流程「主流程」\n实盘/);
+  expect(await answer(() => telegram.say('/start'))).toMatch(/^已启动\n账号：.*\n时间：.*\n流程「主流程」\n实盘/);
   await ui.getByText('Telegram 里的操作：/start').first().waitFor();
   expect(await answer(() => telegram.say('停止'))).toMatch(/已停止|没有在运行/);
   await ui.evaluate(() => (window as any).api.closeBrowser());
@@ -1397,6 +1423,9 @@ it('手机通知：填 token、自动获取对话、发测试消息；在手机�
   await layer.screenshot({ path: shot('ui-notify.png') });
   await box.getByRole('button', { name: '关闭' }).click();
   await open();
+  // 查到过的群和私聊都存着，重新打开还能换
+  await box.getByRole('button', { name: '群：通知群' }).waitFor();
+  await box.getByRole('button', { name: '私聊：小明' }).waitFor();
   await expect.poll(boxes).toEqual([true, true, false, true, true, true]);
   expect(await box.getByLabel('隔多少分钟').inputValue()).toBe('30');
   expect(await box.getByRole('switch', { name: '手机通知总开关' }).isChecked()).toBe(false);

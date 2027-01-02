@@ -136,7 +136,7 @@ Electron + React + TypeScript + Tailwind CSS + Vite（electron-vite）+ Playwrig
 - **系统通知**：执行器经 `notify` 回调交给主进程，用 Electron `Notification` 发送，受 `config.notifications` 控制。
 - **手机通知**（`core/notifier.ts`、`core/telegram.ts`、`core/telegram-remote.ts`）：只做 Telegram（WhatsApp 官方接口要商业接入、按条收费）。设置存在 `app.json`，token 用 `SecretBox` 加密。
   - 发什么：停止投注（止盈、止损、被挤由包的脚本调 `notify` 报；故障由执行器的 `onFault` 报），和每隔一段时间的成绩（看板声明的 `report`，用看板同一套统计）。只在流程真实执行时发，所以点「停止」、切到观察都不发。脚本报过的原因，流程随后因它暂停时不再当故障报。
-  - 手机上操作：应用开着时一直长轮询，只认设置里那个 Chat ID 本人的私聊；开始听之前的都不执行，隔了 2 分钟以上才收到的启动和改数也不执行（停止照做）。停了以后的按钮和改上限都要再点「确定」，2 分钟内有效、只能用一次。能改的变量由 `report.limits` 声明，要大于 0。
+  - 手机上操作：应用开着时一直长轮询，只认设置里那个对话，填的是群就群里谁都能操作，`operators` 填了人就只认这些人；机器人默认收不到群里的普通消息，只收得到命令和对它的回复（点常驻菜单也算），所以群里改上限要回复机器人的消息来发；群里启动要再确认；开始听之前的都不执行，隔了 2 分钟以上才收到的启动和改数也不执行（停止照做）。停了以后的按钮和改上限都要再点「确定」，2 分钟内有效、只能用一次。能改的变量由 `report.limits` 声明，要大于 0。
   - 改配置（`shared/config-patch.ts`）：主进程改完存盘，再通知界面照样改自己那份。
 - **崩溃恢复**：Playwright 的 Page 崩溃后永久不可用（reload / goto 都会失败），所以要换上新 Page 回到原网址。
   - 外部 Chrome 在同一上下文新开页面，保留登录状态；内置浏览器重新加载视图后重新连接。

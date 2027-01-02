@@ -15,12 +15,21 @@ export const NEXTS = ['live', 'resume', 'board', 'start'] as const;
 export type Next = (typeof NEXTS)[number];
 export const nextLabel = (n: Next) => ({ live: t('继续实盘', 'Go back to real bets'), resume: t('解除暂停', 'Resume'), board: t('重开一场', 'Start a new session'), start: t('启动', 'Start') })[n];
 
+/** 能给机器人发消息的对话 */
+const TelegramChatSchema = z.object({ id: z.string(), name: z.string() });
+export type TelegramChat = z.infer<typeof TelegramChatSchema>;
+
 export const NotifySettingsSchema = z.object({
   /** 总开关：关掉时下面的选择都留着 */
   on: z.boolean().default(true),
   /** 机器人的 token；写盘时加密 */
   token: z.string().trim().max(200).default(''),
+  /** 发给哪个对话：本人或群 */
   chatId: z.string().trim().max(100).default(''),
+  /** 「自动获取」查到过的对话，新的在前：Telegram 那边取过一次就没了，存下来才能随时换 */
+  chats: z.array(TelegramChatSchema).max(20).default([]),
+  /** 发到群里时，只让哪些人操作（Telegram ID，逗号或空格隔开）；空为群里谁都能 */
+  operators: z.string().trim().max(500).default(''),
   halts: z.object({ profit: z.boolean().default(true), loss: z.boolean().default(true), kicked: z.boolean().default(true), fault: z.boolean().default(true) }).prefault({}),
   /** 定时发成绩 */
   report: z.boolean().default(true),
@@ -30,22 +39,32 @@ export const NotifySettingsSchema = z.object({
 });
 export type NotifySettings = z.infer<typeof NotifySettingsSchema>;
 
-/** 能给机器人发消息的对话 */
-export interface TelegramChat {
-  id: string;
-  name: string;
+/** 群的 ID 是负数 */
+export const isGroup = (chatId: string) => chatId.startsWith('-');
+
+/** 这个人能不能操作；不是群时不看 operators */
+export function mayOperate(s: NotifySettings, person: string): boolean {
+  const only = s.operators.split(/[\s,，、;；]+/).filter(Boolean);
+  return !isGroup(s.chatId) || !only.length || only.includes(person);
 }
 
 const num = (v: number) => v.toLocaleString('en-US', { maximumFractionDigits: 2 });
 type Tally = Pick<DashboardGroupRow, 'value' | 'wins' | 'losses' | 'ties' | 'decided'>;
 
-function line(label: string, s: Tally, decided: string): string {
+/** 消息里加粗的字、放进引用框的行：发出去时才变成样式，见 Telegram.send */
+export const bold = (text: string) => `**${text}**`;
+export const QUOTE = '> ';
+
+/** 一行的成绩：手机上一行放不下几个字，分三行 */
+function tally(name: string, s: Tally, decided: string): string[] {
   const settled = s.wins + s.losses;
   const rate = settled ? `${((100 * s.wins) / settled).toFixed(1)}%` : '—';
-  return t(
-    `${label}：${s.value > 0 ? '+' : ''}${num(s.value)}，胜率 ${rate}（${s.wins} 胜 ${s.losses} 负 ${s.ties} 平），${decided} ${num(s.decided)}`,
-    `${label}: ${s.value > 0 ? '+' : ''}${num(s.value)}, win rate ${rate} (${s.wins} won, ${s.losses} lost, ${s.ties} even), ${decided} ${num(s.decided)}`,
-  );
+  const net = bold(`${s.value > 0 ? '+' : ''}${num(s.value)}`);
+  return [
+    `${name ? `${name} ` : ''}${net} · ${t(`胜率 ${rate}`, `win rate ${rate}`)}`,
+    t(`${s.wins} 胜 ${s.losses} 负 ${s.ties} 平`, `${s.wins} W, ${s.losses} L, ${s.ties} even`),
+    `${decided} ${num(s.decided)}`,
+  ];
 }
 
 /** 能单独查的时间段；board 为计分板那段（启动或上次清零起） */
@@ -53,12 +72,15 @@ export const SCORE_RANGES = ['today', 'yesterday', '7d', 'board'] as const;
 export type ScoreRange = (typeof SCORE_RANGES)[number];
 export const scoreRangeLabel = (r: ScoreRange) => ({ today: t('今天', 'Today'), yesterday: t('昨天', 'Yesterday'), '7d': t('近 7 天', 'Last 7 days'), board: t('计分板', 'Scoreboard') })[r];
 
-/** 成绩的几行：各段的合计（parts 为真的再分开列）、余额 */
-export function scoreLines(spec: Dashboard, sections: { label: string; stats: DashboardStats; parts?: boolean }[], balance: unknown): string[] {
+/** 成绩的几行：先是余额，再每段时间一组，组里是综合和看板再分的几行（parts） */
+export function scoreLines(spec: Dashboard, sections: { label: string; stats: DashboardStats }[], balance: unknown): string[] {
   const decided = spec.decided || t('投入', 'amount');
   const money = typeof balance === 'number' ? num(balance) : typeof balance === 'string' ? balance : '';
   return [
-    ...sections.flatMap((s) => [line(s.label, s.stats, decided), ...(s.parts ? (s.stats.parts ?? []) : []).map((p) => line(`· ${p.key}`, p, decided))]),
-    t(`余额：${money || '读不到'}`, `Balance: ${money || 'unavailable'}`),
+    `${t('余额：', 'Balance: ')}${bold(money || t('读不到', 'unavailable'))}`,
+    ...sections.flatMap(({ label, stats: { parts = [], ...all } }) => {
+      const rows = [tally(parts.length ? t('综合', 'All') : '', all, decided), ...parts.map((p) => tally(p.key, p, decided))];
+      return ['', bold(label), ...rows.flatMap((lines, i) => (i ? ['', ...lines] : lines)).map((l) => QUOTE + l)];
+    }),
   ];
 }

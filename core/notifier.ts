@@ -2,7 +2,7 @@
  * 手机通知：什么时候发、发什么。停止投注时发一条；运行期间每隔一段时间发一次成绩。
  * 只在真实执行时发：流程没在运行（包括用户点了停止）、或开着观察模式时，都不发。
  */
-import { haltLabel, type Halt, type Next, type NotifySettings } from '../shared/notify';
+import { bold, haltLabel, type Halt, type Next, type NotifySettings } from '../shared/notify';
 import { t } from '../shared/i18n';
 
 const TICK_MS = 15_000;
@@ -27,7 +27,14 @@ export interface NotifierDeps {
   now?(): number;
 }
 
-const clock = (ms: number) => new Date(ms).toTimeString().slice(0, 5);
+/** 14:05（UTC+4） */
+function clock(ms: number): string {
+  const d = new Date(ms);
+  const east = -d.getTimezoneOffset();
+  const [h, m] = [Math.floor(Math.abs(east) / 60), Math.abs(east) % 60];
+  const zone = `UTC${east < 0 ? '-' : '+'}${h}${m ? `:${String(m).padStart(2, '0')}` : ''}`;
+  return t(`${d.toTimeString().slice(0, 5)}（${zone}）`, `${d.toTimeString().slice(0, 5)} (${zone})`);
+}
 
 export class Notifier {
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -55,7 +62,7 @@ export class Notifier {
     if (kind === 'fault' && this.last && now - this.last.at < SAME_MS && why.includes(this.last.why)) return;
     this.last = { why, at: now };
     if (!this.deps.settings()?.halts[kind]) return;
-    void this.post(t(`停止投注：${haltLabel(kind)}`, `Betting stopped: ${haltLabel(kind)}`), [why, ...this.score(), ...[this.deps.hint?.(why) ?? []].flat()], next);
+    void this.post(t(`停止投注：${haltLabel(kind)}`, `Betting stopped: ${haltLabel(kind)}`), [why, ...this.score(), '', this.deps.hint?.(why) ?? ''], next);
   }
 
   tick(): void {
@@ -92,10 +99,10 @@ export class Notifier {
     }
   }
 
-  /** 一条消息：标题、账号、内容、时间 */
+  /** 一条消息：标题、账号、时间，再是内容。空字符串为空行，连着几个只算一个 */
   message(title: string, lines: string[]): string {
     const account = this.deps.account() || t('没有设账号', 'none');
-    return [`【${title}】`, t(`账号：${account}`, `Account: ${account}`), ...lines, clock(this.now())].join('\n').slice(0, 4000);
+    return [bold(title), t(`账号：${account}`, `Account: ${account}`), t(`时间：${clock(this.now())}`, `Time: ${clock(this.now())}`), ...lines].join('\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, 4000);
   }
 
   private async post(title: string, lines: string[], next?: Next): Promise<void> {
